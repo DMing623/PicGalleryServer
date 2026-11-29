@@ -824,11 +824,22 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
   if (a.kind === "mounted") {
-    // 挂载相册:仅解除登记(连同自动生成的挂载子相册),绝不删除服务器上的文件(除非 purge);
+    // 挂载相册:仅解除登记(连同自动生成的挂载子相册,含已被调整过 parent 层级的物理子目录挂载),绝不删除服务器上的文件(除非 purge);
     // 若用户曾把受管相册移动/创建到该挂载相册子树下,将其上移到父级(或顶层)而不能随挂载一并删除。
     const parent = a.parentId ?? null;
-    const allSub = descendants(t, a.id);
-    const mountedIds = allSub.filter((id) => t.byId.get(id)?.kind === "mounted");
+    const seedIds = new Set<string>(descendants(t, a.id));
+    if (a.rootPath) {
+      for (const r of t.rows) {
+        if (r.kind === "mounted" && r.rootPath && within(r.rootPath, a.rootPath)) {
+          for (const dId of descendants(t, r.id)) seedIds.add(dId);
+        }
+      }
+    }
+    const allSub = [...seedIds];
+    const mountedIds = allSub.filter((id) => {
+      const node = t.byId.get(id);
+      return node?.kind === "mounted" && (!a.rootPath || !node.rootPath || within(node.rootPath, a.rootPath) || descendants(t, a.id).includes(id));
+    });
     const mountedSet = new Set(mountedIds);
     for (const id of allSub) {
       const m = t.byId.get(id);
@@ -1140,10 +1151,13 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
   if (recursive) {
     const t = await loadTree();
     const kids = t.children.get(a.id) ?? [];
+    // 兼顾已通过移动功能调整了 parent 层级但物理路径仍为本目录直接子目录的挂载相册
+    const dirKids = t.rows.filter((c) => c.kind === "mounted" && c.rootPath && path.dirname(c.rootPath) === a.rootPath);
+    const candidateKids = [...new Map([...kids, ...dirKids].map((c) => [c.id, c])).values()];
     const seenDirs = new Set(subdirs);
     /** 目录已确实消失(ENOENT)的子相册 */
     const goneKids: AlbumRow[] = [];
-    for (const child of kids) {
+    for (const child of candidateKids) {
       if (child.kind !== "mounted" || !child.rootPath) continue;
       if (seenDirs.has(child.rootPath)) continue;
       const st = await fs.stat(child.rootPath).catch((e: NodeJS.ErrnoException) => e);
@@ -1156,8 +1170,8 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
       goneKids.push(child);
     }
 
-    /** 本轮新出现、尚无对应相册的子目录 */
-    const newDirs = subdirs.filter((d) => !kids.some((c) => c.rootPath === d));
+    /** 本轮新出现、尚无对应相册的子目录(排除已移动层级但仍登记在册的挂载子相册) */
+    const newDirs = subdirs.filter((d) => !t.rows.some((c) => c.rootPath === d));
 
     // 1) 目录改名识别:文件签名集合(数量 + size:mtime 多重集)完全一致 → 视为同一目录改名
     const claimed = new Set<string>();
@@ -1273,10 +1287,15 @@ export async function scanAlbum(code: string, recursive = true): Promise<ScanSta
     const a = t.byCode.get(code);
     if (!a) throw E.notFound("相册不存在");
     if (a.kind !== "mounted" || !a.rootPath) throw E.badRequest("只有挂载的目录相册可以扫描");
-    // 互斥范围是整棵相册树:祖先正在递归扫描、或子孙正在扫描时,同一目录会被两个任务并发处理
-    // (重复建相册/重复入队/重复标记缺失),所以祖先、子孙任一在扫描都拒绝
+    // 互斥范围是整棵相册树与物理路径包含链:祖先正在递归扫描、或子孙正在扫描时,同一目录会被两个任务并发处理
+    // (重复建相册/重复入队/重复标记缺失),所以祖先、子孙或物理路径重叠的挂载相册任一在扫描都拒绝
     const related = new Set<string>(descendants(t, a.id).filter((id) => id !== a.id).map((id) => t.byId.get(id)?.code ?? ""));
     for (let p = a.parentId ? t.byId.get(a.parentId) : undefined; p; p = p.parentId ? t.byId.get(p.parentId) : undefined) related.add(p.code);
+    for (const r of t.rows) {
+      if (r.id !== a.id && r.kind === "mounted" && r.rootPath && (within(r.rootPath, a.rootPath) || within(a.rootPath, r.rootPath))) {
+        related.add(r.code);
+      }
+    }
     for (const c of related) {
       if (c && scanLocks.has(c)) {
         throw E.conflict("该相册的父相册或子相册正在扫描中");
@@ -1324,8 +1343,12 @@ export async function browseDirs(p: string) {
 export async function scanAllMounted() {
   const t = await loadTree();
   for (const a of t.rows) {
+    if (a.kind !== "mounted" || !a.rootPath) continue;
     const parent = a.parentId ? t.byId.get(a.parentId) : undefined;
-    if (a.kind === "mounted" && !(parent && parent.kind === "mounted")) {
+    const coveredByAncestor =
+      (parent && parent.kind === "mounted") ||
+      t.rows.some((other) => other.id !== a.id && other.kind === "mounted" && other.rootPath && within(a.rootPath!, other.rootPath));
+    if (!coveredByAncestor) {
       await scanAlbum(a.code, true).catch(() => undefined);
     }
   }

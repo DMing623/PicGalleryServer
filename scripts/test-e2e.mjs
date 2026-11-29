@@ -981,6 +981,8 @@ async function sMount() {
   ok(k2024.kind === "mounted" && k2024.readonly === true, "子相册同为只读挂载");
   r = await admin.patch(`/albums/${k2024.code}`, { parent: null });
   ok(r.status === 200 && r.data.parent === null && r.data.rootPath === path.join(V, "2024") && fs.existsSync(path.join(H, "2024/y1.webp")), "挂载相册移动到顶层仅改层级链接,不移动磁盘文件夹");
+  const scanAfterMove = await admin.post(`/albums/${M.code}/scan?wait=1&recursive=1`);
+  ok(scanAfterMove.status === 200 && scanAfterMove.data.albumsCreated === 0 && scanAfterMove.data.albumsMoved === 0, "挂载子相册移到顶层后父挂载相册重扫不重复建相册、不误判改名");
   r = await admin.patch(`/albums/${k2024.code}`, { parent: M.code });
   eq(r.data?.parent, M.code, "挂载相册移回原父相册下");
   const list = async (code) => (await admin.get(`/media?album=${code}&limit=200`)).data.items;
@@ -1212,11 +1214,11 @@ async function sMount() {
   ok(r.status === 200 && r.data.parent === st.A.code, "挂载子相册(含受管子相册)移入受管父相册下");
   if (DATA) ok(fs.existsSync(path.join(DATA, "albums", st.A.code, MChildManaged.code, `mgd-mix-${tag}.jpg`)), "移动挂载相册时其下 local 受管子相册磁盘目录同步迁入目标受管父目录");
   eq((await admin.get(`/f/${mixId}`)).status, 200, "混合嵌套移动后受管子相册内文件仍可访问");
-  r = await admin.patch(`/albums/${k2024.code}`, { parent: M.code });
-  if (DATA) ok(fs.existsSync(path.join(DATA, "albums", MChildManaged.code, `mgd-mix-${tag}.jpg`)), "挂载相册移回顶层挂载树后其下 local 受管子相册目录同步迁回顶层");
+  r = await admin.patch(`/albums/${k2024.code}`, { parent: null });
+  if (DATA) ok(fs.existsSync(path.join(DATA, "albums", MChildManaged.code, `mgd-mix-${tag}.jpg`)), "挂载相册移回顶层后其下 local 受管子相册目录同步迁回顶层");
 
   // 熔断:一次扫描大面积消失时不批量清理(样本 ≥ SCAN_PRUNE_MIN_COUNT 才触发,小库不测)
-  // 删除挂载相册:源文件保留,且挂在其下的受管相册上移保留而不被误删
+  // 删除挂载相册:源文件保留,已移到顶层的物理子目录挂载一并清理,且挂在其下的受管相册上移保留而不被误删
   const before = listFilesRec(H).length;
   r = await admin.del(`/albums/${M.code}`);
   ok(r.status === 200, "删除挂载相册(仅解除登记)", r.buf.toString().slice(0, 150));
