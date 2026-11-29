@@ -22,3 +22,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     return fail(e);
   }
 }
+
+export const HEAD = GET;

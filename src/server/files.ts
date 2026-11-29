@@ -7,6 +7,8 @@ import { config } from "./config";
 import { ApiError, E } from "./http";
 import { verifyKey } from "./keys";
 import { derivedPath, type Variant } from "./media/derive";
+import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf } from "./media/faststart";
+import { parseByteRange, shouldHonorRange } from "./media/mp4";
 import { canSee } from "./media/service";
 import { count, overLimit } from "./rate";
 import { clientIp } from "./router";
@@ -26,42 +28,94 @@ const PLACEHOLDER = Buffer.from(
   `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><rect width="480" height="320" fill="#d9d4c5"/><text x="240" y="165" fill="#83827d" font-size="20" text-anchor="middle" font-family="sans-serif">processing…</text></svg>`,
 );
 
-function toWeb(stream: Readable): ReadableStream {
-  return Readable.toWeb(stream) as unknown as ReadableStream;
+/**
+ * 将 Node Readable 包装为 Web ReadableStream:
+ *  - 支持流式背压(desiredSize <= 0 时暂停读取,pull 时恢复),防止大视频文件堆积在内存
+ *  - 客户端断开连接(AbortSignal)或取消流(cancel)时立即 destroy 底层文件句柄 / S3 HTTP 流
+ */
+function toWeb(stream: Readable, signal?: AbortSignal): ReadableStream {
+  let closed = false;
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (!stream.destroyed) stream.destroy();
+  };
+  if (signal) {
+    if (signal.aborted) {
+      cleanup();
+    } else {
+      signal.addEventListener("abort", cleanup, { once: true });
+      stream.once("close", () => signal.removeEventListener("abort", cleanup));
+    }
+  }
+  return new ReadableStream({
+    start(controller) {
+      stream.on("data", (chunk: Buffer | Uint8Array) => {
+        if (closed) return;
+        try {
+          controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+            stream.pause();
+          }
+        } catch {
+          cleanup();
+        }
+      });
+      stream.once("end", () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* ignore */
+        }
+      });
+      stream.once("error", (err) => {
+        if (closed || signal?.aborted) return;
+        closed = true;
+        try {
+          controller.error(err);
+        } catch {
+          /* ignore */
+        }
+      });
+      stream.once("close", () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* ignore */
+        }
+      });
+    },
+    pull() {
+      if (!closed && stream.isPaused()) {
+        stream.resume();
+      }
+    },
+    cancel() {
+      cleanup();
+    },
+  });
 }
 
 const cd = (name: string, attach: boolean) =>
   `${attach ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name).replace(/['()]/g, escape)}`;
 
-function parseRange(header: string | null, size: number): { start: number; end: number } | "invalid" | null {
-  if (!header) return null;
-  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
-  if (!m || (m[1] === "" && m[2] === "")) return null;
-  let start: number;
-  let end: number;
-  if (m[1] === "") {
-    const n = Number(m[2]);
-    start = Math.max(0, size - n);
-    end = size - 1;
-  } else {
-    start = Number(m[1]);
-    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-  }
-  if (size === 0 || start > end || start >= size) return "invalid";
-  return { start, end };
-}
-
 async function serveDerived(req: Request, id: string, variant: Variant, filename: string, publicCache: boolean, inlineName?: string) {
   const p = derivedPath(id, variant);
   const st = await fs.stat(p).catch(() => null);
   if (!st) {
-    return new Response(new Uint8Array(PLACEHOLDER), {
+    return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), {
       headers: { "content-type": "image/svg+xml", "cache-control": "no-store", "x-pgs-state": "processing" },
     });
   }
   const etag = `"${id}-${variant}-${st.mtimeMs.toString(36)}-${st.size}"`;
+  const lastModified = new Date(Math.floor(st.mtimeMs / 1000) * 1000).toUTCString();
   const headers: Record<string, string> = {
     etag,
+    "last-modified": lastModified,
     "content-type": "image/webp",
     // 5 分钟:内容变化后很快失效,同时保留 ETag/304 回源校验(issue §11.6)
     "cache-control": publicCache ? "public, max-age=300" : "private, max-age=300",
@@ -74,10 +128,15 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
   void filename;
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
   headers["content-length"] = String(st.size);
-  return new Response(toWeb(createReadStream(p)), { headers });
+  if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+  return new Response(toWeb(createReadStream(p), req.signal), { headers });
 }
 
 interface FileRow {
+  id: string;
+  kind: string;
+  size: number;
+  hash: string | null;
   storage: string;
   storageKey: string;
   mime: string;
@@ -87,28 +146,86 @@ interface FileRow {
 async function serveOriginal(req: Request, row: FileRow, attach: boolean) {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
-  if (!info) throw E.notFound("原文件不存在或已被移除");
-  const range = parseRange(req.headers.get("range"), info.size);
-  if (range === "invalid") {
-    return new Response(null, { status: 416, headers: { "content-range": `bytes */${info.size}` } });
+  if (!info) {
+    if (row.kind === "video") await invalidateVideoCache(row.id);
+    throw E.notFound("原文件不存在或已被移除");
   }
+
+  // 在线播放或内联预览视频时:自动解析/生成 MP4 Fast Start 派生文件(moov 位于 mdat 前),
+  // 显式原文件附件下载(dl=1, attach=true)则始终直接输出原始文件字节
+  const resolved =
+    row.kind === "video" && !attach
+      ? await resolveVideoPlaybackSource(row, info)
+      : {
+          kind: "original" as const,
+          size: info.size,
+          mtimeMs: info.mtimeMs,
+          ver: videoVersionOf(row, info),
+          fastStart: "not-mp4" as const,
+        };
+
+  const totalSize = resolved.size;
+  const mtimeMs = resolved.mtimeMs;
+  const etag = `"${row.id}-${resolved.kind === "derived" ? "fs" : "orig"}-${resolved.ver}-${totalSize}"`;
+  const lastModified = new Date(Math.floor(mtimeMs / 1000) * 1000).toUTCString();
+
   const headers: Record<string, string> = {
-    "content-type": row.mime,
+    "content-type": resolved.kind === "derived" ? "video/mp4" : row.mime,
     "accept-ranges": "bytes",
     "content-disposition": cd(row.filename, attach),
     "cache-control": "private, no-store",
+    etag,
+    "last-modified": lastModified,
     "x-content-type-options": "nosniff",
     "x-robots-tag": "noindex, noimageindex",
     "referrer-policy": "no-referrer",
   };
-  const out = await driver.open(row.storageKey, range ?? undefined);
-  if (range) {
-    headers["content-range"] = `bytes ${range.start}-${range.end}/${info.size}`;
-    headers["content-length"] = String(range.end - range.start + 1);
-    return new Response(toWeb(out.stream), { status: 206, headers });
+  if (row.kind === "video") {
+    headers["x-pgs-faststart"] = attach ? "original" : resolved.fastStart;
   }
-  headers["content-length"] = String(info.size);
-  return new Response(toWeb(out.stream), { headers });
+
+  const rangeHeader = req.headers.get("range");
+  if (!rangeHeader && req.headers.get("if-none-match") === etag) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  const honorRange = shouldHonorRange(req.headers.get("if-range"), etag, mtimeMs);
+  const range = rangeHeader && honorRange ? parseByteRange(rangeHeader, totalSize) : null;
+  if (range === "invalid") {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        ...headers,
+        "content-range": `bytes */${totalSize}`,
+        "content-length": "0",
+      },
+    });
+  }
+
+  if (range) {
+    headers["content-range"] = `bytes ${range.start}-${range.end}/${totalSize}`;
+    headers["content-length"] = String(range.end - range.start + 1);
+    if (req.method === "HEAD") {
+      return new Response(null, { status: 206, headers });
+    }
+    if (resolved.kind === "derived" && resolved.filePath) {
+      const stream = createReadStream(resolved.filePath, { start: range.start, end: range.end });
+      return new Response(toWeb(stream, req.signal), { status: 206, headers });
+    }
+    const out = await driver.open(row.storageKey, range, totalSize);
+    return new Response(toWeb(out.stream, req.signal), { status: 206, headers });
+  }
+
+  headers["content-length"] = String(totalSize);
+  if (req.method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  if (resolved.kind === "derived" && resolved.filePath) {
+    const stream = totalSize === 0 ? createReadStream(resolved.filePath, { start: 0, end: -1 }) : createReadStream(resolved.filePath);
+    return new Response(toWeb(stream, req.signal), { status: 200, headers });
+  }
+  const out = await driver.open(row.storageKey, undefined, totalSize);
+  return new Response(toWeb(out.stream, req.signal), { status: 200, headers });
 }
 
 function looksLikeMediaElement(req: Request): boolean {
@@ -128,6 +245,8 @@ const FILE_COLS = {
   id: media.id,
   albumId: media.albumId,
   kind: media.kind,
+  size: media.size,
+  hash: media.hash,
   mime: media.mime,
   filename: media.filename,
   storage: media.storage,
@@ -154,7 +273,7 @@ export async function serveMedia(
     if (overLimit(`key:${ip}`, config.keyRatePerMin)) {
       throw E.tooMany("密钥校验失败次数过多,请稍后再试", 60);
     }
-    keyOk = await verifyKey(key, !rangeStart || rangeStart[1] === "0");
+    keyOk = await verifyKey(key, req.method !== "HEAD" && (!rangeStart || rangeStart[1] === "0"));
     if (!keyOk) {
       count(`key:${ip}`);
       throw new ApiError(403, "invalid_key", "下载密钥无效或已过期");

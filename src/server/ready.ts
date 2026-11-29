@@ -10,6 +10,7 @@ import { syncEnvAdmin } from "./auth";
 import { config, dirs } from "./config";
 import { purgeExpiredKeys } from "./keys";
 import { sweepHdCache } from "./hd/cache";
+import { sweepVideoCache } from "./media/faststart";
 import { processMedia, rejectMedia } from "./media/derive";
 import { probeMedia } from "./media/probe";
 import { startCorruptSweeper } from "./media/corrupt";
@@ -92,8 +93,10 @@ async function init() {
     void purgeExpiredKeys().catch(() => undefined);
     void cleanTmp().catch(() => undefined);
     void sweepHdCache().catch(() => undefined);
+    void sweepVideoCache().catch(() => undefined);
   }, 3600_000);
   void sweepHdCache().catch(() => undefined);
+  void sweepVideoCache().catch(() => undefined);
   hourly.unref();
   void purgeExpiredKeys().catch(() => undefined);
   // 疑似损坏文件的自动清理(停止上传满 CORRUPT_AUTO_PURGE_HOURS 小时后)

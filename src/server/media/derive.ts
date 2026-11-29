@@ -11,6 +11,7 @@ import { media } from "@/db/schema";
 import { config, dirs } from "../config";
 import { materialize } from "../storage";
 import { buildSearchText, extractImageMeta, grabVideoFrame, probeVideo, type MediaMeta } from "./metadata";
+import { invalidateVideoCache, prewarmVideoFastStart } from "./faststart";
 import { invalidateHd } from "../hd/cache";
 import { getSite } from "../settings";
 import { decodeBmp, isBmp } from "./bmp";
@@ -32,8 +33,11 @@ export function derivedPath(id: string, variant: Variant): string {
 }
 
 export async function removeDerived(id: string) {
-  await invalidateHd(id);
-  await Promise.all((["thumb", "preview"] as Variant[]).map((v) => fs.unlink(derivedPath(id, v)).catch(() => undefined)));
+  await Promise.all([
+    invalidateHd(id),
+    invalidateVideoCache(id),
+    ...(["thumb", "preview"] as Variant[]).map((v) => fs.unlink(derivedPath(id, v)).catch(() => undefined)),
+  ]);
 }
 
 /** 上传到远程存储时保留的本地副本路径,避免再下载一次;处理后删除 */
@@ -160,7 +164,7 @@ export async function rejectMedia(id: string, reason: string): Promise<void> {
 /** 只取处理所需的列(避免每次都拉取 meta jsonb / search_text 等大字段) */
 const PROCESS_COLS = {
   id: media.id, albumId: media.albumId, kind: media.kind, filename: media.filename, mime: media.mime, size: media.size,
-  storage: media.storage, storageKey: media.storageKey,
+  hash: media.hash, storage: media.storage, storageKey: media.storageKey,
 };
 
 export async function processMedia(id: string): Promise<void> {
@@ -170,7 +174,7 @@ export async function processMedia(id: string): Promise<void> {
     await dropLocalHint(id);
     return;
   }
-  await invalidateHd(id); // 重新处理 = 原文件可能已变化,旧高清缓存作废
+  await Promise.all([invalidateHd(id), invalidateVideoCache(id)]); // 重新处理 = 原文件可能已变化,旧高清与视频缓存作废
   // 开始处理的标记:若进程在处理中崩溃(OOM / SIGBUS),下次启动据此识别并限制重试次数
   await db.update(media).set({ processingStartedMs: Date.now() }).where(eq(media.id, id));
   const hint = localHints.get(id);
@@ -250,6 +254,8 @@ export async function processMedia(id: string): Promise<void> {
       } finally {
         await fs.unlink(tmpPng).catch(() => undefined);
       }
+      // 趁本地物化路径仍在,检查 MP4 是否满足 Fast Start(moov 在 mdat 前),不满足则无损重封装到派生缓存
+      await prewarmVideoFastStart(row, file);
     }
 
     if (takenAt && takenAt.getFullYear() >= 1990 && takenAt.getTime() < Date.now() + 86_400_000) {

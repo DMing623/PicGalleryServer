@@ -12,10 +12,10 @@
 - [x] 1.5 更新前端 `src/components/useHd.ts` 与 `src/components/Viewer.tsx`：保持动态 WebP 动画预览与缩放体验，支持降级状态展示
 
 ## 阶段 2：需求二 —— MP4 支持 HTTP Range 和 Fast Start
-- [ ] 2.1 新增 `src/server/media/mp4.ts`：ISOBMFF/MP4 顶层 Box 随机读取解析，判断 `moov` 是否位于 `mdat` 之前（Fast Start 检测）
-- [ ] 2.2 新增 `src/server/media/faststart.ts`（并联动 `config.ts`、`derive.ts`、`ready.ts`、`api/admin.ts`）：独立视频 Fast Start 派生缓存、FFmpeg 无损重封装（`-c copy -movflags +faststart`）、已满足 Fast Start 免重复处理、并发合并、失败重试与状态管理、LRU+TTL 清理、源删除/重处理清理与失败回退原文件
-- [ ] 2.3 完善 `src/server/files.ts`、`src/server/storage/index.ts`、`src/app/f/[id]/route.ts`、`src/app/api/v1/[[...path]]/route.ts`：完整支持 GET/HEAD/Range（`bytes=start-end`、`bytes=start-`、`bytes=-suffix`）、200/206/416/304、`ETag`/`Last-Modified`/`If-Range`、客户端断连销毁流、本地随机读取与 S3 原生 Range 优化
-- [ ] 2.4 优化前端 `src/components/Viewer.tsx`：视频 `<video preload="metadata">` 优先获取元数据，切换视频或关闭查看器时主动释放连接与中止请求
+- [x] 2.1 新增 `src/server/media/mp4.ts`：ISOBMFF/MP4 顶层 Box 随机读取解析，判断 `moov` 是否位于 `mdat` 之前（Fast Start 检测）
+- [x] 2.2 新增 `src/server/media/faststart.ts`（并联动 `config.ts`、`derive.ts`、`ready.ts`、`api/admin.ts`）：独立视频 Fast Start 派生缓存、FFmpeg 无损重封装（`-c copy -movflags +faststart`）、已满足 Fast Start 免重复处理、并发合并、失败重试与状态管理、LRU+TTL 清理、源删除/重处理清理与失败回退原文件
+- [x] 2.3 完善 `src/server/files.ts`、`src/server/storage/index.ts`、`src/app/f/[id]/route.ts`、`src/app/api/v1/[[...path]]/route.ts`：完整支持 GET/HEAD/Range（`bytes=start-end`、`bytes=start-`、`bytes=-suffix`）、200/206/416/304、`ETag`/`Last-Modified`/`If-Range`、客户端断连销毁流、本地随机读取与 S3 原生 Range 优化
+- [x] 2.4 优化前端 `src/components/Viewer.tsx`：视频 `<video preload="metadata">` 优先获取元数据，切换视频或关闭查看器时主动释放连接与中止请求
 
 ## 阶段 3：测试套件补充、文档同步与最终验证
 - [ ] 3.1 新增单元测试（`scripts/unit/webp.test.mjs`、`scripts/unit/mp4.test.mjs`）并在集成测试（`scripts/test-hd.mjs`、`scripts/test-e2e.mjs`）中覆盖动态 WebP 与 MP4 Range / Fast Start 验收用例

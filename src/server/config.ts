@@ -257,5 +257,7 @@ export const dirs = {
   branding: path.join(config.dataDir, "branding"),
   /** 高清预览临时缓存(独立于永久派生图,不通过任何静态 URL 暴露) */
   hdCache: config.hd.cacheDir,
+  /** 视频 Fast Start 派生缓存(独立于原文件与永久派生图,LRU+TTL 管理) */
+  videoCache: path.join(config.dataDir, "cache", "video"),
   logs: path.join(config.dataDir, "logs"),
 };

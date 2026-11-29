@@ -379,6 +379,7 @@ export default function Viewer({
   const { can } = useApp();
   const cur = items[index];
   const root = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const detailCache = useRef(new Map<string, Detail>());
   const loadReqId = useRef(0);
   const [d, setD] = useState<Detail | null>(null);
@@ -426,6 +427,21 @@ export default function Viewer({
     setEditing(false);
     void load();
   }, [cur.id, load]);
+
+  // 切换视频或关闭查看器时主动释放浏览器底层媒体网络缓冲流,避免遗留后台下载任务
+  useEffect(() => {
+    const el = videoRef.current;
+    return () => {
+      if (!el) return;
+      try {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [cur.id, d?.streamUrl]);
 
   // 处理中则轮询详情,以便尽快显示元数据
   useEffect(() => {
@@ -525,9 +541,11 @@ export default function Viewer({
             <div className="absolute inset-0 flex items-center justify-center p-2 pt-14">
               {d?.streamUrl ? (
                 <video
+                  ref={videoRef}
                   key={d.streamUrl}
                   src={d.streamUrl}
                   poster={cur.previewUrl}
+                  preload="metadata"
                   controls
                   controlsList="nodownload noremoteplayback"
                   disablePictureInPicture

@@ -30,7 +30,7 @@ export interface OpenResult {
 
 export interface StorageDriver {
   put(key: string, srcPath: string, mime: string): Promise<void>;
-  open(key: string, range?: { start: number; end: number }): Promise<OpenResult>;
+  open(key: string, range?: { start: number; end: number }, knownSize?: number): Promise<OpenResult>;
   stat(key: string): Promise<{ size: number; mtimeMs: number } | null>;
   remove(key: string): Promise<void>;
   localPath(key: string): string | null;
@@ -52,14 +52,18 @@ function fsDriver(resolve: (key: string) => string): StorageDriver {
     async put(key, srcPath) {
       await moveFile(srcPath, resolve(key));
     },
-    async open(key, range) {
+    async open(key, range, knownSize) {
       const p = resolve(key);
-      const st = await fs.stat(p).catch(() => null);
-      if (!st || !st.isFile()) throw E.notFound("原文件不存在或已被移除");
+      let size = knownSize;
+      if (size === undefined) {
+        const st = await fs.stat(p).catch(() => null);
+        if (!st || !st.isFile()) throw E.notFound("原文件不存在或已被移除");
+        size = st.size;
+      }
       const start = range?.start ?? 0;
-      const end = Math.min(range?.end ?? st.size - 1, st.size - 1);
-      const stream = st.size === 0 ? createReadStream(p, { start: 0, end: -1 }) : createReadStream(p, { start, end });
-      return { stream, size: st.size, start, end };
+      const end = Math.min(range?.end ?? size - 1, size - 1);
+      const stream = size === 0 ? createReadStream(p, { start: 0, end: -1 }) : createReadStream(p, { start, end });
+      return { stream, size, start, end };
     },
     async stat(key) {
       const st = await fs.stat(resolve(key)).catch(() => null);
@@ -114,11 +118,15 @@ async function getS3(): Promise<StorageDriver> {
       );
       // 注意: s3 驱动不删除源文件,由调用方决定(便于复用本地副本生成缩略图)
     },
-    async open(key, range) {
-      const head = await this.stat(key);
-      if (!head) throw E.notFound("原文件不存在于对象存储");
+    async open(key, range, knownSize) {
+      let size = knownSize;
+      if (size === undefined) {
+        const head = await this.stat(key);
+        if (!head) throw E.notFound("原文件不存在于对象存储");
+        size = head.size;
+      }
       const start = range?.start ?? 0;
-      const end = Math.min(range?.end ?? head.size - 1, head.size - 1);
+      const end = Math.min(range?.end ?? size - 1, size - 1);
       const out = await client.send(
         new sdk.GetObjectCommand({
           Bucket: cfg.bucket,
@@ -126,7 +134,7 @@ async function getS3(): Promise<StorageDriver> {
           Range: range ? `bytes=${start}-${end}` : undefined,
         }),
       );
-      return { stream: out.Body as Readable, size: head.size, start, end };
+      return { stream: out.Body as Readable, size, start, end };
     },
     async stat(key) {
       try {
