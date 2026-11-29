@@ -245,13 +245,47 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
     return m;
   }, [albums]);
 
+  /**
+   * 依据最新相册树校准当前面包屑路径:
+   * - 若当前相册或其祖先被删除,回退到路径上最近仍存在的祖先(直至顶层);
+   * - 若相册被移动(父级改变),按实际 parent 链重建完整祖先路径,避免面包屑与当前层级失步。
+   */
+  const activePath = useMemo(() => {
+    if (!loaded || path.length === 0) return path;
+    let target: AlbumDto | undefined;
+    for (let i = path.length - 1; i >= 0; i--) {
+      const hit = byCode.get(path[i]);
+      if (hit) {
+        target = hit;
+        break;
+      }
+    }
+    if (!target) return [];
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur: AlbumDto | undefined = target;
+    while (cur && !seen.has(cur.code) && chain.length < 64) {
+      seen.add(cur.code);
+      chain.unshift(cur.code);
+      cur = cur.parent ? byCode.get(cur.parent) : undefined;
+    }
+    return chain;
+  }, [loaded, path, byCode]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    if (activePath.length !== path.length || activePath.some((c, i) => c !== path[i])) {
+      setPath(activePath);
+    }
+  }, [loaded, activePath, path]);
+
   /** 只显示当前层级的相册(子相册默认隐藏,点文件夹图标进入) */
   const current = useMemo(() => {
-    const parent = path.length ? path[path.length - 1] : null;
+    const parent = activePath.length ? activePath[activePath.length - 1] : null;
     return albums.filter((a) => (a.parent ?? null) === parent);
-  }, [albums, path]);
+  }, [albums, activePath]);
 
-  const crumbs = useMemo(() => path.map((c) => byCode.get(c)).filter((a): a is AlbumDto => !!a), [path, byCode]);
+  const crumbs = useMemo(() => activePath.map((c) => byCode.get(c)).filter((a): a is AlbumDto => !!a), [activePath, byCode]);
 
   const childCount = useCallback((code: string) => childCountMap.get(code) ?? 0, [childCountMap]);
 
@@ -264,7 +298,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
       if (!pick) return;
       storage = pick;
     }
-    const parent = path.length ? path[path.length - 1] : null;
+    const parent = activePath.length ? activePath[activePath.length - 1] : null;
     try {
       await api("/albums", { method: "POST", json: { name, storage, visibility: "private", parent } });
       await load();
@@ -288,11 +322,11 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
         {crumbs.map((c, i) => (
           <span key={c.code} className="flex min-w-0 items-center gap-1">
             <span className="muted shrink-0">/</span>
-            <button className="min-w-0 break-all text-left hover:underline" onClick={() => setPath(path.slice(0, i + 1))}>{c.name}</button>
+            <button className="min-w-0 break-all text-left hover:underline" onClick={() => setPath(activePath.slice(0, i + 1))}>{c.name}</button>
           </span>
         ))}
-        {path.length > 0 && (
-          <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={() => setPath(path.slice(0, -1))}>⬆ 上一级</button>
+        {activePath.length > 0 && (
+          <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={() => setPath(activePath.slice(0, -1))}>⬆ 上一级</button>
         )}
       </div>
 
@@ -307,7 +341,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
                     className="grid h-6 w-6 shrink-0 place-items-center rounded-md hover:bg-black/10"
                     title={`进入「${a.name}」查看 ${kids} 个子相册`}
                     aria-label={`进入 ${a.name}`}
-                    onClick={() => setPath([...path, a.code])}
+                    onClick={() => setPath([...activePath, a.code])}
                   >
                     📁
                   </button>
@@ -320,7 +354,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
                 <code className="muted text-xs">{a.code}</code>
                 <span className="muted text-xs">{a.counts.media} 项 · {bytes(a.counts.size)}</span>
                 {kids > 0 && (
-                  <button className="chip cursor-pointer" onClick={() => setPath([...path, a.code])}>{kids} 个子相册 ›</button>
+                  <button className="chip cursor-pointer" onClick={() => setPath([...activePath, a.code])}>{kids} 个子相册 ›</button>
                 )}
                 {a.counts.pending > 0 && <span className="chip">处理中 {a.counts.pending}</span>}
                 {a.counts.failed > 0 && <span className="chip" style={{ color: "#c0392b" }}>失败 {a.counts.failed}</span>}
@@ -332,7 +366,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
         })}
         {!current.length && (
           <p className="muted text-sm">
-            {!loaded ? "加载中…" : path.length ? "该相册下没有子相册。" : "还没有相册。"}
+            {!loaded ? "加载中…" : activePath.length ? "该相册下没有子相册。" : "还没有相册。"}
           </p>
         )}
       </div>
