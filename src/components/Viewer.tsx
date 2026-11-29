@@ -549,7 +549,17 @@ export default function Viewer({
               zoomable
               alt={cur.filename}
               onSwipe={(dir) => (dir > 0 ? next() : prev())}
-            />
+            >
+              {hd.state?.animated === "degraded" && (
+                <div
+                  data-nodrag
+                  className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] text-amber-200 backdrop-blur"
+                  title={hd.state.degradedReason ?? "已降级"}
+                >
+                  已安全降级为首帧静态高清预览
+                </div>
+              )}
+            </ZoomStage>
           ) : (
             /* 高清图(已含水印)就绪前只显示加载状态,不先展示无水印的预览图 */
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">

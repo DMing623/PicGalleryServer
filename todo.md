@@ -5,11 +5,11 @@
 - [x] 创建 `todo.md` 并推送初始任务规划至 GitHub
 
 ## 阶段 1：需求一 —— 高清预览保留动态 WebP 动画
-- [ ] 1.1 新增 `src/server/media/webp.ts`：RIFF/WEBP 容器与 `VP8X`/`ANIM`/`ANMF` 块解析，区分静态 WebP 与动态 WebP，提取宽高、帧数、帧延迟、循环次数、透明通道与完整性信息
-- [ ] 1.2 更新 `src/server/media/probe.ts` 与 `src/server/media/estimate.ts`：支持 WebP 头部/块探测与动态 WebP 多帧内存估算
-- [ ] 1.3 更新 `src/server/hd/watermark.ts`：支持动态 WebP 首帧合成水印并保留全部动画帧、帧延迟、循环次数与透明通道；静态图片保持原有处理流程
-- [ ] 1.4 更新 `src/server/hd/service.ts` 与 `src/server/hd/cache.ts`：实现动态 WebP 多帧缩放、并发合并、旧版静态缓存升级失效，以及超限/异常动画的安全降级策略（`x-pgs-animated: 0|1|degraded`、`x-pgs-degraded-reason`）
-- [ ] 1.5 更新前端 `src/components/useHd.ts` 与 `src/components/Viewer.tsx`：保持动态 WebP 动画预览与缩放体验，支持降级状态展示
+- [x] 1.1 新增 `src/server/media/webp.ts`：RIFF/WEBP 容器与 `VP8X`/`ANIM`/`ANMF` 块解析，区分静态 WebP 与动态 WebP，提取宽高、帧数、帧延迟、循环次数、透明通道与完整性信息
+- [x] 1.2 更新 `src/server/media/probe.ts` 与 `src/server/media/estimate.ts`：支持 WebP 头部/块探测与动态 WebP 多帧内存估算
+- [x] 1.3 更新 `src/server/hd/watermark.ts`：支持动态 WebP 首帧合成水印并保留全部动画帧、帧延迟、循环次数与透明通道；静态图片保持原有处理流程
+- [x] 1.4 更新 `src/server/hd/service.ts` 与 `src/server/hd/cache.ts`：实现动态 WebP 多帧缩放、并发合并、旧版静态缓存升级失效，以及超限/异常动画的安全降级策略（`x-pgs-animated: 0|1|degraded`、`x-pgs-degraded-reason`）
+- [x] 1.5 更新前端 `src/components/useHd.ts` 与 `src/components/Viewer.tsx`：保持动态 WebP 动画预览与缩放体验，支持降级状态展示
 
 ## 阶段 2：需求二 —— MP4 支持 HTTP Range 和 Fast Start
 - [ ] 2.1 新增 `src/server/media/mp4.ts`：ISOBMFF/MP4 顶层 Box 随机读取解析，判断 `moov` 是否位于 `mdat` 之前（Fast Start 检测）

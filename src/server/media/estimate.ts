@@ -23,6 +23,8 @@ export interface ProbeMeta {
   format?: string;
   width?: number;
   height?: number;
+  /** 动画帧数(静态图片为 1 或未定义;动态 WebP > 1) */
+  pages?: number;
   progressive?: boolean;
   /** 位深,sharp 的 depth 字段:uchar / ushort / ... */
   depth?: string;
@@ -109,8 +111,14 @@ export function layoutOf(m: ProbeMeta): Layout {
 
 export function estimateMemory(meta: ProbeMeta, stage: EstStage, opts: { filename?: string } = {}): MediaMemoryEstimate {
   const known = !!(meta.width && meta.height);
-  const mp = known ? (meta.width! * meta.height!) / 1e6 : megapixelsFromSize(meta.sizeBytes ?? 0, meta.mime, opts.filename);
-  const dims = known ? `${meta.width}×${meta.height}` : `约 ${mp.toFixed(1)}MP(按文件大小反推)`;
+  const frameMp = known ? (meta.width! * meta.height!) / 1e6 : megapixelsFromSize(meta.sizeBytes ?? 0, meta.mime, opts.filename);
+  const pages = meta.pages && meta.pages > 1 ? Math.floor(meta.pages) : 1;
+  // 派生图(derive)仅取首帧,开销与帧数无关;高清预览(hd-miss / hd-wm)处理多帧动态图时,libvips 会把全部帧展开为纵向长条
+  const multiFrame = pages > 1 && (stage === "hd-miss" || stage === "hd-wm");
+  const mp = multiFrame ? frameMp * pages : frameMp;
+  const dims = known
+    ? `${meta.width}×${meta.height}${multiFrame ? `×${pages}帧` : ""}`
+    : `约 ${mp.toFixed(1)}MP(按文件大小反推)`;
 
   if (stage === "video") return pack(VIDEO_COEF, 0, "video", "视频按 ffmpeg 子进程固定经验值估算");
   if (stage === "hd-wm") return pack(WM_COEF, mp, "stream", `水印合成 ${dims}`);

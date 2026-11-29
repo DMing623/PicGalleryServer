@@ -33,7 +33,7 @@ export function expandWatermarkText(host: string): string {
 }
 
 /** 水印渲染逻辑版本:改动 buildLayer / applyWatermark 的输出时 +1,使旧成品缓存整体失效 */
-const WM_RENDER_VERSION = 1;
+const WM_RENDER_VERSION = 2;
 
 /**
  * 游客水印成品缓存的「水印指纹」(8 位十六进制):
@@ -162,18 +162,40 @@ export interface WatermarkOpts {
   userId: string | null;
 }
 
-/** 把水印合成进 WebP,返回新的 WebP。失败时抛错(不会退回无水印图片) */
+/** 把水印合成进 WebP,返回新的 WebP。动态 WebP 仅在第一帧(top:0, left:0)合成水印并保留全部帧、延迟与循环次数;失败时抛错(不会退回无水印图片) */
 export async function applyWatermark(webp: Buffer, o: WatermarkOpts): Promise<Buffer> {
   const wm = config.hd.wm;
   const meta = await sharp(webp).metadata();
   const W = meta.width ?? 0;
-  const H = meta.height ?? 0;
+  const H = meta.pageHeight ?? meta.height ?? 0;
+  const pages = meta.pages ?? 1;
   if (!W || !H) throw new Error("无法读取高清图尺寸");
   const siteText = expandWatermarkText(o.host);
   const userText = wm.userMark && o.userId ? userMarkCode(o.userId) : null;
   const layer = await layerFor(W, H, siteText, userText);
-  return sharp(webp)
-    .composite([{ input: layer, blend: "over" }])
-    .webp({ quality: Math.min(95, config.hd.quality + 3) })
+  const quality = Math.min(95, config.hd.quality + 3);
+
+  // 静态图片:继续沿用单帧快速路径,零额外开销
+  if (pages <= 1) {
+    return sharp(webp)
+      .composite([{ input: layer, blend: "over" }])
+      .webp({ quality })
+      .toBuffer();
+  }
+
+  // 动态 WebP:在纵向展开帧条带的首帧(top:0, left:0)合成水印,保持全部帧、帧延迟、循环次数与透明通道
+  const loop = meta.loop ?? 0;
+  const delay = meta.delay;
+  let out = await sharp(webp, { animated: true, failOn: "none", limitInputPixels: false })
+    .composite([{ input: layer, top: 0, left: 0, blend: "over" }])
+    .webp({ quality, alphaQuality: 100, loop, delay })
     .toBuffer();
+  const outMeta = await sharp(out).metadata();
+  if ((outMeta.pages ?? 1) < pages) {
+    out = await sharp(webp, { animated: true, failOn: "none", limitInputPixels: false })
+      .composite([{ input: layer, top: 0, left: 0, blend: "over" }])
+      .webp({ lossless: true, loop, delay })
+      .toBuffer();
+  }
+  return out;
 }

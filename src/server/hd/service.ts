@@ -13,10 +13,11 @@ import { ApiError, E } from "../http";
 import { AdmissionAbortError, AdmissionTimeoutError } from "../admission";
 import { bmpInput, heicToJpeg } from "../media/derive";
 import { isBmp } from "../media/bmp";
-import { estimateMemory, limitMessage } from "../media/estimate";
+import { estimateMemory, limitMessage, pixelLimitMessage } from "../media/estimate";
 import { metaForRow } from "../media/probe";
 import { baseUrl, canSee, hostTrusted } from "../media/service";
 import { isHeic } from "../media/types";
+import { isWebpCandidate, parseWebpBuffer, probeWebpFile, type WebpInfo } from "../media/webp";
 import { getScheduler, limiter } from "../queue";
 import { driverFor, materialize } from "../storage";
 import { ID_RE, genOf, getCached, getCachedWm, hdStats, invalidateHd, putCached, putCachedWm } from "./cache";
@@ -92,10 +93,75 @@ async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row 
 
 /* ---------- 转换 ---------- */
 
-const gate = limiter(config.hd.concurrency, "hd");
-const inflight = new Map<string, Promise<Buffer>>();
+/** 动态 WebP 高清预览最大允许帧数(超出时安全降级为首帧静态高清预览,防止极端多帧动图打满内存/CPU) */
+export const HD_ANIM_MAX_FRAMES = 300;
+/** WebP 高清缓存代数标识:升级后自动使旧版单帧静态 WebP 缓存失效并重建为多帧动画 */
+const HD_WEBP_CACHE_TAG = "anim-v2";
 
-async function convert(row: Row, width: number): Promise<Buffer> {
+export interface ConvertResult {
+  buf: Buffer;
+  animated: boolean;
+  degradedReason: string | null;
+}
+
+const gate = limiter(config.hd.concurrency, "hd");
+const inflight = new Map<string, Promise<ConvertResult>>();
+
+async function convertStatic(input: string | Buffer, width: number): Promise<Buffer> {
+  const out = await sharp(input, { failOn: "none", limitInputPixels: config.hd.maxInputMp * 1_000_000 })
+    .rotate()
+    .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: config.hd.quality }) // 不保留任何元数据(EXIF/XMP/ICC/GPS 全部剥离)
+    .toBuffer();
+  const check = parseWebpBuffer(out);
+  if (!check.valid || check.width <= 0 || check.height <= 0) {
+    throw new Error("高清图编码结果校验失败");
+  }
+  return out;
+}
+
+async function convertAnimatedWebp(src: string, width: number, info: WebpInfo): Promise<Buffer> {
+  const maxPixels = config.hd.maxInputMp * 1_000_000;
+  const m = await sharp(src, { animated: true, failOn: "none", limitInputPixels: maxPixels }).metadata();
+  const pages = m.pages && m.pages > 1 ? m.pages : info.pages;
+  const loop = m.loop ?? info.loop ?? 0;
+  const delay = m.delay && m.delay.length === pages ? m.delay : info.delays.length === pages ? info.delays : m.delay;
+
+  let out = await sharp(src, { animated: true, failOn: "none", limitInputPixels: maxPixels })
+    .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: config.hd.quality, alphaQuality: 100, loop, delay })
+    .toBuffer();
+
+  let check = parseWebpBuffer(out);
+  // 若有损量化使相邻极相近帧被 libwebp 合并(导致帧数少于原图),回退无损 + 角落像素 1LSB 微调以完整保留全部帧与每帧延迟
+  if (check.valid && check.pages < pages) {
+    const raw = await sharp(src, { animated: true, failOn: "none", limitInputPixels: maxPixels })
+      .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const frameH = Math.floor(raw.info.height / pages);
+    const frameBytes = raw.info.width * frameH * raw.info.channels;
+    for (let p = 1; p < pages; p += 2) {
+      const idx = p * frameBytes;
+      if (idx < raw.data.length) raw.data[idx] ^= 1;
+    }
+    out = await sharp(raw.data, {
+      raw: { width: raw.info.width, height: raw.info.height, channels: raw.info.channels, pageHeight: frameH },
+      limitInputPixels: maxPixels,
+    })
+      .webp({ lossless: true, loop, delay })
+      .toBuffer();
+    check = parseWebpBuffer(out);
+  }
+
+  if (!check.valid || !check.animated || check.pages !== pages || check.width <= 0 || check.height <= 0) {
+    throw new Error(`动态 WebP 输出校验未通过(expected=${pages}, actual=${check.pages})`);
+  }
+  return out;
+}
+
+async function convert(row: Row, width: number, forceDegradeReason: string | null = null): Promise<ConvertResult> {
   hdStats.conversions++;
   const mat = await materialize(row.storage, row.storageKey); // 远程存储会下载到临时文件,finally 中必定清理
   // 挂载目录(ext)里的文件可能被外部程序原地截断;libvips 对 webp/heif 等格式会 mmap 源文件,
@@ -112,18 +178,63 @@ async function convert(row: Row, width: number): Promise<Buffer> {
       await fs.copyFile(mat.path, privateCopy, fsConstants.COPYFILE_FICLONE);
       src = privateCopy;
     }
-    let input: string | Buffer = src;
-    if (heic) input = await heicToJpeg(mat.path, true);
-    else if (bmp) {
-      const b = await bmpInput(mat.path);
-      input = b.input;
-      bmpCleanup = b.cleanup;
+    if (heic) {
+      const input = await heicToJpeg(mat.path, true);
+      return { buf: await convertStatic(input, width), animated: false, degradedReason: null };
     }
-    return await sharp(input, { failOn: "none", limitInputPixels: config.hd.maxInputMp * 1_000_000 })
-      .rotate()
-      .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
-      .webp({ quality: config.hd.quality }) // 不保留任何元数据(EXIF/XMP/ICC/GPS 全部剥离)
-      .toBuffer();
+    if (bmp) {
+      const b = await bmpInput(mat.path);
+      bmpCleanup = b.cleanup;
+      return { buf: await convertStatic(b.input, width), animated: false, degradedReason: null };
+    }
+
+    // 精确区分静态 WebP 与动态 WebP(同时识别内容为 WebP 但扩展名不符的情况)
+    const webpInfo = await probeWebpFile(src);
+    if (webpInfo.isWebp) {
+      if (!webpInfo.valid) {
+        // 动画块截断或损坏:尝试降级提取首帧静态高清图,若首帧也无法解码则抛错拒绝
+        const fallbackBuf = await convertStatic(src, width);
+        return { buf: fallbackBuf, animated: false, degradedReason: "corrupt_animated_webp" };
+      }
+      if (!webpInfo.animated) {
+        // 单帧静态 WebP:完全沿用原有静态处理流程
+        return { buf: await convertStatic(src, width), animated: false, degradedReason: null };
+      }
+      // 多帧动态 WebP:先检查单帧尺寸硬限制
+      const frameMp = (webpInfo.width * webpInfo.height) / 1e6;
+      if (frameMp > config.hd.maxInputMp) {
+        throw new ApiError(413, "hd_too_large", pixelLimitMessage(webpInfo.width, webpInfo.height, config.hd.maxInputMp));
+      }
+      // 检查多帧动画专属安全边界(超帧数 / 总像素超限 / 外部传入的内存预算降级原因)
+      const totalMp = frameMp * webpInfo.pages;
+      const degradeWhy =
+        forceDegradeReason ??
+        (webpInfo.pages > HD_ANIM_MAX_FRAMES
+          ? "frame_limit_exceeded"
+          : totalMp > config.hd.maxInputMp
+            ? "anim_pixel_limit_exceeded"
+            : null);
+      if (degradeWhy) {
+        const fallbackBuf = await convertStatic(src, width);
+        return { buf: fallbackBuf, animated: false, degradedReason: degradeWhy };
+      }
+      try {
+        const animBuf = await convertAnimatedWebp(src, width, webpInfo);
+        return { buf: animBuf, animated: true, degradedReason: null };
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        // 动画多帧处理异常时安全降级为首帧静态预览,绝不破坏原文件或静默伪装成正常动图
+        const fallbackBuf = await convertStatic(src, width);
+        return { buf: fallbackBuf, animated: false, degradedReason: "anim_process_failed" };
+      }
+    }
+
+    // 非 WebP 格式但含多帧(如 GIF):按项目策略仅取首帧,显式标记为降级而非静默当作动画返回
+    return {
+      buf: await convertStatic(src, width),
+      animated: false,
+      degradedReason: forceDegradeReason,
+    };
   } finally {
     if (bmpCleanup) await bmpCleanup();
     if (privateCopy) await fs.unlink(privateCopy).catch(() => undefined);
@@ -131,11 +242,11 @@ async function convert(row: Row, width: number): Promise<Buffer> {
   }
 }
 
-/** HD 水印阶段的内存估算:按「输出尺寸」而不是原图尺寸 */
-function wmEstimate(row: Row, width: number) {
+/** HD 水印阶段的内存估算:按「输出尺寸」而不是原图尺寸(动态 WebP 按帧数加权) */
+function wmEstimate(row: Row, width: number, pages = 1) {
   const ow = row.width && row.height ? Math.min(width, row.width) : width;
   const oh = row.width && row.height ? Math.min(config.hd.maxHeight, Math.round((ow * row.height) / row.width)) : Math.round(width * 0.75);
-  return estimateMemory({ width: ow, height: oh }, "hd-wm");
+  return estimateMemory({ width: ow, height: oh, pages }, "hd-wm");
 }
 
 /** 把准入控制的失败翻译成对客户端友好的响应 */
@@ -149,7 +260,8 @@ async function versionOf(row: Row): Promise<string | null> {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
   if (!info) return null;
-  return createHash("sha1").update(`${row.hash ?? ""}|${row.size}|${info.size}|${Math.round(info.mtimeMs)}`).digest("hex").slice(0, 12);
+  const tag = isWebpCandidate(row.filename, row.mime) ? `|${HD_WEBP_CACHE_TAG}` : "";
+  return createHash("sha1").update(`${row.hash ?? ""}|${row.size}|${info.size}|${Math.round(info.mtimeMs)}${tag}`).digest("hex").slice(0, 12);
 }
 
 /* ---------- 对外入口 ---------- */
@@ -207,8 +319,20 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
   })();
   const signal = req.signal;
   const waitOpts = { signal, timeoutMs: 15_000 };
-  const wmEst = wmOn ? wmEstimate(row, width).estMB : 1;
+  const singleWmEst = wmOn ? wmEstimate(row, width, 1).estMB : 1;
   const watermark = (buf: Buffer) => (wmOn ? gate(() => applyWatermark(buf, { host, userId: uid })) : Promise.resolve(buf));
+  const maybeWebp = isWebpCandidate(row.filename, row.mime);
+
+  /** 校验磁盘缓存文件是否有效:若源文件是动态 WebP 而磁盘缓存是旧版单帧静态图,视为过期并触发重建 */
+  const validateCachedWebp = async (buf: Buffer): Promise<{ ok: boolean; pages: number; animated: boolean }> => {
+    const info = parseWebpBuffer(buf);
+    if (!info.valid) return { ok: false, pages: 0, animated: false };
+    if (maybeWebp && !info.animated) {
+      const { meta } = await metaForRow(row);
+      if ((meta.pages ?? 1) > 1) return { ok: false, pages: 1, animated: false };
+    }
+    return { ok: true, pages: Math.max(1, info.pages), animated: info.animated };
+  };
 
   // 游客水印成品缓存(P1-4):游客水印不含用户标识,结果由「图 + 版本 + 宽度 + 水印指纹」唯一确定。
   // 登录用户带动态标识(U-XXXXXX),永不读写;水印文字含 {host} 而域名不可信(未配置 PUBLIC_BASE_URL / ALLOWED_HOSTS)时也不缓存。
@@ -223,55 +347,108 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
   //  miss       覆盖「转换 + 水印 + 响应」整条流水线的一次预算;转换完成后收缩为水印阶段预算
   let state: "hit" | "miss" | "coalesced" = "miss";
   let out: Buffer | null = null;
+  let animated = false;
+  let degradedReason: string | null = null;
   try {
     if (wmFp) {
       const done = await getCachedWm(row.id, ver, width, wmFp);
       if (done) {
-        out = done;
-        state = "hit";
-        wmCache = "hit";
-        hdStats.hits++;
+        const chk = await validateCachedWebp(done);
+        if (chk.ok) {
+          out = done;
+          animated = chk.animated;
+          state = "hit";
+          wmCache = "hit";
+          hdStats.hits++;
+        } else {
+          await invalidateHd(row.id);
+        }
       }
     }
     if (!out) {
       const key = `${row.id}.${ver}.${width}`;
       const cached = await getCached(row.id, ver, width);
-      let base: Buffer | null = cached;
-      state = "hit";
-      if (cached) hdStats.hits++;
-      else {
+      let baseConv: ConvertResult | null = null;
+      if (cached) {
+        const chk = await validateCachedWebp(cached);
+        if (chk.ok) {
+          baseConv = { buf: cached, animated: chk.animated, degradedReason: null };
+          state = "hit";
+          hdStats.hits++;
+        } else {
+          await invalidateHd(row.id);
+        }
+      }
+      if (!baseConv) {
         const running = inflight.get(key);
         if (running) {
           hdStats.coalesced++;
           state = "coalesced";
-          base = await running;
+          baseConv = await running;
         }
       }
-      if (base) {
-        const b = base;
-        out = await sched.withHd(wmEst, () => watermark(b), waitOpts);
+      if (baseConv) {
+        const b = baseConv;
+        animated = b.animated;
+        degradedReason = b.degradedReason;
+        const pages = b.animated ? Math.max(2, parseWebpBuffer(b.buf).pages) : 1;
+        const hitWmEst = wmOn ? wmEstimate(row, width, pages).estMB : 1;
+        out = await sched.withHd(hitWmEst, () => watermark(b.buf), waitOpts);
       } else {
         state = "miss";
         hdStats.misses++;
         // 必须在任何 await 之前同步登记 inflight,否则并发请求会各自转换(合并失效)
-        let settle!: { resolve: (b: Buffer) => void; reject: (e: unknown) => void };
-        const shared = new Promise<Buffer>((resolve, reject) => (settle = { resolve, reject }));
+        let settle!: { resolve: (r: ConvertResult) => void; reject: (e: unknown) => void };
+        const shared = new Promise<ConvertResult>((resolve, reject) => (settle = { resolve, reject }));
         shared.catch(() => undefined); // 没有合并请求时不产生未处理的 rejection
         inflight.set(key, shared);
         try {
           // 估算:优先用数据库里已有的宽高;S3 原图绝不为估算而提前下载
           const { meta, heic, bmp } = await metaForRow(row);
-          const est = estimateMemory(meta, heic ? "heic" : bmp ? "bmp" : "hd-miss", { filename: row.filename });
+          const singleMeta = { ...meta, pages: 1 };
+          const singleEst = estimateMemory(singleMeta, heic ? "heic" : bmp ? "bmp" : "hd-miss", { filename: row.filename });
           const hard = config.media.hardMaxMB;
-          if (hard > 0 && est.estMB > hard) throw new ApiError(413, "hd_too_large", limitMessage(est, hard));
+          if (meta.width && meta.height && (meta.width * meta.height) / 1e6 > config.hd.maxInputMp) {
+            throw new ApiError(413, "hd_too_large", pixelLimitMessage(meta.width, meta.height, config.hd.maxInputMp));
+          }
+          if (hard > 0 && singleEst.estMB > hard) throw new ApiError(413, "hd_too_large", limitMessage(singleEst, hard));
+
+          const pages = meta.pages && meta.pages > 1 ? meta.pages : 1;
+          const isWebp = meta.format === "webp" || maybeWebp;
+          let forceDegrade: string | null = null;
+          let runEstMB = singleEst.estMB;
+          let runWmEstMB = singleWmEst;
+
+          if (pages > 1) {
+            if (!isWebp) {
+              forceDegrade = "unsupported_anim_format";
+            } else {
+              const totalMp = meta.width && meta.height ? (meta.width * meta.height * pages) / 1e6 : 0;
+              const animEst = estimateMemory(meta, "hd-miss", { filename: row.filename });
+              const animWmEst = wmOn ? wmEstimate(row, width, pages).estMB : 1;
+              if (pages > HD_ANIM_MAX_FRAMES) forceDegrade = "frame_limit_exceeded";
+              else if (totalMp > config.hd.maxInputMp) forceDegrade = "anim_pixel_limit_exceeded";
+              else if (hard > 0 && (animEst.estMB > hard || animWmEst > hard)) forceDegrade = "anim_memory_limit_exceeded";
+              else {
+                runEstMB = animEst.estMB;
+                runWmEstMB = animWmEst;
+              }
+            }
+          }
+
           out = await sched.withHd(
-            Math.max(est.estMB, wmEst),
+            Math.max(runEstMB, runWmEstMB),
             async (res) => {
-              const buf = await gate(() => convert(row, width));
-              await putCached(row.id, ver, width, buf, gen0).catch((e) => console.error("[hd] cache write failed", e));
-              settle.resolve(buf);
-              res.adjust(wmEst); // 解码工作集已释放,只需保留水印阶段所需
-              return watermark(buf);
+              const conv = await gate(() => convert(row, width, forceDegrade));
+              animated = conv.animated;
+              degradedReason = conv.degradedReason;
+              // 降级结果不写入正常 HD 缓存,避免把降级静态图永久当作正常高清图缓存
+              if (!conv.degradedReason) {
+                await putCached(row.id, ver, width, conv.buf, gen0).catch((e) => console.error("[hd] cache write failed", e));
+              }
+              settle.resolve(conv);
+              res.adjust(conv.animated ? runWmEstMB : singleWmEst); // 解码工作集已释放,只需保留水印阶段所需
+              return watermark(conv.buf);
             },
             waitOpts,
           );
@@ -282,30 +459,34 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
           inflight.delete(key);
         }
       }
-      // 游客成品写入缓存(异步、失败不影响响应;转换期间若图被失效,gen0 不匹配会被丢弃)
-      if (wmFp) void putCachedWm(row.id, ver, width, wmFp, out, gen0).catch((e) => console.error("[hd] wm cache write failed", e));
+      // 游客成品写入缓存(异步、失败不影响响应;降级结果不写成品缓存)
+      if (wmFp && !degradedReason) {
+        void putCachedWm(row.id, ver, width, wmFp, out, gen0).catch((e) => console.error("[hd] wm cache write failed", e));
+      }
     }
   } catch (e) {
     admissionError(e);
   }
   if (!out) throw new ApiError(500, "hd_failed", "高清图生成失败");
 
-  return new Response(out as unknown as BodyInit, {
-    headers: {
-      "content-type": "image/webp",
-      "content-length": String(out.length),
-      "content-disposition": `inline; filename="${row.id}-hd.webp"`,
-      // 禁止浏览器/CDN/Nginx 等任何缓存层保存,保证每次都回源做权限校验
-      "cache-control": "private, no-store, max-age=0",
-      pragma: "no-cache",
-      vary: "Cookie, Authorization",
-      "x-content-type-options": "nosniff",
-      "x-robots-tag": "noindex, noimageindex",
-      "cross-origin-resource-policy": "same-origin",
-      "x-pgs-cache": state,
-      "x-pgs-wm-cache": wmCache,
-      "x-pgs-wm": wmOn ? "1" : "0",
-      "x-pgs-hd-width": String(width),
-    },
-  });
+  const headers: Record<string, string> = {
+    "content-type": "image/webp",
+    "content-length": String(out.length),
+    "content-disposition": `inline; filename="${row.id}-hd.webp"`,
+    // 禁止浏览器/CDN/Nginx 等任何缓存层保存,保证每次都回源做权限校验
+    "cache-control": "private, no-store, max-age=0",
+    pragma: "no-cache",
+    vary: "Cookie, Authorization",
+    "x-content-type-options": "nosniff",
+    "x-robots-tag": "noindex, noimageindex",
+    "cross-origin-resource-policy": "same-origin",
+    "x-pgs-cache": state,
+    "x-pgs-wm-cache": wmCache,
+    "x-pgs-wm": wmOn ? "1" : "0",
+    "x-pgs-hd-width": String(width),
+    "x-pgs-animated": degradedReason ? "degraded" : animated ? "1" : "0",
+  };
+  if (degradedReason) headers["x-pgs-degraded-reason"] = degradedReason;
+
+  return new Response(out as unknown as BodyInit, { headers });
 }

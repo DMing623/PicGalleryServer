@@ -17,6 +17,8 @@ export interface HdState {
   status: "loading" | "ready" | "error";
   url?: string;
   error?: string;
+  animated?: "0" | "1" | "degraded";
+  degradedReason?: string | null;
 }
 
 /** 按屏幕分辨率选择请求宽度(服务端会吸附到 1280/1600/1920/2560 档位,并受 HD_WIDTH 上限约束) */
@@ -40,7 +42,13 @@ async function errorOf(res: Response): Promise<string> {
   return msg;
 }
 
-async function fetchHd(id: string, signal: AbortSignal): Promise<string> {
+interface FetchedHd {
+  url: string;
+  animated: "0" | "1" | "degraded";
+  degradedReason: string | null;
+}
+
+async function fetchHd(id: string, signal: AbortSignal): Promise<FetchedHd> {
   const w = wantWidth();
   const tRes = await fetch(`/api/v1/media/${id}/hd-token?w=${w}`, { credentials: "same-origin", cache: "no-store", signal });
   if (!tRes.ok) throw new Error(await errorOf(tRes));
@@ -53,6 +61,9 @@ async function fetchHd(id: string, signal: AbortSignal): Promise<string> {
     signal,
   });
   if (!res.ok) throw new Error(await errorOf(res));
+  const animRaw = res.headers.get("x-pgs-animated");
+  const animated: "0" | "1" | "degraded" = animRaw === "1" || animRaw === "degraded" ? animRaw : "0";
+  const degradedReason = res.headers.get("x-pgs-degraded-reason");
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   try {
@@ -69,7 +80,7 @@ async function fetchHd(id: string, signal: AbortSignal): Promise<string> {
     URL.revokeObjectURL(url);
     throw new DOMException("Aborted", "AbortError");
   }
-  return url;
+  return { url, animated, degradedReason };
 }
 
 export function useHd(items: MediaItem[], index: number) {
@@ -97,13 +108,13 @@ export function useHd(items: MediaItem[], index: number) {
     ctrls.current.set(id, ctrl);
     setStates((s) => ({ ...s, [id]: { status: "loading" } }));
     fetchHd(id, ctrl.signal)
-      .then((url) => {
+      .then(({ url, animated, degradedReason }) => {
         if (ctrls.current.get(id) !== ctrl) {
           URL.revokeObjectURL(url); // 已被移出窗口
           return;
         }
         urls.current.set(id, url);
-        setStates((s) => ({ ...s, [id]: { status: "ready", url } }));
+        setStates((s) => ({ ...s, [id]: { status: "ready", url, animated, degradedReason } }));
       })
       .catch((e: Error) => {
         if (ctrl.signal.aborted || ctrls.current.get(id) !== ctrl) return;

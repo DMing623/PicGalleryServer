@@ -11,6 +11,7 @@ import { localHintFor } from "./derive";
 import { isBmp } from "./bmp";
 import { estimateMemory, limitMessage, pixelLimitMessage, type ProbeMeta } from "./estimate";
 import { isHeic } from "./types";
+import { isWebpCandidate, parseWebpBuffer, probeWebpFile } from "./webp";
 
 /**
  * 解码前的轻量探测:只读文件头(KB 级),绝不解码整图,也绝不为探测去下载远程(S3)文件。
@@ -64,11 +65,28 @@ export function heicDims(head: Buffer): { width: number; height: number } | null
 async function headerMeta(file: string, ext: boolean, filename: string): Promise<ProbeMeta | null> {
   const head = await readHead(file, HEAD_BYTES);
   if (!head || !head.length) return null;
+  // WebP(尤其 >256KB 的多帧动态 WebP):libwebp 对截断的 256KB Buffer 会直接报 unable to parse image,
+  // 这里用 RIFF/WEBP 块头流式跳转探测(不整文件载入内存,也不触发 libvips mmap,ext 挂载同样安全)
+  if (isWebpCandidate(filename) || (head.length >= 12 && head.subarray(0, 4).toString("ascii") === "RIFF" && head.subarray(8, 12).toString("ascii") === "WEBP")) {
+    const w = head.length < HEAD_BYTES ? parseWebpBuffer(head) : await probeWebpFile(file);
+    if (w.isWebp && w.valid && w.width > 0 && w.height > 0) {
+      return { format: "webp", width: w.width, height: w.height, pages: w.pages, channels: w.hasAlpha ? 4 : 3 };
+    }
+  }
   try {
     const m = await sharp(head, { failOn: "none", limitInputPixels: false }).metadata();
     if (m.width && m.height) {
       const swap = (m.orientation ?? 1) >= 5 && (m.orientation ?? 1) <= 8;
-      return { format: m.format, width: swap ? m.height : m.width, height: swap ? m.width : m.height, progressive: !!m.isProgressive, depth: m.depth, space: m.space, channels: m.channels };
+      return {
+        format: m.format,
+        width: swap ? m.height : m.width,
+        height: swap ? m.width : m.height,
+        pages: m.pages && m.pages > 1 ? m.pages : 1,
+        progressive: !!m.isProgressive,
+        depth: m.depth,
+        space: m.space,
+        channels: m.channels,
+      };
     }
   } catch {
     /* 头部不足以解析(例如 TIFF 的 IFD 在文件末尾)→ 下面按路径回退 */
@@ -79,7 +97,16 @@ async function headerMeta(file: string, ext: boolean, filename: string): Promise
     const m = await sharp(file, { failOn: "none", limitInputPixels: false }).metadata();
     if (m.width && m.height) {
       const swap = (m.orientation ?? 1) >= 5 && (m.orientation ?? 1) <= 8;
-      return { format: m.format, width: swap ? m.height : m.width, height: swap ? m.width : m.height, progressive: !!m.isProgressive, depth: m.depth, space: m.space, channels: m.channels };
+      return {
+        format: m.format,
+        width: swap ? m.height : m.width,
+        height: swap ? m.width : m.height,
+        pages: m.pages && m.pages > 1 ? m.pages : 1,
+        progressive: !!m.isProgressive,
+        depth: m.depth,
+        space: m.space,
+        channels: m.channels,
+      };
     }
   } catch {
     /* 损坏文件:交给 processMedia 报错 */
