@@ -106,8 +106,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ LICENSE NOTICE                     PolyForm Noncommercial 1.0.0 与署名要求
 ├─ .env.example                       完整环境变量模板(含 PGS_* 兼容变量);运行时读 .env
 ├─ Dockerfile docker-compose.yml      容器化:node:24-bookworm-slim + ffmpeg/tini/jemalloc/tzdata;
-│                                     ENV: UV_THREADPOOL_SIZE=12 MALLOC_ARENA_MAX=2 TZ=Asia/Shanghai;
-│                                     入口脚本 pgs-entrypoint 加载 jemalloc、修正旧数据属主后降权到 uid 1000(亦兼容平台以 --user 非 root 直接启动)
+│                                     ENV: HOME=/home/node XDG_CACHE_HOME=/tmp/.cache UV_THREADPOOL_SIZE=12 MALLOC_ARENA_MAX=2 TZ=Asia/Shanghai;
+│                                     入口脚本 pgs-entrypoint 加载 jemalloc、修正旧数据属主后 setpriv 降权到 uid 1000 并重新进入脚本校验 HOME/XDG_CACHE_HOME/fontconfig 可写(亦兼容平台以 --user 非 root 直接启动)
 ├─ next.config.ts                     serverExternalPackages(sharp/exifr/heic-convert/busboy/aws-sdk) + 全局安全头 + HD 响应禁缓存头 + allowedDevOrigins
 ├─ drizzle.config.json                drizzle-kit 配置(仅开发期 push/export)
 ├─ eslint.config.mjs  tsconfig.json  postcss.config.mjs
@@ -132,6 +132,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.webp          HD 无水印基图缓存(LRU+TTL,可随时删除)
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.<wmFp8>.webp     游客水印成品缓存(与基图同目录,以 `.<wmFp8>` 后缀区分)(与基图共享容量上限与失效代数)
 │   ├─ cache/video/<id前2位>/<id>.<ver12>.faststart.mp4   MP4 Fast Start 无损重封装派生缓存(moov 前置,LRU+TTL 管理)
+│   ├─ cache/fontconfig/              Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存写权限)
 │   ├─ branding/icon                  自定义站点图标
 │   ├─ logs/security.log(.1)          HD 安全事件(JSON Lines,>5MB 轮转一次)
 │   ├─ tmp/                           上传/导入/私有副本/BMP 转换/视频抽帧临时文件(启动时全清,之后每小时清 6h 前遗留)
@@ -150,8 +151,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
    │   └─ meta-labels.ts              元数据字段中文标签表(决定 UI 显示哪些字段)
    ├─ server/                         **全部服务端逻辑**(详见 §6)
-   │   ├─ config.ts                   环境变量解析入口,导出 config 与 dirs(含 config.media.*、config.hd.*)
-   │   ├─ cgroup.ts                   容器 cgroup v2/v1 内存读取(current/max/anon/inactiveFile)与工作集计算
+   │   ├─ config.ts                   环境变量解析入口,导出 config、dirs 与 ensureWritableFontCache()(含 config.media.*、config.hd.*)
+   │   ├─ cgroup.ts                   容器 cgroup v2/v1 内存读取(current/max/anon/inactiveFile)、工作集计算与可写 Fontconfig 缓存兜底 ensureWritableFontCache()
    │   ├─ admission.ts                单点准入控制 Scheduler:类别并发池(image/heic/video)+ 软内存预算 + 老化防饥饿 + 交互式 HD 优先 + 嵌套检测
    │   ├─ pressure.ts                 动态内存压力状态机(normal/elevated/high/critical,基于 anon/limit,带迟滞与永不死锁保证)
    │   ├─ metrics.ts                  1 秒采样器(10 分钟峰值 RSS/anon、eventLoopDelay 直方图、压力状态更新)与 collectMetrics()
@@ -334,7 +335,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 > 只列"暴露的接口 + 契约",实现细节请直接读对应文件。
 
 ### 6.1 `config.ts`
-导出 `config`(只读,见 §10 全部环境变量)与 `dirs`(`albums/derived/tmp/branding/hdCache/videoCache/logs` 绝对路径)。**其它业务文件不得直接读 `process.env`**(现状仅有 `db/index.ts` 直接读 `DATABASE_URL`,另有 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME` 的运行环境判断)。`dirs.hdCache` 默认 `DATA_DIR/cache/hd`(可用 `HD_CACHE_DIR` 改);`dirs.videoCache` = `DATA_DIR/cache/video`;`dirs.logs` = `DATA_DIR/logs`。部分阈值**没有**环境变量而是硬编码常量,清单见 §10.2。`SESSION_SECRET` 的解析在 `secret.ts`(env → `DATA_DIR/secret.key` → 生产环境自动生成),`config.sessionSecretSource` 会告诉你是哪一种。
+导出 `config`(只读,见 §10 全部环境变量)、`dirs`(`albums/derived/tmp/branding/hdCache/videoCache/fontCache/logs` 绝对路径)与 `ensureWritableFontCache()`。**其它业务文件不得直接读 `process.env`**(现状仅有 `db/index.ts` 直接读 `DATABASE_URL`,另有 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME` 的运行环境判断)。`dirs.hdCache` 默认 `DATA_DIR/cache/hd`(可用 `HD_CACHE_DIR` 改);`dirs.videoCache` = `DATA_DIR/cache/video`;`dirs.fontCache` = `DATA_DIR/cache/fontconfig`(模块加载与水印渲染前由 `ensureWritableFontCache()` 自动校验并回退可写 `XDG_CACHE_HOME` / `HOME`,防止非 root 容器出现 `Fontconfig error: No writable cache directories`);`dirs.logs` = `DATA_DIR/logs`。部分阈值**没有**环境变量而是硬编码常量,清单见 §10.2。`SESSION_SECRET` 的解析在 `secret.ts`(env → `DATA_DIR/secret.key` → 生产环境自动生成),`config.sessionSecretSource` 会告诉你是哪一种。
 
 ### 6.2 `http.ts`
 - `ApiError(status, code, message, headers?)`,工厂 `E.badRequest/unauthorized/forbidden/notFound/conflict/payloadTooLarge/tooMany`。
@@ -793,7 +794,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
 | 直链下载 | 超时 120s、最多 5 次重定向 | `media/fetch-url.ts` | — |
-| 镜像环境 | `UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | libuv 线程池与内存碎片 |
+| 镜像环境 | `HOME=/home/node`、`XDG_CACHE_HOME=/tmp/.cache`(入口脚本与 `config.ts` 自动回退到 `$DATA_DIR/cache` 或 `/tmp/.cache-<uid>`)、`UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | 非 root 字体缓存、libuv 线程池与内存碎片 |
 
 ### 10.3 docker compose 的变量传递规则(重要)
 

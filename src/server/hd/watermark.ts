@@ -3,7 +3,7 @@ import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import sharp, { type OverlayOptions } from "sharp";
-import { PROJECT_URL, config } from "../config";
+import { PROJECT_URL, config, ensureWritableFontCache } from "../config";
 
 /**
  * 服务端真实水印:文字直接合成进最终 WebP 像素,不是 CSS 覆盖。
@@ -62,6 +62,7 @@ export function wmDependsOnHost(): boolean {
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 async function textPng(text: string, size: number, color: string, alphaPct: number): Promise<Buffer> {
+  ensureWritableFontCache();
   return sharp({
     text: {
       text: `<span foreground="${color}" alpha="${Math.max(1, Math.round(alphaPct))}%">${esc(text)}</span>`,

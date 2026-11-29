@@ -139,6 +139,8 @@ for DRIVER in $DRIVERS; do
   check "/api/health 返回 200" curl -fs "$BASE/api/health"
   check "数据目录对应用可写(health/ready 的 dataDir 检查)" bash -c "curl -fs '$BASE/api/v1/health/ready' | grep -q '\"dataDir\":{\"ok\":true'"
   check "容器内 /app/data 内建的子目录属主为应用 uid(不是 root,否则非 root 无法写)" bash -c "[ \"\$($DOCKER exec $NAME sh -c 'stat -c %u /app/data/albums 2>/dev/null || stat -c %u /app/data')\" != 0 ]"
+  check "应用进程 HOME 与 XDG_CACHE_HOME/fontconfig 对 uid=$EXPECT_UID 可写(防 Fontconfig error)" \
+    bash -c "$DOCKER exec -u $EXPECT_UG $NAME sh -c 'eval \"\$(for p in /proc/[0-9]*; do case \"\$(cat \$p/comm 2>/dev/null)\" in next*) tr \"\\0\" \"\\n\" <\$p/environ | grep -E \"^(HOME|XDG_CACHE_HOME)=\"; break;; esac; done)\"; [ -n \"\$HOME\" ] && [ \"\$HOME\" != /root ] && [ -w \"\$HOME\" ] && [ -n \"\$XDG_CACHE_HOME\" ] && [ -w \"\$XDG_CACHE_HOME/fontconfig\" ]'"
   echo "  node: $($DOCKER exec "$NAME" node -v)  时区: $($DOCKER exec "$NAME" date +%Z)"
 
   step "$DRIVER:配置传递与观测(无前缀环境变量必须真正生效)"
@@ -177,9 +179,10 @@ for DRIVER in $DRIVERS; do
   AFTER="$(counts)"
   check "重启前后 媒体/相册/用户 数一致 ($BEFORE → $AFTER)" test "$BEFORE" = "$AFTER" -a "$BEFORE" != "?"
   check "容器重启后应用仍以 uid=$EXPECT_UID 运行" app_uid_ok "$NAME"
+  check "容器日志无 Fontconfig error" bash -c "! ($DOCKER logs $NAME 2>&1 | grep -q 'Fontconfig error')"
   check "容器 HEALTHCHECK 状态为 healthy(最多等 60s)" bash -c "for _ in \$(seq 1 30); do [ \"\$($DOCKER inspect -f '{{.State.Health.Status}}' $NAME)\" = healthy ] && exit 0; sleep 2; done; exit 1"
-  if $DOCKER logs "$NAME" 2>&1 | grep -E "unhandled error|SIGBUS|TypeError|Failed query|EACCES" | head -5 | grep -q .; then
-    echo "  ⚠ 容器日志含异常行:"; $DOCKER logs "$NAME" 2>&1 | grep -E "unhandled error|SIGBUS|TypeError|Failed query|EACCES" | head -5
+  if $DOCKER logs "$NAME" 2>&1 | grep -E "unhandled error|SIGBUS|TypeError|Failed query|EACCES|Fontconfig error" | head -5 | grep -q .; then
+    echo "  ⚠ 容器日志含异常行:"; $DOCKER logs "$NAME" 2>&1 | grep -E "unhandled error|SIGBUS|TypeError|Failed query|EACCES|Fontconfig error" | head -5
     [ "$RUN_AS" != entry ] && echo "    (非 root 直接启动时出现 EACCES 通常表示某个目录对该 uid 不可写,请把完整日志发给开发者)"
   fi
   $DOCKER rm -f "$NAME" "$PGNAME" >/dev/null 2>&1; $DOCKER network rm "$NET" >/dev/null 2>&1

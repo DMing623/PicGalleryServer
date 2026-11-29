@@ -154,7 +154,7 @@ for (const driver of a.drivers.split(",")) {
     if (srv) {
       await srv.stop();
       const log = fs.readFileSync(srv.logFile, "utf8").replace(/\0/g, "");
-      const errs = log.split("\n").filter((l) => /unhandled error|UnhandledPromise|TypeError|ReferenceError|Failed query/.test(l));
+      const errs = log.split("\n").filter((l) => /unhandled error|UnhandledPromise|TypeError|ReferenceError|Failed query|Fontconfig error/.test(l));
       console.log(`\n服务日志:${srv.logFile}(unhandled/异常行 ${errs.length} 条)`);
       for (const l of errs.slice(0, 8)) console.log("   ! " + l.slice(0, 220));
       results.push({ name: `${label}:server-log-clean`, ok: errs.length === 0, soft: true });

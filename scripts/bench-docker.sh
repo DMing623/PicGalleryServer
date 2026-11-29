@@ -58,15 +58,15 @@ run_in_container() { # run_in_container <mem> <cpus> <heap> <uv> <sharp> <thumb>
   local mem="$1" cpus="$2" heap="$3" uv="$4" sharp="$5" thumb="$6" hd="$7" dir="$8" cmd="$9"
   local mounts=(-v "$dir:/bench")
   [ -n "$REAL_DIR" ] && mounts+=(-v "$(cd "$REAL_DIR" && pwd):/real:ro")
-  # 绕过 pgs-entrypoint(它在 root 下才会 setpriv),但复刻它的 jemalloc 探测;HOME 指向可写目录,避免非 root 写 ~/.cache 失败
+  # 绕过 pgs-entrypoint(它在 root 下才会 setpriv),但复刻它的 jemalloc 探测;HOME 与 XDG_CACHE_HOME 指向可写目录,避免非 root 写 ~/.cache 失败
   $DOCKER run --rm --user "$RUN_AS" --memory "$mem" --cpus "$cpus" --entrypoint sh \
-    -e HOME=/tmp -e MALLOC_ARENA_MAX=2 -e UV_THREADPOOL_SIZE="$uv" -e NODE_OPTIONS="--max-old-space-size=$heap" \
+    -e HOME=/tmp -e XDG_CACHE_HOME=/bench/tmp/.cache -e MALLOC_ARENA_MAX=2 -e UV_THREADPOOL_SIZE="$uv" -e NODE_OPTIONS="--max-old-space-size=$heap" \
     -e THUMB_CONCURRENCY="$thumb" -e HD_CONCURRENCY="$hd" -e SHARP_CONCURRENCY="$sharp" -e TEST_TMP=/bench/tmp \
     "${mounts[@]}" "$IMAGE" -c '
       for p in /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/aarch64-linux-gnu/libjemalloc.so.2 /usr/lib/libjemalloc.so.2; do
         [ -f "$p" ] && { export LD_PRELOAD="$p"; break; }
       done
-      mkdir -p /bench/tmp && cd /app && '"$cmd"
+      mkdir -p /bench/tmp/.cache/fontconfig && cd /app && '"$cmd"
 }
 
 for T in $TIERS; do

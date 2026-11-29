@@ -85,7 +85,7 @@ for (const key of docRoutes) {
 }
 
 /* ---------- ② 环境变量 ↔ project.md §10 ---------- */
-const ENV_EXEMPT = new Set(["NODE_ENV", "NEXT_PHASE", "NEXT_RUNTIME", "HOME"]);
+const ENV_EXEMPT = new Set(["NODE_ENV", "NEXT_PHASE", "NEXT_RUNTIME", "HOME", "XDG_CACHE_HOME"]);
 const codeEnvs = new Set();
 for (const f of ["src/server/config.ts", "src/db/index.ts"]) {
   const src = read(f);

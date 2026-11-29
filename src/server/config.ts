@@ -2,7 +2,7 @@
 import os from "node:os";
 import path from "node:path";
 import pkg from "../../package.json";
-import { readCgroup } from "./cgroup";
+import { ensureWritableFontCache as ensureFontCache, readCgroup } from "./cgroup";
 import { resolveSessionSecret } from "./secret";
 
 /** 环境变量统一解析入口。其它模块只允许从这里读取配置。 */
@@ -51,6 +51,18 @@ const adminPassword = process.env.ADMIN_PASSWORD?.trim() || "admin123456";
 const dataDir = path.resolve(/* turbopackIgnore: true */ process.env.DATA_DIR?.trim() || "./data");
 const isProduction = process.env.NODE_ENV === "production";
 const isBuild = process.env.NEXT_PHASE === "phase-production-build";
+
+/**
+ * 确保当前进程拥有可写的 Fontconfig 缓存目录(XDG_CACHE_HOME/fontconfig 与 HOME):
+ * 容器以 setpriv 降权或 --user 非 root 运行、或宿主机服务无可写 $HOME 时,libfontconfig 默认探测
+ * /var/cache/fontconfig、$XDG_CACHE_HOME/fontconfig、$HOME/.cache/fontconfig 会全部因无写权限失败,
+ * 在 sharp(Pango/librsvg)渲染文字水印或 SVG 时反复打印 "Fontconfig error: No writable cache directories"。
+ */
+export function ensureWritableFontCache(targetDataDir = dataDir): string {
+  return ensureFontCache({ dataDir: targetDataDir, isBuild, env: process.env });
+}
+
+ensureWritableFontCache(dataDir);
 
 const secret = resolveSessionSecret({
   explicit: process.env.SESSION_SECRET,
@@ -259,5 +271,7 @@ export const dirs = {
   hdCache: config.hd.cacheDir,
   /** 视频 Fast Start 派生缓存(独立于原文件与永久派生图,LRU+TTL 管理) */
   videoCache: path.join(config.dataDir, "cache", "video"),
+  /** Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存目录写权限) */
+  fontCache: path.join(config.dataDir, "cache", "fontconfig"),
   logs: path.join(config.dataDir, "logs"),
 };

@@ -20,7 +20,7 @@
 | `instabox-test.sh` | 在 **InstaBox** 测试机上更新容器到新镜像并跑 `test-docker.sh`(`EXTRA_ENV="RUN_AS=1000 MEM_LIMIT=1g"` 可传入) | 需要 `INSTABOX_API_KEY` |
 | `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`package.json` ↔ lock ↔ `project.md`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
 | `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号 ↔ `PGS_TAG`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
-| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测与 HTTP Range/If-Range 解析(`mp4.test.mjs`) | Node ≥ 22.6;不需要构建 |
+| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测与 HTTP Range/If-Range 解析(`mp4.test.mjs`) | Node ≥ 22.6;不需要构建 |
 | `bench/` | **内存/耗时基准**:`bench-memory`(sharp 解码本身)、`bench-hd`(HD 水印/成品缓存)、`bench-queue`(队列分池/大小图混合/HEIC 混合)、`bench-scan`(挂载目录扫描),详见 `bench/README.md` | 不需要 root/联网/DB;`bench-hd`/`bench-queue` 需先 `npm run build` |
 | `cleanup-image-versions.py` | 清理 GHCR 旧镜像(CI 用) | 与测试无关 |
 
@@ -90,11 +90,11 @@ EXTRA_ENV="RUN_AS=1000 MEM_LIMIT=1g" scripts/instabox-test.sh <机器名>
 
 **非 root 运行要点(脚本已处理,排错时对照)**:
 
-- 镜像默认以 root 启动 `pgs-entrypoint`,仅为修正旧数据目录属主,随后 `setpriv` 降权到 uid 1000,**应用进程始终非 root**。平台若直接用 `--user <uid>` 启动,入口脚本的 root 分支不会执行,此时数据卷必须**已经对该 uid 可写**(`test-docker.sh` 用 `chmod 777` 的宿主目录模拟)。
-- 判断应用 uid 不能用 `docker exec id -u`(`RUN_AS=entry` 时恒为 0),脚本遍历 `/proc` 取 `next-server` 进程的 `Uid:`;检查 jemalloc 同样以应用 uid 读 `/proc/*/maps`。
+- 镜像默认以 root 启动 `pgs-entrypoint`,仅为修正旧数据目录属主,随后 `setpriv` 降权到 uid 1000 **重新进入 `pgs-entrypoint`** 以完成非 root 身份下的 `HOME` 与 `XDG_CACHE_HOME/fontconfig` 可写校验(加上 `src/server/config.ts` 的运行时 `ensureWritableFontCache` 双重兜底,消除 `setpriv` 保留 `HOME=/root` 导致的 `Fontconfig error: No writable cache directories`),**应用进程始终非 root**。平台若直接用 `--user <uid>` 启动,入口脚本的 root 分支不会执行,此时数据卷必须**已经对该 uid 可写**(`test-docker.sh` 用 `chmod 777` 的宿主目录模拟)。
+- 判断应用 uid 不能用 `docker exec id -u`(`RUN_AS=entry` 时恒为 0),脚本遍历 `/proc` 取 `next-server` 进程的 `Uid:`;检查 jemalloc 与进程 `HOME`/`XDG_CACHE_HOME` 同样以应用 uid 读取 `/proc/*/maps` 与 `/proc/*/environ`。
 - 容器写出的文件属主是 1000 或任意 uid,**宿主机普通用户删不掉**:脚本退出时用一次性 root 容器(`--entrypoint sh --user 0:0`)清理临时目录,不要手工 `sudo rm`。
 - 宿主机用户不在 `docker` 组:`DOCKER="sudo docker" scripts/test-docker.sh`(脚本里所有 docker 调用都走 `$DOCKER`)。
-- 日志里出现 `EACCES`:某个目录对运行 uid 不可写,`test-docker.sh` 会在末尾高亮打印相关日志行。
+- 日志里出现 `EACCES` 或 `Fontconfig error`:某个目录或字体缓存目录对运行 uid 不可写,`test-docker.sh` 会做显式断言并在末尾高亮打印相关日志行。
 
 #### Docker 验证清单(维护者在有 Docker 的机器上执行;开发环境无 Docker,以下均**未在容器内实跑过**)
 

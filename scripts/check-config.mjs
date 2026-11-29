@@ -51,13 +51,14 @@ const NOT_MAPPED = {
   NEXT_PHASE: "Next.js 内部变量",
   NEXT_RUNTIME: "Next.js 内部变量",
   HOME: "操作系统变量",
+  XDG_CACHE_HOME: "操作系统/容器运行时缓存目录变量,由入口脚本与运行时自动兜底",
 };
 /** 不属于服务端配置的变量前缀(命令行 pgs 的凭据等) */
 const IGNORE_PREFIX = ["PGS_"];
 /** compose 里允许存在、但代码不直接读取的变量(镜像/运行时层面) */
 const COMPOSE_ONLY = new Set(["UV_THREADPOOL_SIZE", "NODE_OPTIONS", "MALLOC_ARENA_MAX"]);
 /** .env.example 里不要求出现的变量 */
-const ENV_EXAMPLE_EXEMPT = new Set(["NODE_ENV", "NEXT_PHASE", "NEXT_RUNTIME", "HOME"]);
+const ENV_EXAMPLE_EXEMPT = new Set(["NODE_ENV", "NEXT_PHASE", "NEXT_RUNTIME", "HOME", "XDG_CACHE_HOME"]);
 
 /* ---------- ① 代码读取的环境变量 ---------- */
 const files = [...walk("src/server"), ...walk("src/db"), "src/instrumentation.ts"];
