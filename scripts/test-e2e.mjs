@@ -879,8 +879,13 @@ async function sMedia() {
   // 相册移动与删除:受管相册移动同步搬迁磁盘源文件夹与文件 storageKey;media=move → 文件移到父相册/未归类;media=delete → 删光
   const T1 = (await admin.post("/albums", { name: "tmp-move-" + tag, visibility: "public" })).data;
   const T1c = (await admin.post("/albums", { name: "tmp-move-child-" + tag, parent: T1.code })).data;
-  r = await admin.upload({ album: T1c.code, wait: 1 }, [{ data: await sharp({ create: { width: 30, height: 30, channels: 3, background: "#0000ff" } }).jpeg().toBuffer(), filename: `inner-${tag}.jpg` }]);
+  r = await admin.upload({ album: T1c.code, wait: 1 }, [
+    { data: await sharp({ create: { width: 30, height: 30, channels: 3, background: "#0000ff" } }).jpeg().toBuffer(), filename: `inner-${tag}.jpg` },
+    { data: await sharp({ create: { width: 30, height: 30, channels: 3, background: "#0088ff" } }).jpeg().toBuffer(), filename: `blk-inner-${tag}.jpg` },
+  ]);
   const innerId = r.data.results[0].id;
+  const blkInnerId = r.data.results[1].id;
+  await admin.del(`/media/${blkInnerId}`); // 排除进黑名单,源文件留在 T1c 目录内
   r = await admin.patch(`/albums/${T1c.code}`, { parent: null });
   ok(r.status === 200 && r.data.parent === null, "受管子相册(含文件)移动到顶层");
   if (DATA) ok(fs.existsSync(path.join(DATA, "albums", T1c.code, `inner-${tag}.jpg`)), "受管子相册移到顶层后磁盘文件随文件夹移动");
@@ -890,6 +895,7 @@ async function sMedia() {
   if (DATA) ok(fs.existsSync(path.join(DATA, "albums", T1.code, T1c.code, `inner-${tag}.jpg`)), "受管子相册移回父相册后磁盘文件随文件夹移入父目录");
   r = await admin.del(`/albums/${T1c.code}?media=move`);
   ok(r.status === 200, "删除相册 media=move", r.buf.toString().slice(0, 150));
+  if (DATA) ok(!fs.existsSync(path.join(DATA, "albums", T1.code, T1c.code)), "删除含黑名单源文件的子相册后子目录已清理");
   r = await admin.get(`/media/${innerId}`);
   ok(r.status === 200 && (r.data.album === T1.code || r.data.album === null), "media=move 后文件迁移到父相册/未归类而非丢失", JSON.stringify(r.data?.album));
   const d3 = await admin.get(`/f/${innerId}`);
@@ -899,6 +905,13 @@ async function sMedia() {
   r = await admin.get(`/media/${innerId}`);
   eq(r.status, 404, "media=delete 后文件记录不存在");
   if (DATA) ok(!fs.existsSync(path.join(DATA, "albums", T1.code)), "相册目录已删除");
+  const blkInnerRow = (await admin.get("/blocklist")).data.items.find((b) => b.filename === `blk-inner-${tag}.jpg`);
+  ok(!!blkInnerRow, "相册删除后黑名单记录仍保留");
+  if (blkInnerRow) {
+    r = await admin.post(`/blocklist/${blkInnerRow.id}/restore`);
+    ok(r.status === 200, "原相册被删后黑名单文件仍可从 _inbox 恢复");
+    await admin.del(`/media/${blkInnerId}?purge=1`);
+  }
 }
 
 /* ===================================================================== */

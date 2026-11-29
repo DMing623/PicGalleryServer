@@ -687,8 +687,8 @@ async function relocateLocalFileInner(
   if (row.storage !== "local") return null;
   const t = await loadTree();
   const target = targetAlbumId ? t.byId.get(targetAlbumId) : undefined;
-  // 目标是挂载相册:文件仍留在数据目录内,不跨存储搬动
-  if (target && target.kind === "mounted") return null;
+  // 目标是挂载相册或非本地受管相册(如 s3):文件仍留在原数据目录内,不跨存储搬动
+  if (target && (target.kind === "mounted" || target.storage !== "local")) return null;
   const dstDir = target ? path.join(config.dataDir, managedRelDir(t.byId, target)) : path.join(dirs.albums, "_inbox");
   const src = localAbs(row.storageKey);
   if (path.dirname(src) === dstDir) return null;
@@ -859,17 +859,18 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
     for (const child of t.children.get(a.id) ?? []) {
       await relocateManagedAlbum(t, child, parent);
     }
+    const parentAlbum = parent ? t.byId.get(parent) : undefined;
+    const mediaTargetAlbumId = parentAlbum && parentAlbum.kind === "managed" ? parent : null;
+    const dstDir =
+      parentAlbum && parentAlbum.kind === "managed" && parentAlbum.storage === "local"
+        ? path.join(config.dataDir, managedRelDir(t.byId, parentAlbum))
+        : path.join(dirs.albums, "_inbox");
     if (opts.media === "delete") {
       const rows = await db.select({ id: media.id }).from(media).where(eq(media.albumId, a.id));
       // 受管相册的文件属于本系统自己的数据,删除相册时一并物理删除(不进入黑名单)
       await deleteMediaByIds(rows.map((r) => r.id), true, { user: opts.user, block: false });
     } else {
       // 媒体移交父相册:受管相册(local)必须真正搬文件,否则目录与归属脱节且永远无法清理(issue §2.6)
-      const parentAlbum = parent ? t.byId.get(parent) : undefined;
-      const dstDir =
-        parentAlbum && parentAlbum.kind === "managed" && parentAlbum.storage === "local"
-          ? path.join(config.dataDir, managedRelDir(t.byId, parentAlbum))
-          : path.join(dirs.albums, "_inbox");
       const rows = await db.select().from(media).where(eq(media.albumId, a.id));
       for (const r of rows) {
         let storageKey = r.storageKey;
@@ -900,8 +901,44 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
           }
           if (!done) continue;
         }
-        await db.update(media).set({ albumId: parent, storageKey, filename }).where(eq(media.id, r.id));
+        await db.update(media).set({ albumId: mediaTargetAlbumId, storageKey, filename }).where(eq(media.id, r.id));
       }
+    }
+    // 清理该相册下残留的 local 删除黑名单源文件:移入目标目录(或 _inbox)并同步更新 storageKey,
+    // 避免源文件残留在被删相册目录中阻塞 rmdir,同时保证「删除黑名单 → 恢复」依然可用
+    const bRows = await db
+      .select({ id: blocklist.id, storageKey: blocklist.storageKey, filename: blocklist.filename })
+      .from(blocklist)
+      .where(and(eq(blocklist.albumId, a.id), eq(blocklist.storage, "local")));
+    if (bRows.length) {
+      const blockDstDir = opts.media === "move" ? dstDir : path.join(dirs.albums, "_inbox");
+      const blockTargetAlbumId = opts.media === "move" ? mediaTargetAlbumId : null;
+      await fs.mkdir(blockDstDir, { recursive: true });
+      for (const b of bRows) {
+        let storageKey = b.storageKey;
+        let filename = b.filename;
+        const srcAbs = localAbs(b.storageKey);
+        const srcExists = await fs.stat(srcAbs).then((s) => s.isFile()).catch(() => false);
+        if (srcExists) {
+          const base = path.basename(srcAbs);
+          const ext = path.extname(base);
+          const stem = base.slice(0, base.length - ext.length);
+          let dst = path.join(blockDstDir, base);
+          for (let i = 0; i < 50; i++) {
+            try {
+              await moveNoOverwrite(srcAbs, dst);
+              storageKey = localKey(dst);
+              filename = path.basename(dst);
+              break;
+            } catch (e) {
+              if ((e as NodeJS.ErrnoException).code !== "EEXIST") break;
+              dst = path.join(blockDstDir, `${stem}-${randomId(4)}${ext}`);
+            }
+          }
+        }
+        await db.update(blocklist).set({ albumId: blockTargetAlbumId, storageKey, filename }).where(eq(blocklist.id, b.id));
+      }
+      invalidateBlocklist();
     }
     await db.update(albums).set({ parentId: parent }).where(eq(albums.parentId, a.id));
     await db.delete(albums).where(eq(albums.id, a.id));
