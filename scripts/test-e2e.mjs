@@ -1204,12 +1204,26 @@ async function sMount() {
     fs.rmSync(path.join(H, fn), { force: true });
   }
 
+  // 混合嵌套移动与解除挂载保护:挂载相册下嵌套受管(local)子相册时,移动挂载相册同步搬迁子孙 local 目录;解除挂载不误删受管子相册
+  const MChildManaged = (await admin.post("/albums", { name: "mgd-under-mnt-" + tag, parent: k2024.code, visibility: "public" })).data;
+  r = await admin.upload({ album: MChildManaged.code, wait: 1 }, [{ data: await sharp({ create: { width: 24, height: 24, channels: 3, background: "#123456" } }).jpeg().toBuffer(), filename: `mgd-mix-${tag}.jpg` }]);
+  const mixId = r.data.results[0].id;
+  r = await admin.patch(`/albums/${k2024.code}`, { parent: st.A.code });
+  ok(r.status === 200 && r.data.parent === st.A.code, "挂载子相册(含受管子相册)移入受管父相册下");
+  if (DATA) ok(fs.existsSync(path.join(DATA, "albums", st.A.code, MChildManaged.code, `mgd-mix-${tag}.jpg`)), "移动挂载相册时其下 local 受管子相册磁盘目录同步迁入目标受管父目录");
+  eq((await admin.get(`/f/${mixId}`)).status, 200, "混合嵌套移动后受管子相册内文件仍可访问");
+  r = await admin.patch(`/albums/${k2024.code}`, { parent: M.code });
+  if (DATA) ok(fs.existsSync(path.join(DATA, "albums", MChildManaged.code, `mgd-mix-${tag}.jpg`)), "挂载相册移回顶层挂载树后其下 local 受管子相册目录同步迁回顶层");
+
   // 熔断:一次扫描大面积消失时不批量清理(样本 ≥ SCAN_PRUNE_MIN_COUNT 才触发,小库不测)
-  // 删除挂载相册:源文件保留
+  // 删除挂载相册:源文件保留,且挂在其下的受管相册上移保留而不被误删
   const before = listFilesRec(H).length;
   r = await admin.del(`/albums/${M.code}`);
   ok(r.status === 200, "删除挂载相册(仅解除登记)", r.buf.toString().slice(0, 150));
   eq(listFilesRec(H).length, before, "解除登记后磁盘文件数不变");
+  r = await admin.get(`/albums/${MChildManaged.code}`);
+  ok(r.status === 200 && r.data.parent === null, "解除挂载相册后其下受管子相册安全上移保留(未被误删)");
+  await admin.del(`/albums/${MChildManaged.code}?media=delete`);
   r = await admin.get(`/albums/${k2024.code}`);
   ok(r.status === 404 || r.data?.parent !== M.code, "子相册随之清除", String(r.status));
   r = await admin.get(`/f/${r1.id}`);

@@ -335,7 +335,7 @@ export function managedRelDir(byId: Map<string, AlbumRow>, a: Pick<AlbumRow, "co
   return `albums/${segs.join("/")}`;
 }
 
-/** 解析受管相册当前在磁盘上的实际相对路径(兼容旧版平铺在 albums/<code> 下的目录) */
+/** 解析受管相册当前在磁盘上的实际相对路径(兼容旧版平铺在 albums/<code> 下的目录及混合层级目录) */
 async function resolveActualManagedRelDir(t: Tree, a: AlbumRow): Promise<string> {
   const expected = managedRelDir(t.byId, a);
   const expectedSt = await fs.stat(path.join(config.dataDir, expected)).catch(() => null);
@@ -344,6 +344,18 @@ async function resolveActualManagedRelDir(t: Tree, a: AlbumRow): Promise<string>
   if (flat !== expected) {
     const flatSt = await fs.stat(path.join(config.dataDir, flat)).catch(() => null);
     if (flatSt?.isDirectory()) return flat;
+  }
+  const [m] = await db
+    .select({ storageKey: media.storageKey })
+    .from(media)
+    .where(and(eq(media.albumId, a.id), eq(media.storage, "local")))
+    .limit(1);
+  if (m?.storageKey) {
+    const dir = path.posix.dirname(m.storageKey);
+    if (dir.startsWith("albums/") && (dir === flat || dir.endsWith(`/${a.code}`))) {
+      const st = await fs.stat(path.join(config.dataDir, dir)).catch(() => null);
+      if (st?.isDirectory()) return dir;
+    }
   }
   return expected;
 }
@@ -386,31 +398,42 @@ async function moveDirectory(srcAbs: string, dstAbs: string): Promise<void> {
 }
 
 /**
- * 移动受管相册(local)时,同步把 VPS 数据目录中的源文件夹搬到目标父相册目录下,
- * 并更新该相册及其受管子孙相册下所有 local 媒体与黑名单记录的 storageKey。
+ * 移动相册层级时,同步把该相册及其子孙中所有受管相册(local)在 VPS 数据目录中的源文件夹搬到目标目录,
+ * 并更新子树下所有 local 媒体与黑名单记录的 storageKey(兼容上层为挂载/S3 相册、子孙为 local 受管相册的混合嵌套)。
  */
 async function relocateManagedAlbum(t: Tree, a: AlbumRow, nextParentId: string | null): Promise<void> {
-  if (a.kind !== "managed" || a.storage !== "local") return;
   const nextById = new Map(t.byId);
   nextById.set(a.id, { ...a, parentId: nextParentId });
 
-  const oldRel = await resolveActualManagedRelDir(t, a);
-  const newRel = managedRelDir(nextById, { code: a.code, parentId: nextParentId });
-  if (oldRel !== newRel) {
-    await moveDirectory(path.join(config.dataDir, oldRel), path.join(config.dataDir, newRel));
+  const subIds = descendants(t, a.id);
+  const localSub = subIds
+    .map((id) => nextById.get(id))
+    .filter((d): d is AlbumRow => !!d && d.kind === "managed" && d.storage === "local");
+  if (!localSub.length) return;
+
+  const oldDirs = new Map<string, string>();
+  for (const d of localSub) {
+    oldDirs.set(d.id, await resolveActualManagedRelDir(t, t.byId.get(d.id) ?? d));
   }
 
-  const subIds = descendants(t, a.id);
-  for (const did of subIds) {
-    const d = nextById.get(did);
-    if (!d || d.kind !== "managed" || d.storage !== "local") continue;
+  let blockUpdated = false;
+  for (const d of localSub) {
+    const dOldRel = oldDirs.get(d.id)!;
     const dNewRel = managedRelDir(nextById, d);
+    const dstDirAbs = path.join(config.dataDir, dNewRel);
+    if (dOldRel !== dNewRel) {
+      const srcDirAbs = path.join(config.dataDir, dOldRel);
+      const srcSt = await fs.stat(srcDirAbs).catch(() => null);
+      if (srcSt?.isDirectory() || d.id === a.id) {
+        await moveDirectory(srcDirAbs, dstDirAbs);
+      }
+    }
     const dFlat = `albums/${d.code}`;
-    if (did !== a.id && dFlat !== dNewRel) {
+    if (dFlat !== dNewRel && dFlat !== dOldRel) {
       const flatAbs = path.join(config.dataDir, dFlat);
       const flatSt = await fs.stat(flatAbs).catch(() => null);
       if (flatSt?.isDirectory()) {
-        await moveDirectory(flatAbs, path.join(config.dataDir, dNewRel));
+        await moveDirectory(flatAbs, dstDirAbs);
       }
     }
     const mRows = await db
@@ -435,12 +458,21 @@ async function relocateManagedAlbum(t: Tree, a: AlbumRow, nextParentId: string |
       .from(blocklist)
       .where(and(eq(blocklist.albumId, d.id), eq(blocklist.storage, "local")));
     for (const b of bRows) {
-      const nextKey = `${dNewRel}/${path.posix.basename(b.storageKey)}`;
-      if (nextKey !== b.storageKey) {
-        await db.update(blocklist).set({ storageKey: nextKey }).where(eq(blocklist.id, b.id));
+      const base = path.posix.basename(b.storageKey);
+      const nextKey = `${dNewRel}/${base}`;
+      if (nextKey === b.storageKey) continue;
+      const curAbs = localAbs(b.storageKey);
+      const dstAbs = localAbs(nextKey);
+      const curExists = await fs.stat(curAbs).then((s) => s.isFile()).catch(() => false);
+      if (curExists && curAbs !== dstAbs) {
+        await fs.mkdir(path.dirname(dstAbs), { recursive: true });
+        await moveNoOverwrite(curAbs, dstAbs).catch(() => undefined);
       }
+      await db.update(blocklist).set({ storageKey: nextKey }).where(eq(blocklist.id, b.id));
+      blockUpdated = true;
     }
   }
+  if (blockUpdated) invalidateBlocklist();
 }
 
 export async function createManaged(input: {
@@ -554,7 +586,7 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>) 
     const p = parentOf(t, patch.parent as string | null);
     if (p && descendants(t, a.id).includes(p.id)) throw E.badRequest("不能把相册移动到自己的子相册下");
     const nextParentId = p?.id ?? null;
-    if (nextParentId !== (a.parentId ?? null) && a.kind === "managed" && a.storage === "local") {
+    if (nextParentId !== (a.parentId ?? null)) {
       await relocateManagedAlbum(t, a, nextParentId);
     }
     set.parentId = nextParentId;
@@ -792,20 +824,29 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
   if (a.kind === "mounted") {
-    // 挂载相册:仅解除登记(连同自动生成的子相册),绝不删除服务器上的文件(除非 purge)
-    const ids = descendants(t, a.id);
-    const rows = await db.select({ id: media.id }).from(media).where(inArray(media.albumId, ids));
+    // 挂载相册:仅解除登记(连同自动生成的挂载子相册),绝不删除服务器上的文件(除非 purge);
+    // 若用户曾把受管相册移动/创建到该挂载相册子树下,将其上移到父级(或顶层)而不能随挂载一并删除。
+    const parent = a.parentId ?? null;
+    const allSub = descendants(t, a.id);
+    const mountedIds = allSub.filter((id) => t.byId.get(id)?.kind === "mounted");
+    const mountedSet = new Set(mountedIds);
+    for (const id of allSub) {
+      const m = t.byId.get(id);
+      if (m && m.kind === "managed" && m.parentId && mountedSet.has(m.parentId)) {
+        await relocateManagedAlbum(t, m, parent);
+        await db.update(albums).set({ parentId: parent }).where(eq(albums.id, m.id));
+      }
+    }
+    const rows = mountedIds.length ? await db.select({ id: media.id }).from(media).where(inArray(media.albumId, mountedIds)) : [];
     // 解除挂载只清理登记信息:不进入删除黑名单(重新挂载该目录时文件仍会被索引)
-    await deleteMediaByIds(rows.map((r) => r.id), opts.purge, { user: opts.user, block: false });
-    await db.delete(albums).where(inArray(albums.id, ids));
+    if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), opts.purge, { user: opts.user, block: false });
+    if (mountedIds.length) await db.delete(albums).where(inArray(albums.id, mountedIds));
   } else {
     const parent = a.parentId ?? null;
     const aRelDir = a.storage === "local" ? await resolveActualManagedRelDir(t, a) : null;
-    // 先把直接子相册(local 受管)的物理目录上移到父级(或顶层),避免随父目录被清理或悬空
+    // 先把直接子相册(及其子孙中的 local 受管相册)的物理目录上移到父级(或顶层),避免随父目录被清理或悬空
     for (const child of t.children.get(a.id) ?? []) {
-      if (child.kind === "managed" && child.storage === "local") {
-        await relocateManagedAlbum(t, child, parent);
-      }
+      await relocateManagedAlbum(t, child, parent);
     }
     if (opts.media === "delete") {
       const rows = await db.select({ id: media.id }).from(media).where(eq(media.albumId, a.id));
@@ -1147,11 +1188,12 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
     //    只看目录本层会误判:按年/月分层的中间目录自身没有图片,会被当成"空相册"在第一次扫描就整棵清空。
     const pending = goneKids.filter((g) => !claimed.has(g.id));
     if (pending.length) {
-      const plans: Array<{ g: AlbumRow; sub: string[]; rows: Array<{ id: string; missingAt: Date | null }> }> = [];
+      const plans: Array<{ g: AlbumRow; allSub: string[]; sub: string[]; rows: Array<{ id: string; missingAt: Date | null }> }> = [];
       for (const g of pending) {
-        const sub = descendants(t, g.id);
-        const rows = await db.select({ id: media.id, missingAt: media.missingAt }).from(media).where(inArray(media.albumId, sub));
-        plans.push({ g, sub, rows });
+        const allSub = descendants(t, g.id);
+        const sub = allSub.filter((id) => t.byId.get(id)?.kind === "mounted");
+        const rows = sub.length ? await db.select({ id: media.id, missingAt: media.missingAt }).from(media).where(inArray(media.albumId, sub)) : [];
+        plans.push({ g, allSub, sub, rows });
       }
       // 熔断(写入任何改动之前):本次新消失的记录占本相册子树全部记录的比例过高 → 多半是盘没挂上,中止并保留
       const newly = plans.reduce((n, p) => n + p.rows.filter((r) => !r.missingAt).length, 0);
@@ -1170,15 +1212,23 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
         }
       }
       const now = Date.now();
-      for (const { g, sub, rows } of plans) {
+      for (const { allSub, sub, rows } of plans) {
         const fresh = rows.filter((r) => !r.missingAt);
         if (fresh.length) {
           await db.update(media).set({ missingAt: new Date() }).where(inArray(media.id, fresh.map((r) => r.id)));
           s.missing += fresh.length;
         }
-        // 子树里每条记录都已缺失超过宽限期(空子树自然满足)→ 目录确实没了,移除相册子树(记录一并清理,不进黑名单)
+        // 子树里每条记录都已缺失超过宽限期(空子树自然满足)→ 目录确实没了,移除挂载相册子树(记录一并清理,不进黑名单)
         const expired = rows.every((r) => r.missingAt && now - r.missingAt.getTime() > MISSING_GRACE_MS);
-        if (expired) {
+        if (expired && sub.length) {
+          const subSet = new Set(sub);
+          for (const id of allSub) {
+            const m = t.byId.get(id);
+            if (m && m.kind === "managed" && m.parentId && subSet.has(m.parentId)) {
+              await relocateManagedAlbum(t, m, a.id);
+              await db.update(albums).set({ parentId: a.id }).where(eq(albums.id, m.id));
+            }
+          }
           if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), false, { block: false });
           await db.delete(albums).where(inArray(albums.id, sub));
           s.albumsRemoved += sub.length;
