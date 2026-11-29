@@ -183,7 +183,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP 多帧加权)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
    │   │   ├─ derive.ts               processMedia():派生图(.toFile 原子写)+ 元数据入库 + MP4 Fast Start 预热;derivedPath/removeDerived/heicToJpeg/bmpInput
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
-   │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道
+   │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道、截断动图首帧抢救(salvageWebpFirstFrame)
    │   │   ├─ mp4.ts                  ISOBMFF/MP4 顶层 Box 随机读取检测(moov vs mdat 顺序)与 RFC 9110 HTTP Range / If-Range 解析
    │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
@@ -334,7 +334,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 > 只列"暴露的接口 + 契约",实现细节请直接读对应文件。
 
 ### 6.1 `config.ts`
-导出 `config`(只读,见 §10 全部环境变量)与 `dirs`(`albums/derived/tmp/branding/hdCache/logs` 绝对路径)。**其它业务文件不得直接读 `process.env`**(现状仅有 `db/index.ts` 直接读 `DATABASE_URL`,另有 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME` 的运行环境判断)。`dirs.hdCache` 默认 `DATA_DIR/cache/hd`(可用 `HD_CACHE_DIR` 改);`dirs.logs` = `DATA_DIR/logs`。部分阈值**没有**环境变量而是硬编码常量,清单见 §10.2。`SESSION_SECRET` 的解析在 `secret.ts`(env → `DATA_DIR/secret.key` → 生产环境自动生成),`config.sessionSecretSource` 会告诉你是哪一种。
+导出 `config`(只读,见 §10 全部环境变量)与 `dirs`(`albums/derived/tmp/branding/hdCache/videoCache/logs` 绝对路径)。**其它业务文件不得直接读 `process.env`**(现状仅有 `db/index.ts` 直接读 `DATABASE_URL`,另有 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME` 的运行环境判断)。`dirs.hdCache` 默认 `DATA_DIR/cache/hd`(可用 `HD_CACHE_DIR` 改);`dirs.videoCache` = `DATA_DIR/cache/video`;`dirs.logs` = `DATA_DIR/logs`。部分阈值**没有**环境变量而是硬编码常量,清单见 §10.2。`SESSION_SECRET` 的解析在 `secret.ts`(env → `DATA_DIR/secret.key` → 生产环境自动生成),`config.sessionSecretSource` 会告诉你是哪一种。
 
 ### 6.2 `http.ts`
 - `ApiError(status, code, message, headers?)`,工厂 `E.badRequest/unauthorized/forbidden/notFound/conflict/payloadTooLarge/tooMany`。
@@ -392,7 +392,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - `collectFiles / copyToTmp`:服务器路径导入使用。
 - `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 S3 远程文件**(无本地副本的 S3 文件按 `size + mime` 低置信度估算)。超出 `MEDIA_MAX_INPUT_MP` 或 `MEDIA_MAX_EST_MB` 时直接返回 `reject`(`[LIMIT]` 前缀)。
 - `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
-- `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
+- `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
 - `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url`。
 - `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
@@ -486,7 +486,7 @@ POST /media/upload  (multipart)
 
 任务在进入 `processMedia` 前已由 `probe.ts#probeMedia` 完成文件头探测与上限检查,并由 `Scheduler` 分配类别槽位与内存预算。
 
-1. **列投影与启动标记**:按 `PROCESS_COLS` 查询必要列(不拉 `meta`/`search_text`),调 `invalidateHd(id)`,写入 `processing_started_ms = Date.now()`。
+1. **列投影与启动标记**:按 `PROCESS_COLS` 查询必要列(不拉 `meta`/`search_text`),调 `invalidateHd(id)` 与 `invalidateVideoCache(id)`,写入 `processing_started_ms = Date.now()`。
 2. **取得本地路径**:优先复用 `localHints`(上传到 S3 时保留的本地副本),否则 `materialize()`。`finally` 中必定清理临时文件。
 3. **图片**:
    - `storage === 'ext'` 的常规图片先 `copyFile(..., COPYFILE_FICLONE)` 复制到 `tmp/src-*` 私有副本,防止外部截断引发 `SIGBUS`。
@@ -649,7 +649,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 |---|---|---|
 | GET `/health` | public | liveness:`{status:"ok",version}`,不查数据库(容器 HEALTHCHECK 用;平台用 `/api/health` 同为 liveness) |
 | GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余;不满足返回 503 |
-| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 缓存统计、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒) |
+| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒) |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
 | POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);受管存储连源文件删除,挂载目录只删登记并加入删除黑名单 |
@@ -700,12 +700,12 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | GET `/media/:id/hd-token` | public | `w`(期望宽度,服务端吸附到档位) | `{id, token, expiresIn, width}`;媒体不可见 → 404(并计入异常检测);非图片 → 400;被限流 → 429 + `retry-after` |
-| GET `/media/:id/hd` | public | `t`(令牌,必填)、`w` | 带水印的 `image/webp`;令牌无效/过期/跨媒体 → 403 `hd_token_invalid`;超估算硬限制 → 413 `hd_too_large`;预算等待超时 → 503 `hd_busy`(带 `retry-after`);`cache-control: private, no-store`;头 `x-pgs-cache`(`hit` / `miss` / `coalesced`)、`x-pgs-wm-cache`(`hit` / `miss` / `off` / `skip-user` / `untrusted-host`)、`x-pgs-wm`(`0` / `1`)、`x-pgs-hd-width` |
+| GET `/media/:id/hd` | public | `t`(令牌,必填)、`w` | 带水印的 `image/webp`;令牌无效/过期/跨媒体 → 403 `hd_token_invalid`;超估算硬限制 → 413 `hd_too_large`;预算等待超时 → 503 `hd_busy`(带 `retry-after`);`cache-control: private, no-store`;头 `x-pgs-cache`(`hit` / `miss` / `coalesced`)、`x-pgs-wm-cache`(`hit` / `miss` / `off` / `skip-user` / `untrusted-host`)、`x-pgs-wm`(`0` / `1`)、`x-pgs-hd-width`、`x-pgs-animated`(`0` / `1` / `degraded`,降级时附 `x-pgs-degraded-reason`) |
 | GET `/security/events` | status | `limit`(≤300,默认 100) | `{events[]}`:内存中最近的安全事件(`hd_denied / hd_rate_limited / hd_scan_detected / hd_blocked / hd_abuse_blocked`),落盘在 `DATA_DIR/logs/security.log` |
 | GET `/security/watermark` | users | `code=U-XXXXXX` | `{matches:[{id,username,role}]}`:由水印里的动态标识反查用户(遍历全部用户计算 HMAC) |
 
 ## 9. 支持的文件类型
-图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(GIF 仅取首帧;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
+图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP 在高清预览中保留多帧动画,GIF 仅取首帧;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
 增减类型:改 `server/media/types.ts` 的 `IMAGE_EXT / VIDEO_EXT`,并同步 `cli/pgs.mjs` 的 `EXT`。
 
@@ -789,7 +789,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
 | 登录失败限流 | IP 10 次 / 用户名 20 次 / 10 分钟 | `auth.ts` | — |
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
-| 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤4000 条 | `hd/watermark.ts` / `hd/cache.ts` | — |
+| 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动态 WebP 最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
+| 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
 | 直链下载 | 超时 120s、最多 5 次重定向 | `media/fetch-url.ts` | — |
 | 镜像环境 | `UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | libuv 线程池与内存碎片 |
