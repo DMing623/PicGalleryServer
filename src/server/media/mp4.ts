@@ -68,7 +68,8 @@ export function shouldHonorRange(ifRangeHeader: string | null | undefined, etag:
   const parsedMs = Date.parse(ir);
   if (Number.isNaN(parsedMs)) return false;
   const resourceSecMs = Math.floor(mtimeMs / 1000) * 1000;
-  return resourceSecMs <= parsedMs;
+  const headerSecMs = Math.floor(parsedMs / 1000) * 1000;
+  return resourceSecMs === headerSecMs;
 }
 
 export interface Mp4BoxInfo {
@@ -141,12 +142,13 @@ export function parseMp4BoxesFromBuffer(buf: Buffer, totalFileSize?: number): Mp
   let reason: string | undefined;
 
   while (pos < fileSize) {
+    if (pos + 8 > fileSize) {
+      corrupt = true;
+      reason = "truncated_box_header";
+      break;
+    }
     if (pos + 8 > buf.length) {
-      if (buf.length < fileSize) partial = true;
-      else {
-        corrupt = true;
-        reason = "truncated_box_header";
-      }
+      partial = true;
       break;
     }
     const sz32 = buf.readUInt32BE(pos);
@@ -164,12 +166,13 @@ export function parseMp4BoxesFromBuffer(buf: Buffer, totalFileSize?: number): Mp
     let boxSize = sz32;
     let headerSize = 8;
     if (sz32 === 1) {
+      if (pos + 16 > fileSize) {
+        corrupt = true;
+        reason = "truncated_largesize_header";
+        break;
+      }
       if (pos + 16 > buf.length) {
-        if (buf.length < fileSize) partial = true;
-        else {
-          corrupt = true;
-          reason = "truncated_largesize_header";
-        }
+        partial = true;
         break;
       }
       const big = buf.readBigUInt64BE(pos + 8);

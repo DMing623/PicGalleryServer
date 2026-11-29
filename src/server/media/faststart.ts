@@ -250,11 +250,15 @@ async function probeRemoteMp4Prefix(storage: string, storageKey: string, totalSi
     const { stream } = await driver.open(storageKey, { start: 0, end }, totalSize);
     const chunks: Buffer[] = [];
     let read = 0;
-    for await (const chunk of stream) {
-      const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-      chunks.push(b);
-      read += b.length;
-      if (read >= 65536) break;
+    try {
+      for await (const chunk of stream) {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+        chunks.push(b);
+        read += b.length;
+        if (read >= 65536) break;
+      }
+    } finally {
+      if (!stream.destroyed) stream.destroy();
     }
     return Buffer.concat(chunks);
   } catch {

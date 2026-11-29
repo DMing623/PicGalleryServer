@@ -382,7 +382,8 @@ export default function Viewer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const detailCache = useRef(new Map<string, Detail>());
   const loadReqId = useRef(0);
-  const [d, setD] = useState<Detail | null>(null);
+  const [rawD, setD] = useState<Detail | null>(null);
+  const d = rawD && rawD.id === cur.id ? rawD : null;
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState(false);
   const [editing, setEditing] = useState(false);

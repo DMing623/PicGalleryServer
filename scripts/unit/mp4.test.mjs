@@ -49,6 +49,7 @@ test("shouldHonorRange: 兼容 ETag 与 Last-Modified (If-Range)", () => {
   assert.equal(shouldHonorRange(`W/${etag}`, etag, mtimeMs), false);
   assert.equal(shouldHonorRange(httpDate, etag, mtimeMs), true);
   assert.equal(shouldHonorRange(new Date(mtimeMs - 5000).toUTCString(), etag, mtimeMs), false);
+  assert.equal(shouldHonorRange(new Date(mtimeMs + 5000).toUTCString(), etag, mtimeMs), false);
 });
 
 test("isMp4Candidate: 识别 mp4 / m4v / mov", () => {
@@ -112,4 +113,11 @@ test("截断或损坏的 MP4 文件识别为 valid=false", () => {
   assert.equal(info.isMp4, true);
   assert.equal(info.valid, false);
   assert.equal(info.fastStart, false);
+
+  // 前缀分片模式下:ftyp(24) + moov(608) = 632 字节,而总文件长度为 636 字节(尾部仅剩 4 字节残骸且无 mdat)
+  const noMdatPrefix = Buffer.concat([makeBox("ftyp", 16), makeBox("moov", 600)]).subarray(0, 200);
+  const noMdatInfo = parseMp4BoxesFromBuffer(noMdatPrefix, 636);
+  assert.equal(noMdatInfo.isMp4, true);
+  assert.equal(noMdatInfo.valid, false);
+  assert.equal(noMdatInfo.fastStart, false);
 });

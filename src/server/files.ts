@@ -185,7 +185,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   }
 
   const rangeHeader = req.headers.get("range");
-  if (!rangeHeader && req.headers.get("if-none-match") === etag) {
+  if (req.headers.get("if-none-match") === etag) {
     return new Response(null, { status: 304, headers });
   }
 
