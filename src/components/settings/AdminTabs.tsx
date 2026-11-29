@@ -584,18 +584,39 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
   const [busy, setBusy] = useState("");
   const [q, setQ] = useState("");
 
-  const load = useCallback(() => {
-    api<{ items: BlockRow[] }>("/blocklist")
-      .then((r) => {
-        setItems(r.items);
-        setErr("");
-      })
-      .catch((e) => setErr((e as Error).message))
-      .finally(() => setLoaded(true));
+  const load = useCallback(async () => {
+    try {
+      const r = await api<{ items: BlockRow[] }>("/blocklist");
+      setItems(r.items);
+      setErr("");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoaded(true);
+    }
   }, []);
+
   useEffect(() => {
     if (active) void load();
   }, [load, active]);
+
+  useEffect(() => {
+    let queued = false;
+    const onChanged = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        void load();
+      });
+    };
+    window.addEventListener("pgs:changed", onChanged);
+    window.addEventListener("pgs:albums", onChanged);
+    return () => {
+      window.removeEventListener("pgs:changed", onChanged);
+      window.removeEventListener("pgs:albums", onChanged);
+    };
+  }, [load]);
 
   const shown = useMemo(() => {
     const k = q.trim().toLowerCase();
