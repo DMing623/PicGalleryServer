@@ -39,7 +39,11 @@ async function writeData(filePath, buf) {
 }
 async function unlinkData(filePath) {
   try { await fs.unlink(filePath); }
-  catch (e) { if (e?.code === "EACCES" && relaxContainerDataPerms()) await fs.unlink(filePath); else throw e; }
+  catch (e) {
+    if (e?.code === "ENOENT") return;
+    if (e?.code === "EACCES" && relaxContainerDataPerms()) await fs.unlink(filePath).catch((err) => { if (err?.code !== "ENOENT") throw err; });
+    else throw e;
+  }
 }
 
 let passed = 0;
@@ -461,6 +465,122 @@ async function main() {
     const bm = await sharp(Buffer.from(await bmpRes.res.arrayBuffer())).metadata();
     ok(bm.format === "webp" && bm.width === 640, `BMP 高清预览为 WebP 且尺寸正确 (${bm.format} ${bm.width})`);
     ok(bmpRes.res.headers.get("x-pgs-wm") === "1", "BMP 高清预览同样合成水印");
+  }
+
+  section("9. 静态 WebP 与动态 WebP 高清预览(多帧/透明/帧延迟/循环/首帧水印/旧缓存升级/降级)");
+  // 9.1 静态单帧 WebP
+  const staticWebpBuf = await sharp({
+    create: { width: 1800, height: 1200, channels: 4, background: { r: 60, g: 130, b: 190, alpha: 0.9 } },
+  })
+    .webp({ quality: 88 })
+    .toBuffer();
+  const staticWebpId = await upload2(admin, pub.code, staticWebpBuf, "static.webp", "image/webp");
+  await waitReady(admin, staticWebpId);
+  const stRes = await fetchHd(staticWebpId);
+  ok(stRes.status === 200, "静态 WebP 高清预览返回 200", String(stRes.status));
+  if (stRes.status === 200) {
+    const stBytes = Buffer.from(await stRes.res.arrayBuffer());
+    const stMeta = await sharp(stBytes).metadata();
+    ok((stMeta.pages ?? 1) === 1, `静态 WebP 输出保持单帧 (pages=${stMeta.pages ?? 1})`);
+    ok(stRes.res.headers.get("x-pgs-animated") === "0", "静态 WebP 响应头 x-pgs-animated: 0", stRes.res.headers.get("x-pgs-animated"));
+    ok(stRes.res.headers.get("x-pgs-wm") === "1", "静态 WebP 已合成水印");
+  }
+
+  // 9.2 多帧动态 WebP(4 帧、不规则帧延迟、有限循环 loop=3、带透明通道、尺寸 > 1280 触发全帧缩放)
+  const animW = 1600, animH = 1200, animPages = 4;
+  const animDelays = [70, 150, 90, 220];
+  const animStrip = Buffer.alloc(animW * animH * 4 * animPages);
+  for (let p = 0; p < animPages; p++) {
+    for (let y = 0; y < animH; y++) {
+      for (let x = 0; x < animW; x++) {
+        const idx = (p * animW * animH + y * animW + x) * 4;
+        animStrip[idx] = (40 + p * 50 + Math.round((x / animW) * 40)) & 255;
+        animStrip[idx + 1] = (60 + p * 35 + Math.round((y / animH) * 40)) & 255;
+        animStrip[idx + 2] = (200 - p * 40) & 255;
+        animStrip[idx + 3] = (x + y) % 9 === 0 ? 128 : 255; // 透明通道像素
+      }
+    }
+  }
+  const animWebpBuf = await sharp(animStrip, {
+    raw: { width: animW, height: animH * animPages, channels: 4, pageHeight: animH },
+  })
+    .webp({ delay: animDelays, loop: 3, quality: 86 })
+    .toBuffer();
+
+  const animId = await upload2(admin, pub.code, animWebpBuf, "anim-finite.webp", "image/webp");
+  const animDetail = await waitReady(admin, animId);
+  const origDiskPath = path.join(DATA, animDetail.storageKey);
+  const origDiskBefore = await fs.readFile(origDiskPath);
+
+  const animTok1280 = (await hdToken(animId)).body.token;
+  const animRes = await hdGet(animId, animTok1280, { width: 1280 });
+  ok(animRes.status === 200, "动态 WebP 高清预览 (w=1280) 返回 200", String(animRes.status));
+  if (animRes.status === 200) {
+    const outAnim = Buffer.from(await animRes.arrayBuffer());
+    const mOut = await sharp(outAnim).metadata();
+    ok(animRes.headers.get("x-pgs-animated") === "1", "动态 WebP 响应头 x-pgs-animated: 1", animRes.headers.get("x-pgs-animated"));
+    ok(mOut.pages === animPages, `保留全部动画帧 (${mOut.pages} === ${animPages})`);
+    ok(mOut.width === 1280 && mOut.height === 960, `全帧高清缩放尺寸正确 (${mOut.width}x${mOut.height})`);
+    ok(mOut.loop === 3, `保留有限循环次数 (loop=${mOut.loop})`);
+    ok(JSON.stringify(mOut.delay) === JSON.stringify(animDelays), `保留不规则帧延迟 (${JSON.stringify(mOut.delay)})`);
+    ok(mOut.hasAlpha === true, "保留透明通道 (hasAlpha=true)");
+
+    // 验证首帧已合成水印:对比磁盘无水印基图首帧与输出首帧像素
+    const animShard = shard8(animId);
+    const animShardFiles = await fs.readdir(animShard).catch(() => []);
+    const animBaseFile = animShardFiles.find((f) => new RegExp(`^${animId}\\.[0-9a-f]{12}\\.1280\\.webp$`).test(f));
+    ok(!!animBaseFile, "动态 WebP 已写入无水印多帧基图缓存");
+    if (animBaseFile) {
+      const baseFrame0 = await sharp(await fs.readFile(path.join(animShard, animBaseFile)), { page: 0 }).raw().toBuffer();
+      const outFrame0 = await sharp(outAnim, { page: 0 }).raw().toBuffer();
+      let f0Diff = 0;
+      for (let i = 0; i < baseFrame0.length; i += 4 * 7) {
+        if (Math.abs(baseFrame0[i] - outFrame0[i]) > 2 || Math.abs(baseFrame0[i + 1] - outFrame0[i + 1]) > 2) f0Diff++;
+      }
+      ok(f0Diff > 10, `动态 WebP 第一帧已合成水印 (差异采样点 ${f0Diff})`);
+
+      // 模拟旧版单帧静态缓存残留:等待异步水印成品落盘后,用单帧静态 WebP 覆盖磁盘缓存文件并再次请求,应自动检测并重建多帧动画
+      await new Promise((r) => setTimeout(r, 300));
+      const fakeStatic = await sharp(outAnim, { page: 0 }).webp({ quality: 80 }).toBuffer();
+      for (const f of await fs.readdir(animShard).catch(() => [])) {
+        if (f.startsWith(`${animId}.`) && f.endsWith(".webp")) await writeData(path.join(animShard, f), fakeStatic);
+      }
+      const regenTok = (await hdToken(animId)).body.token;
+      const regenRes = await hdGet(animId, regenTok, { width: 1280 });
+      const regenMeta = await sharp(Buffer.from(await regenRes.arrayBuffer())).metadata();
+      ok(regenMeta.pages === animPages, `旧版单帧静态缓存被自动识别并重建为多帧动画 (pages=${regenMeta.pages})`);
+    }
+  }
+  const origDiskAfter = await fs.readFile(origDiskPath);
+  ok(origDiskBefore.equals(origDiskAfter), "动态 WebP 处理后原始文件未发生任何变化");
+
+  // 9.3 无限循环(loop=0)动态 WebP + 并发请求同一张动态图片
+  const infWebpBuf = await sharp(animStrip.subarray(0, animW * animH * 4 * 3), {
+    raw: { width: animW, height: animH * 3, channels: 4, pageHeight: animH },
+  })
+    .webp({ delay: [100, 100, 100], loop: 0, quality: 85 })
+    .toBuffer();
+  const infId = await upload2(admin, pub.code, infWebpBuf, "anim-inf.webp", "image/webp");
+  await waitReady(admin, infId);
+  const infToks = await Promise.all(Array.from({ length: 5 }, () => hdToken(infId)));
+  const infResList = await Promise.all(infToks.map((t) => hdGet(infId, t.body.token, { width: 1280 })));
+  ok(infResList.every((x) => x.status === 200), "5 个并发动态 WebP 高清请求全部成功");
+  const infMeta = await sharp(Buffer.from(await infResList[0].arrayBuffer())).metadata();
+  ok(infMeta.pages === 3 && infMeta.loop === 0, `无限循环动态 WebP 帧数与 loop=0 正确 (pages=${infMeta.pages}, loop=${infMeta.loop})`);
+
+  // 9.4 不支持的动画格式(多帧 GIF)安全降级策略:返回首帧带水印 WebP 且显式标记 x-pgs-animated: degraded
+  const gifStrip = Buffer.alloc(120 * 90 * 4 * 2, 180);
+  gifStrip.fill(60, 0, 120 * 90 * 4);
+  const animGifBuf = await sharp(gifStrip, { raw: { width: 120, height: 90 * 2, channels: 4, pageHeight: 90 } })
+    .gif({ delay: [100, 100], loop: 0 })
+    .toBuffer();
+  const gifId = await upload2(admin, pub.code, animGifBuf, "anim.gif", "image/gif");
+  await waitReady(admin, gifId);
+  const gifHd = await fetchHd(gifId);
+  ok(gifHd.status === 200, "多帧 GIF 高清预览安全降级返回 200", String(gifHd.status));
+  if (gifHd.status === 200) {
+    ok(gifHd.res.headers.get("x-pgs-animated") === "degraded", "降级响应头显式标记 x-pgs-animated: degraded", gifHd.res.headers.get("x-pgs-animated"));
+    ok(!!gifHd.res.headers.get("x-pgs-degraded-reason"), `降级原因头存在 (${gifHd.res.headers.get("x-pgs-degraded-reason")})`);
   }
 
   console.log(`\n结果: ${passed} 通过, ${failed} 失败`);

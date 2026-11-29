@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.5.1`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.5.3`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -90,6 +90,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
+| `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
@@ -120,7 +121,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs
 │    check-config.mjs  check-docs.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -130,6 +131,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ derived/<id前2位>/<id>.thumb.webp|.preview.webp   永久派生图
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.webp          HD 无水印基图缓存(LRU+TTL,可随时删除)
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.<wmFp8>.webp     游客水印成品缓存(与基图同目录,以 `.<wmFp8>` 后缀区分)(与基图共享容量上限与失效代数)
+│   ├─ cache/video/<id前2位>/<id>.<ver12>.faststart.mp4   MP4 Fast Start 无损重封装派生缓存(moov 前置,LRU+TTL 管理)
 │   ├─ branding/icon                  自定义站点图标
 │   ├─ logs/security.log(.1)          HD 安全事件(JSON Lines,>5MB 轮转一次)
 │   ├─ tmp/                           上传/导入/私有副本/BMP 转换/视频抽帧临时文件(启动时全清,之后每小时清 6h 前遗留)
@@ -177,10 +179,13 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ upload.ts               parseUpload():busboy 流式 multipart → 临时文件 + sha256
    │   │   ├─ fetch-url.ts            直链上传:SSRF 校验、重定向、体积/超时限制
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
-   │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(256KB 头/BMP 26B 头/HEIC ispe box,不下载远程文件)
-   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
-   │   │   ├─ derive.ts               processMedia():派生图(.toFile 原子写)+ 元数据入库;derivedPath/removeDerived/heicToJpeg/bmpInput
+   │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
+   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP 多帧加权)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
+   │   │   ├─ derive.ts               processMedia():派生图(.toFile 原子写)+ 元数据入库 + MP4 Fast Start 预热;derivedPath/removeDerived/heicToJpeg/bmpInput
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
+   │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道
+   │   │   ├─ mp4.ts                  ISOBMFF/MP4 顶层 Box 随机读取检测(moov vs mdat 顺序)与 RFC 9110 HTTP Range / If-Range 解析
+   │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
    │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
@@ -397,7 +402,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 `createKey({key?,label?,expires:'never'|'24h'|'custom',ttlHours?,createdBy})`(相同密钥重复提交 = 更新标签与有效期)、`listKeys`、`deleteKeyById`、`deleteKeyByValue`、`verifyKey(key, countUse)`(过期即惰性删除)、`purgeExpiredKeys()`(每小时定时)。明文密钥只在创建响应里出现一次。
 
 ### 6.10 `files.ts`
-`serveMedia(req, id, variant, user)`,`variant ∈ thumb|preview|file|stream`,实现 §4.3 的授权表;无效密钥限流通过 `router.ts#clientIp(req)` 取客户端 IP(遵守 `TRUST_PROXY`);派生图带 `ETag` 与 `Cache-Control`(游客可公共缓存,登录态 private);派生图未生成时返回占位 SVG(`x-pgs-state: processing`,不缓存);原文件支持 `Range`(206/416)与 `Content-Disposition`(`dl=1` 为 attachment)。
+`serveMedia(req, id, variant, user)`,`variant ∈ thumb|preview|file|stream`,实现 §4.3 的授权表;无效密钥限流通过 `router.ts#clientIp(req)` 取客户端 IP(遵守 `TRUST_PROXY`);派生图带 `ETag`、`Last-Modified` 与 `Cache-Control`(游客可公共缓存,登录态 private);派生图未生成时返回占位 SVG(`x-pgs-state: processing`,不缓存)。
+- **原文件与视频在线播放(HTTP Range + MP4 Fast Start)**:
+  - 支持普通 `GET`(200)、`HEAD`(200/206,零流开销)及单段 `Range`(`bytes=start-end`、`bytes=start-`、`bytes=-suffix` → `206 Partial Content`,非法或越界返回 `416` + `Content-Range: bytes */<size>`);带 `Accept-Ranges: bytes`、`Content-Range`、`Content-Length`、`ETag`、`Last-Modified`,并兼容 `If-None-Match`(304)与 `If-Range`(匹配时 206,不匹配时回退 200 全量);流式输出支持背压并在客户端断开(`AbortSignal`/`cancel`)时立即 `destroy()` 底层文件句柄或 S3 流。
+  - `variant === "file"`(`/f/:id?key=` 与 `/media/:id/file`)始终返回未经修改的原始文件字节;`variant === "stream"`(`/media/:id/stream`)对 MP4/M4V/MOV 自动通过 `media/faststart.ts#resolveVideoPlaybackSource` 解析/生成 `moov` 位于 `mdat` 之前的 Fast Start 派生缓存文件(`DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.faststart.mp4`,响应头 `x-pgs-faststart: hit|miss|coalesced|native|fallback`),已符合 Fast Start 的原视频直接标记 `native` 免重复处理,FFmpeg 不可用或异常时自动回退原视频。
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
 
@@ -444,10 +452,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        - `hit`(无水印基图缓存命中):仅申请轻量水印阶段预算 `wmEst`,执行 `applyWatermark`;
        - `coalesced`(同图同尺寸已有请求正在 `convert`):先等待 `inflight` Promise 拿到基图(期间不重复扣减解码预算),再申请 `wmEst` 执行 `applyWatermark`;
        - `miss`(基图未命中):用 `metaForRow(row)` 估算解码内存(超 `MEDIA_MAX_EST_MB` 返回 413 `hd_too_large`),申请覆盖 `convert + applyWatermark` 的预算,`convert` 产生产物并写入缓存后调用 `res.adjust(wmEst)` 立即释放解码差额,再完成水印合成;游客可缓存请求异步写入 `putCachedWm`;
-    4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`。
-  - **`convert`**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → `sharp().rotate().resize().webp().toBuffer()`。
+    4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`、`x-pgs-animated`(`0` 静态 / `1` 动态 WebP / `degraded` 动画安全降级,降级时附 `x-pgs-degraded-reason`)。
+  - **`convert`(静态图片与动态 WebP 分流)**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → 通过 `media/webp.ts#probeWebpFile` 区分静态 WebP(`pages=1`,继续走原有 `sharp().rotate().resize().webp()`)与多帧动态 WebP(`pages>1`,走 `convertAnimatedWebp`:`sharp(src,{animated:true}).resize()` 作用于全部帧并保留帧数/帧延迟/循环次数/透明通道,`watermark.ts#applyWatermark` 在第一帧 `top:0,left:0` 合成水印);当动态图超出动画安全边界(帧数 `>300`、多帧总像素 `>HD_MAX_INPUT_MP`、多帧估算内存 `>MEDIA_MAX_EST_MB`、多帧编码失败或非 WebP 动图如 GIF)时,安全降级为带水印首帧静态预览(`x-pgs-animated: degraded`,且不污染正常 HD 缓存)。
 - `cache.ts`:管理基图(`cache/hd/<id前2位>/`)与游客水印成品(与基图同在 `cache/hd/<id前2位>/`,文件名多一段 `.<wmFp8>`),共享 `HD_CACHE_MAX_MB` 容量上限、`HD_CACHE_TTL_DAYS` 过期时间与失效代数 `gen`(`invalidateHd(id)` 同步清理两类缓存)。
-- `watermark.ts`:`buildLayer` 将旋转文字瓦片合成到 `(W+2·pad)×(H+2·pad)` raw 画布后直接 `extract` 裁回 `W×H` 并单次编码 PNG(消除双重 PNG 编解码);`layerFor` 缓存 ≤24 个水印层(FIFO);登录用户奇数行叠加 `userMarkCode(userId)`(`U-XXXXXX`)。
+- `watermark.ts`:`buildLayer` 在常规尺寸下直接将旋转文字瓦片合成到 `W×H` 画布并单次编码 PNG;极小图(`W<pad` 或 `H<pad`)先在 `CW×CH` 画布合成,再 `extract` 裁回 `W×H`,避免 sharp 合成瓦片尺寸超过底图;`layerFor` 缓存 ≤24 个水印层(FIFO);登录用户奇数行叠加 `userMarkCode(userId)`(`U-XXXXXX`)。
 - `guard.ts`:1 分钟滑动窗口限流 + 批量访问检测 + 封禁 + `logs/security.log`。
 
 ### 6.15 其余服务端文件速览

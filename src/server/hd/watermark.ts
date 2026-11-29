@@ -107,6 +107,7 @@ async function buildLayer(W: number, H: number, siteText: string, userText: stri
   const cos = Math.cos((angle * Math.PI) / 180);
   const sin = Math.sin((angle * Math.PI) / 180);
 
+  const smallCanvas = W < pad || H < pad;
   const parts: OverlayOptions[] = [];
   const iMax = Math.ceil(R / cw) + 1;
   const jMax = Math.ceil(R / ch) + 1;
@@ -125,13 +126,21 @@ async function buildLayer(W: number, H: number, siteText: string, userText: stri
       const vx = left - pad;
       const vy = top - pad;
       if (vx + set[0].w + 1 <= 0 || vy + set[0].h + 1 <= 0 || vx >= W || vy >= H) continue;
-      parts.push({ input: set[0].buf, left: vx + 1, top: vy + 1 }); // 投影(下层)
-      parts.push({ input: set[1].buf, left: vx, top: vy });
+      const ox = smallCanvas ? left : vx;
+      const oy = smallCanvas ? top : vy;
+      parts.push({ input: set[0].buf, left: ox + 1, top: oy + 1 }); // 投影(下层)
+      parts.push({ input: set[1].buf, left: ox, top: oy });
     }
   }
-  // 直接在 W×H 画布上合成(瓦片允许负偏移,超出部分被裁剪),只编码一次 PNG:
-  // 旧实现先建 (W+2pad)×(H+2pad) 画布(2560×1707 时约 9MP,面积是目标的 2 倍以上)编码成 PNG,
-  // 再 extract 二次解码并再编码 PNG;两者像素结果完全一致(已用测试对比)。
+  if (smallCanvas) {
+    // 极小图(宽高小于单个旋转水印瓦片)时,sharp 要求被合成瓦片尺寸 ≤ 底图尺寸,先在 CW×CH 合成再 extract 到 W×H
+    const fullPng = await sharp({ create: { width: CW, height: CH, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite(parts)
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+    return sharp(fullPng).extract({ left: pad, top: pad, width: W, height: H }).png({ compressionLevel: 6 }).toBuffer();
+  }
+  // 常规大图直接在 W×H 画布上合成(瓦片允许负偏移,超出部分被裁剪),只编码一次 PNG
   return sharp({ create: { width: W, height: H, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
     .composite(parts)
     .png({ compressionLevel: 6 })

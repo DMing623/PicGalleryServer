@@ -20,3 +20,8 @@
 ## 阶段 3：测试套件补充、文档同步与最终验证
 - [ ] 3.1 新增单元测试（`scripts/unit/webp.test.mjs`、`scripts/unit/mp4.test.mjs`）并在集成测试（`scripts/test-hd.mjs`、`scripts/test-e2e.mjs`）中覆盖动态 WebP 与 MP4 Range / Fast Start 验收用例
 - [ ] 3.2 同步更新 `project.md`、`scripts/TESTING.md` 并通过 `check-config.mjs`、`check-docs.mjs`、`test-unit.mjs`、`next typegen`、`tsc`、`npm run build` 及在线集成验证
+
+## 阶段 4：v1.5.3 发布交接（2026-11-29）
+- [x] 4.1 覆盖仓库已有且内容有变化的文件，并新增压缩包中的 `scripts/unit/webp.test.mjs`、`scripts/unit/mp4.test.mjs`；无变化文件与敏感文件 `data/secret.key` 跳过
+- [x] 4.2 将 `package.json`、`package-lock.json`、`docker-compose.yml`、`.env.example` 与 `project.md` 的版本引用从 `1.5.1` 升至 `1.5.3`
+- [ ] 4.3 代码测试与容器测试由项目所有者执行；本次发布流程不运行上述测试

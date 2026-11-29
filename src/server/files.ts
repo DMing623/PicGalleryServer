@@ -143,7 +143,7 @@ interface FileRow {
   filename: string;
 }
 
-async function serveOriginal(req: Request, row: FileRow, attach: boolean) {
+async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFastStart = false) {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
   if (!info) {
@@ -151,10 +151,10 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean) {
     throw E.notFound("原文件不存在或已被移除");
   }
 
-  // 在线播放或内联预览视频时:自动解析/生成 MP4 Fast Start 派生文件(moov 位于 mdat 前),
-  // 显式原文件附件下载(dl=1, attach=true)则始终直接输出原始文件字节
+  // 网页视频在线播放(/media/:id/stream)自动使用 MP4 Fast Start 派生文件(moov 位于 mdat 前);
+  // 原文件接口(/f/:id?key= 与 /media/:id/file)始终返回未经修改的原始文件字节
   const resolved =
-    row.kind === "video" && !attach
+    row.kind === "video" && useFastStart
       ? await resolveVideoPlaybackSource(row, info)
       : {
           kind: "original" as const,
@@ -181,7 +181,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean) {
     "referrer-policy": "no-referrer",
   };
   if (row.kind === "video") {
-    headers["x-pgs-faststart"] = attach ? "original" : resolved.fastStart;
+    headers["x-pgs-faststart"] = useFastStart ? resolved.fastStart : "original";
   }
 
   const rangeHeader = req.headers.get("range");
@@ -294,7 +294,7 @@ export async function serveMedia(
   }
   // stream
   if (row.kind !== "video") throw E.badRequest("仅视频支持在线播放接口");
-  if (keyOk || privileged) return serveOriginal(req, row, false);
-  if (verifyStreamToken(url.searchParams.get("t"), id) && looksLikeMediaElement(req)) return serveOriginal(req, row, false);
+  if (keyOk || privileged) return serveOriginal(req, row, false, true);
+  if (verifyStreamToken(url.searchParams.get("t"), id) && looksLikeMediaElement(req)) return serveOriginal(req, row, false, true);
   throw new ApiError(403, "stream_forbidden", "视频仅支持在页面内播放;下载原视频需要下载密钥");
 }

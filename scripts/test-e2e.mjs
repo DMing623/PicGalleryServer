@@ -635,6 +635,102 @@ async function sFiles() {
     ok(r.status === 206 || r.status === 200, "带令牌 + Sec-Fetch-Dest:video 可播放", String(r.status));
     r = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "document" } });
     ok(r.status === 403, "同令牌但 Sec-Fetch-Dest:document(像直接下载)→ 403", String(r.status));
+
+    // MP4 HTTP Range (200 / 206 / 416 / HEAD / If-Range) 与 Fast Start (moov 在 mdat 前)
+    const vStreamFull = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video" } });
+    eq(vStreamFull.status, 200, "视频播放普通 GET 请求返回 200");
+    eq(vStreamFull.headers.get("accept-ranges"), "bytes", "视频播放响应带 Accept-Ranges: bytes");
+    const vTotal = Number(vStreamFull.headers.get("content-length") || 0);
+    ok(vTotal > 500 && vStreamFull.buf.length === vTotal, `视频播放 Content-Length 与实际字节数一致 (${vTotal})`);
+    const vEtag = vStreamFull.headers.get("etag");
+    const vLastMod = vStreamFull.headers.get("last-modified");
+    ok(!!vEtag && !!vLastMod, "视频播放响应含 ETag 与 Last-Modified");
+
+    // 检查 Fast Start: 输出的视频流中 moov 必须位于 mdat 之前
+    const parseTopBoxes = (buf) => {
+      const out = [];
+      let p = 0;
+      while (p + 8 <= buf.length) {
+        let sz = buf.readUInt32BE(p);
+        const type = buf.subarray(p + 4, p + 8).toString("ascii");
+        if (sz === 1 && p + 16 <= buf.length) sz = Number(buf.readBigUInt64BE(p + 8));
+        else if (sz === 0) sz = buf.length - p;
+        if (sz < 8 || p + sz > buf.length) break;
+        out.push({ type, offset: p, size: sz });
+        p += sz;
+      }
+      return out;
+    };
+    const streamBoxes = parseTopBoxes(vStreamFull.buf);
+    const moovBox = streamBoxes.find((b) => b.type === "moov");
+    const mdatBox = streamBoxes.find((b) => b.type === "mdat");
+    ok(!!moovBox && !!mdatBox && moovBox.offset < mdatBox.offset, `Fast Start: 播放流中 moov(${moovBox?.offset}) 位于 mdat(${mdatBox?.offset}) 之前`);
+
+    // HEAD 请求:正常返回 200 + 头部且无响应体
+    const vHead = await guest.req("HEAD", sUrl, { headers: { "sec-fetch-dest": "video" } });
+    ok(vHead.status === 200 && vHead.buf.length === 0 && Number(vHead.headers.get("content-length")) === vTotal, "视频播放 HEAD 请求正常且不传输正文");
+
+    // Range: bytes=start-end
+    const rse = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=100-499" } });
+    ok(
+      rse.status === 206 &&
+        rse.buf.length === 400 &&
+        rse.headers.get("content-range") === `bytes 100-499/${vTotal}` &&
+        Number(rse.headers.get("content-length")) === 400 &&
+        rse.buf.equals(vStreamFull.buf.subarray(100, 500)),
+      "Range bytes=start-end 返回 206 且字节精确匹配",
+    );
+
+    // Range: bytes=start-
+    const rsOpen = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: `bytes=${vTotal - 256}-` } });
+    ok(
+      rsOpen.status === 206 &&
+        rsOpen.buf.length === 256 &&
+        rsOpen.headers.get("content-range") === `bytes ${vTotal - 256}-${vTotal - 1}/${vTotal}` &&
+        rsOpen.buf.equals(vStreamFull.buf.subarray(vTotal - 256)),
+      "Range bytes=start- 返回 206 且字节精确匹配",
+    );
+
+    // Range: bytes=-suffix
+    const rSuffix = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=-300" } });
+    ok(
+      rSuffix.status === 206 &&
+        rSuffix.buf.length === 300 &&
+        rSuffix.headers.get("content-range") === `bytes ${vTotal - 300}-${vTotal - 1}/${vTotal}` &&
+        rSuffix.buf.equals(vStreamFull.buf.subarray(vTotal - 300)),
+      "Range bytes=-suffix 返回 206 且字节精确匹配",
+    );
+
+    // If-Range: 匹配时 206, 不匹配时回退 200 全量
+    const rIfMatch = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-127", "if-range": vEtag } });
+    eq(rIfMatch.status, 206, "If-Range 匹配当前 ETag 时返回 206");
+    const rIfMismatch = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-127", "if-range": '"stale-etag"' } });
+    eq(rIfMismatch.status, 200, "If-Range 不匹配时忽略 Range 返回 200 全量");
+
+    // 非法或越界 Range → 416
+    for (const badRange of [`bytes=${vTotal}-${vTotal + 100}`, "bytes=500-100", "bytes=-0", "bytes=abc-def", "items=0-10"]) {
+      const rBad = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: badRange } });
+      ok(
+        rBad.status === 416 && rBad.headers.get("content-range") === `bytes */${vTotal}`,
+        `非法 Range (${badRange}) 返回 416 + Content-Range: bytes */${vTotal}`,
+        String(rBad.status),
+      );
+    }
+
+    // 原视频文件未被修改
+    const origAfterStream = await guest.get(`/f/${vid}?key=${st.key}`);
+    ok(origAfterStream.status === 200 && sha(origAfterStream.buf) === sha(vraw), "Fast Start 优化后原视频文件字节保持不变");
+
+    // 已符合 Fast Start 的视频上传后标记为 native,不重复生成派生文件
+    const upFast = await admin.upload({ album: st.A.code, duplicate: "keep", wait: 1 }, [{ data: vStreamFull.buf, filename: "already-faststart.mp4" }]);
+    const fastVidId = upFast.data?.results?.[0]?.id;
+    if (fastVidId) {
+      await waitProcessed(admin, [fastVidId]);
+      const fastDetail = await admin.get(`/media/${fastVidId}`);
+      const fastStreamUrl = fastDetail.data.streamUrl.startsWith("http") ? fastDetail.data.streamUrl : BASE + fastDetail.data.streamUrl;
+      const fastPlay = await guest.req("GET", fastStreamUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-63" } });
+      eq(fastPlay.headers.get("x-pgs-faststart"), "native", "已满足 Fast Start 的视频直接标记 native,不重复处理");
+    }
   }
 
   // 游客元数据裁剪 / 备注

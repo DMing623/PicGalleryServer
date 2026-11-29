@@ -48,6 +48,14 @@ test("视频固定估算、水印阶段随像素增长", () => {
   assert.ok(E({ width: 5120, height: 3414 }, "hd-wm").estMB > E({ width: 2560, height: 1707 }, "hd-wm").estMB);
 });
 
+test("动态 WebP 多帧估算: derive 仅按单帧, hd-miss / hd-wm 按帧数(pages)线性放大", () => {
+  const staticMeta = { format: "webp", width: 3000, height: 2000, pages: 1 };
+  const animMeta = { format: "webp", width: 3000, height: 2000, pages: 10 };
+  assert.equal(E(staticMeta, "derive").estMB, E(animMeta, "derive").estMB);
+  assert.ok(E(animMeta, "hd-miss").estMB > E(staticMeta, "hd-miss").estMB * 2);
+  assert.ok(E(animMeta, "hd-wm").estMB > E(staticMeta, "hd-wm").estMB * 5);
+});
+
 test("按文件大小反推像素量", () => {
   assert.ok(Math.abs(megapixelsFromSize(2_000_000, "image/heic") - 10) < 1);
   assert.ok(megapixelsFromSize(0, "image/jpeg") > 0);
