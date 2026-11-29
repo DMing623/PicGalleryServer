@@ -63,11 +63,17 @@ export function heicDims(head: Buffer): { width: number; height: number } | null
 }
 
 async function headerMeta(file: string, ext: boolean, filename: string): Promise<ProbeMeta | null> {
+  // WebP(尤其 >256KB 的多帧动态 WebP):libwebp 对截断的 256KB Buffer 会直接报 unable to parse image,
+  // 这里优先用 RIFF/WEBP 块头流式跳转探测(静态 WebP 仅读 32B,动态 WebP 仅按块偏移读 28B,不整文件载入内存、不触发 libvips mmap)
+  if (isWebpCandidate(filename)) {
+    const w = await probeWebpFile(file);
+    if (w.isWebp && w.valid && w.width > 0 && w.height > 0) {
+      return { format: "webp", width: w.width, height: w.height, pages: w.pages, channels: w.hasAlpha ? 4 : 3 };
+    }
+  }
   const head = await readHead(file, HEAD_BYTES);
   if (!head || !head.length) return null;
-  // WebP(尤其 >256KB 的多帧动态 WebP):libwebp 对截断的 256KB Buffer 会直接报 unable to parse image,
-  // 这里用 RIFF/WEBP 块头流式跳转探测(不整文件载入内存,也不触发 libvips mmap,ext 挂载同样安全)
-  if (isWebpCandidate(filename) || (head.length >= 12 && head.subarray(0, 4).toString("ascii") === "RIFF" && head.subarray(8, 12).toString("ascii") === "WEBP")) {
+  if (!isWebpCandidate(filename) && head.length >= 12 && head.subarray(0, 4).toString("ascii") === "RIFF" && head.subarray(8, 12).toString("ascii") === "WEBP") {
     const w = head.length < HEAD_BYTES ? parseWebpBuffer(head) : await probeWebpFile(file);
     if (w.isWebp && w.valid && w.width > 0 && w.height > 0) {
       return { format: "webp", width: w.width, height: w.height, pages: w.pages, channels: w.hasAlpha ? 4 : 3 };

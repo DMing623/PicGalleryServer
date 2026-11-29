@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { isWebpCandidate, parseWebpBuffer, probeWebpFile } from "../../src/server/media/webp.ts";
+import { isWebpCandidate, parseWebpBuffer, probeWebpFile, salvageWebpFirstFrame } from "../../src/server/media/webp.ts";
 
 function u24le(n) {
   const b = Buffer.alloc(3);
@@ -135,11 +135,19 @@ test("多帧动态 WebP 保留全部帧数、不规则帧延迟、有限/无限�
   }
 });
 
-test("截断或损坏的动态 WebP 识别为 valid=false", () => {
+test("截断或损坏的动态 WebP 识别为 valid=false, 且 salvageWebpFirstFrame 可提取首个完整帧", async () => {
   const buf = makeAnimWebp(500, 400, [100, 100, 100], 0, true);
   const truncated = buf.subarray(0, buf.length - 10);
   const res = parseWebpBuffer(truncated);
   assert.equal(res.isWebp, true);
   assert.equal(res.valid, false);
   assert.equal(res.animated, false);
+
+  const salvaged = await salvageWebpFirstFrame(truncated);
+  assert.ok(salvaged, "应能从仅尾部帧截断的动态 WebP 中抢救出首帧");
+  const sInfo = parseWebpBuffer(salvaged);
+  assert.equal(sInfo.isWebp, true);
+  assert.equal(sInfo.valid, true);
+  assert.equal(sInfo.pages, 1);
+  assert.equal(sInfo.animated, false);
 });

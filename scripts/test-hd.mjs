@@ -568,7 +568,7 @@ async function main() {
   const infMeta = await sharp(Buffer.from(await infResList[0].arrayBuffer())).metadata();
   ok(infMeta.pages === 3 && infMeta.loop === 0, `无限循环动态 WebP 帧数与 loop=0 正确 (pages=${infMeta.pages}, loop=${infMeta.loop})`);
 
-  // 9.4 不支持的动画格式(多帧 GIF)安全降级策略:返回首帧带水印 WebP 且显式标记 x-pgs-animated: degraded
+  // 9.4 不支持的动画格式(多帧 GIF)与尾部帧截断动态 WebP 的安全降级策略
   const gifStrip = Buffer.alloc(120 * 90 * 4 * 2, 180);
   gifStrip.fill(60, 0, 120 * 90 * 4);
   const animGifBuf = await sharp(gifStrip, { raw: { width: 120, height: 90 * 2, channels: 4, pageHeight: 90 } })
@@ -581,6 +581,19 @@ async function main() {
   if (gifHd.status === 200) {
     ok(gifHd.res.headers.get("x-pgs-animated") === "degraded", "降级响应头显式标记 x-pgs-animated: degraded", gifHd.res.headers.get("x-pgs-animated"));
     ok(!!gifHd.res.headers.get("x-pgs-degraded-reason"), `降级原因头存在 (${gifHd.res.headers.get("x-pgs-degraded-reason")})`);
+  }
+
+  // 9.5 尾部帧被截断但首帧完整的动态 WebP:抢救首帧并安全降级为带水印静态高清图
+  const truncTargetId = await upload2(admin, pub.code, infWebpBuf, "anim-to-truncate.webp", "image/webp");
+  const truncDetail = await waitReady(admin, truncTargetId);
+  await writeData(path.join(DATA, truncDetail.storageKey), infWebpBuf.subarray(0, infWebpBuf.length - 16));
+  const truncHd = await fetchHd(truncTargetId);
+  ok(truncHd.status === 200, "尾部帧截断但首帧完整的动态 WebP 成功降级出图 (200)", String(truncHd.status));
+  if (truncHd.status === 200) {
+    const truncMeta = await sharp(Buffer.from(await truncHd.res.arrayBuffer())).metadata();
+    ok((truncMeta.pages ?? 1) === 1, `截断动态 WebP 降级输出为单帧静态 WebP (pages=${truncMeta.pages ?? 1})`);
+    ok(truncHd.res.headers.get("x-pgs-animated") === "degraded", "截断动态 WebP 响应头 x-pgs-animated: degraded");
+    ok(truncHd.res.headers.get("x-pgs-degraded-reason") === "corrupt_animated_webp", "截断动态 WebP 降级原因 corrupt_animated_webp");
   }
 
   console.log(`\n结果: ${passed} 通过, ${failed} 失败`);

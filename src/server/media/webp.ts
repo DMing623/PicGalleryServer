@@ -78,7 +78,7 @@ export function parseWebpBuffer(buf: Buffer, totalFileSize?: number): WebpInfo {
     const startCodeOk = buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a;
     const width = buf.readUInt16LE(26) & 0x3fff;
     const height = buf.readUInt16LE(28) & 0x3fff;
-    const valid = keyframe && startCodeOk && width > 0 && height > 0 && !truncatedRiff && 20 + firstSize <= fileSize;
+    const valid = keyframe && startCodeOk && width > 0 && height > 0 && !truncatedRiff && 20 + firstSize <= riffEnd && 20 + firstSize <= fileSize;
     return {
       isWebp: true,
       valid,
@@ -102,7 +102,7 @@ export function parseWebpBuffer(buf: Buffer, totalFileSize?: number): WebpInfo {
     const width = (bits & 0x3fff) + 1;
     const height = ((bits >>> 14) & 0x3fff) + 1;
     const hasAlpha = Boolean((bits >>> 28) & 0x01);
-    const valid = sigOk && width > 0 && height > 0 && !truncatedRiff && 20 + firstSize <= fileSize;
+    const valid = sigOk && width > 0 && height > 0 && !truncatedRiff && 20 + firstSize <= riffEnd && 20 + firstSize <= fileSize;
     return {
       isWebp: true,
       valid,
@@ -130,7 +130,42 @@ export function parseWebpBuffer(buf: Buffer, totalFileSize?: number): WebpInfo {
       return { ...NOT_WEBP, isWebp: true, reason: "invalid_vp8x_dims" };
     }
     if (!animFlag) {
-      const valid = !truncatedRiff && fileSize >= 30;
+      if (truncatedRiff || fileSize < 38 || riffEnd < 38) {
+        return {
+          isWebp: true,
+          valid: false,
+          animated: false,
+          width,
+          height,
+          pages: 0,
+          loop: 0,
+          delays: [],
+          hasAlpha,
+          reason: "truncated_vp8x",
+        };
+      }
+      // 若传入了完整或较大 Buffer,进一步校验 VP8X 后续块边界并确认存在 VP8/VP8L 图像块
+      let pos = 30;
+      let hasBitstream = false;
+      let partialStatic = false;
+      const staticEnd = Math.min(fileSize, riffEnd);
+      while (pos < staticEnd) {
+        if (pos + 8 > buf.length) {
+          if (buf.length < fileSize) partialStatic = true;
+          else return { isWebp: true, valid: false, animated: false, width, height, pages: 0, loop: 0, delays: [], hasAlpha, reason: "truncated_vp8x_chunk" };
+          break;
+        }
+        const tag = buf.subarray(pos, pos + 4).toString("ascii");
+        const sz = buf.readUInt32LE(pos + 4);
+        const payload = pos + 8;
+        if (payload + sz > riffEnd || payload + sz > fileSize) {
+          return { isWebp: true, valid: false, animated: false, width, height, pages: 0, loop: 0, delays: [], hasAlpha, reason: "truncated_vp8x_payload" };
+        }
+        if (tag === "VP8 " || tag === "VP8L") hasBitstream = true;
+        else if (tag === "ALPH") hasAlpha = true;
+        pos = payload + sz + (sz & 1);
+      }
+      const valid = partialStatic || hasBitstream;
       return {
         isWebp: true,
         valid,
@@ -141,7 +176,7 @@ export function parseWebpBuffer(buf: Buffer, totalFileSize?: number): WebpInfo {
         loop: 0,
         delays: [],
         hasAlpha,
-        reason: valid ? undefined : "truncated_vp8x",
+        reason: valid ? undefined : "missing_vp8x_bitstream",
       };
     }
 
@@ -299,6 +334,9 @@ export async function probeWebpFile(filePath: string): Promise<WebpInfo> {
       pos = payload + sz + (sz & 1);
     }
 
+    if (pos < riffEnd) {
+      return { ...initial, valid: false, animated: false, partial: false, pages, reason: "too_many_chunks" };
+    }
     if (pages <= 0) {
       return { ...initial, valid: false, animated: false, partial: false, pages: 0, reason: "no_anmf_frames" };
     }
@@ -318,5 +356,45 @@ export async function probeWebpFile(filePath: string): Promise<WebpInfo> {
     return NOT_WEBP;
   } finally {
     await fh?.close().catch(() => undefined);
+  }
+}
+
+/**
+ * 从尾部截断或损坏的 WebP 文件/Buffer 中抢救首个完整帧:
+ * libwebp 在 RIFF 声明长度大于实际文件长度或尾部 ANMF 块截断时会直接报错拒绝解码,
+ * 此函数扫描前序合法块直至拿到第一个完整的 ANMF / VP8 / VP8L 帧块,并重写 RIFF 长度头生成合法单帧 WebP Buffer。
+ */
+export async function salvageWebpFirstFrame(input: string | Buffer): Promise<Buffer | null> {
+  try {
+    const buf = typeof input === "string" ? await fs.readFile(input) : input;
+    if (!buf || buf.length < 30) return null;
+    if (buf.subarray(0, 4).toString("ascii") !== "RIFF" || buf.subarray(8, 12).toString("ascii") !== "WEBP") {
+      return null;
+    }
+    let pos = 12;
+    const chunks: Buffer[] = [Buffer.from("WEBP", "ascii")];
+    let hasFrame = false;
+    while (pos + 8 <= buf.length) {
+      const tag = buf.subarray(pos, pos + 4).toString("ascii");
+      const sz = buf.readUInt32LE(pos + 4);
+      const payloadEnd = pos + 8 + sz;
+      if (payloadEnd > buf.length) break;
+      const chunkBuf = buf.subarray(pos, payloadEnd);
+      const pad = sz & 1 ? Buffer.from([0]) : Buffer.alloc(0);
+      chunks.push(chunkBuf, pad);
+      if (tag === "ANMF" || tag === "VP8 " || tag === "VP8L") {
+        hasFrame = true;
+        break;
+      }
+      pos = payloadEnd + (sz & 1);
+    }
+    if (!hasFrame) return null;
+    const body = Buffer.concat(chunks);
+    const riffHead = Buffer.alloc(8);
+    riffHead.write("RIFF", 0, 4, "ascii");
+    riffHead.writeUInt32LE(body.length, 4);
+    return Buffer.concat([riffHead, body]);
+  } catch {
+    return null;
   }
 }

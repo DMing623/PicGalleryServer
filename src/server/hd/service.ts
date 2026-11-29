@@ -17,7 +17,7 @@ import { estimateMemory, limitMessage, pixelLimitMessage } from "../media/estima
 import { metaForRow } from "../media/probe";
 import { baseUrl, canSee, hostTrusted } from "../media/service";
 import { isHeic } from "../media/types";
-import { isWebpCandidate, parseWebpBuffer, probeWebpFile, type WebpInfo } from "../media/webp";
+import { isWebpCandidate, parseWebpBuffer, probeWebpFile, salvageWebpFirstFrame, type WebpInfo } from "../media/webp";
 import { getScheduler, limiter } from "../queue";
 import { driverFor, materialize } from "../storage";
 import { ID_RE, genOf, getCached, getCachedWm, hdStats, invalidateHd, putCached, putCachedWm } from "./cache";
@@ -192,8 +192,9 @@ async function convert(row: Row, width: number, forceDegradeReason: string | nul
     const webpInfo = await probeWebpFile(src);
     if (webpInfo.isWebp) {
       if (!webpInfo.valid) {
-        // 动画块截断或损坏:尝试降级提取首帧静态高清图,若首帧也无法解码则抛错拒绝
-        const fallbackBuf = await convertStatic(src, width);
+        // 动画块截断或损坏:优先尝试抢救首个完整帧并降级为首帧静态高清图,若首帧也无法解码则抛错拒绝
+        const salvaged = await salvageWebpFirstFrame(src);
+        const fallbackBuf = await convertStatic(salvaged ?? src, width);
         return { buf: fallbackBuf, animated: false, degradedReason: "corrupt_animated_webp" };
       }
       if (!webpInfo.animated) {
@@ -224,7 +225,14 @@ async function convert(row: Row, width: number, forceDegradeReason: string | nul
       } catch (err) {
         if (err instanceof ApiError) throw err;
         // 动画多帧处理异常时安全降级为首帧静态预览,绝不破坏原文件或静默伪装成正常动图
-        const fallbackBuf = await convertStatic(src, width);
+        let fallbackBuf: Buffer;
+        try {
+          fallbackBuf = await convertStatic(src, width);
+        } catch {
+          const salvaged = await salvageWebpFirstFrame(src);
+          if (!salvaged) throw err;
+          fallbackBuf = await convertStatic(salvaged, width);
+        }
         return { buf: fallbackBuf, animated: false, degradedReason: "anim_process_failed" };
       }
     }

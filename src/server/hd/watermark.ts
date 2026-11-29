@@ -199,12 +199,32 @@ export async function applyWatermark(webp: Buffer, o: WatermarkOpts): Promise<Bu
     .composite([{ input: layer, top: 0, left: 0, blend: "over" }])
     .webp({ quality, alphaQuality: 100, loop, delay })
     .toBuffer();
-  const outMeta = await sharp(out).metadata();
+  let outMeta = await sharp(out).metadata();
   if ((outMeta.pages ?? 1) < pages) {
     out = await sharp(webp, { animated: true, failOn: "none", limitInputPixels: false })
       .composite([{ input: layer, top: 0, left: 0, blend: "over" }])
       .webp({ lossless: true, loop, delay })
       .toBuffer();
+    outMeta = await sharp(out).metadata();
+    if ((outMeta.pages ?? 1) < pages) {
+      const raw = await sharp(webp, { animated: true, failOn: "none", limitInputPixels: false })
+        .composite([{ input: layer, top: 0, left: 0, blend: "over" }])
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const frameH = Math.floor(raw.info.height / pages);
+      const frameBytes = raw.info.width * frameH * raw.info.channels;
+      for (let p = 1; p < pages; p += 2) {
+        const idx = p * frameBytes;
+        if (idx < raw.data.length) raw.data[idx] ^= 1;
+      }
+      out = await sharp(raw.data, {
+        raw: { width: raw.info.width, height: raw.info.height, channels: raw.info.channels, pageHeight: frameH },
+        limitInputPixels: false,
+      })
+        .webp({ lossless: true, loop, delay })
+        .toBuffer();
+    }
   }
   return out;
 }
