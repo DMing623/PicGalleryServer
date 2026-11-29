@@ -85,6 +85,8 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
     try {
       await api("/albums/mount", { method: "POST", json: { path, name: name || undefined, parent: parentAlbum || null, recursive, visibility, readonly } });
       onDone();
+      window.dispatchEvent(new Event("pgs:albums"));
+      window.dispatchEvent(new Event("pgs:changed"));
       onClose();
     } catch (e) {
       setErr((e as Error).message);
@@ -302,6 +304,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
     try {
       await api("/albums", { method: "POST", json: { name, storage, visibility: "private", parent } });
       await load();
+      window.dispatchEvent(new Event("pgs:albums"));
     } catch (e) {
       await dlg.alert((e as Error).message, "操作失败");
     }
