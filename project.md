@@ -277,7 +277,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `/media/:id/thumb`、`/preview` | 按可见性放行 | 放行 | 放行 | 放行 |
 
 - 无效/过期的 `?key=` 直接 403 `invalid_key`(不静默降级)。
-- 播放令牌:`GET /media/:id` 返回的 `streamUrl` 内含 `t=<HMAC令牌,6h>`;`/stream` 额外要求 `Sec-Fetch-Dest: video|audio`(缺失时要求同源 `Referer`)。**这是遏制直接下载的手段,不是 DRM**。
+- 播放令牌:`GET /media/:id` 返回的 `streamUrl` 内含 `t=<HMAC令牌,6h>`(到期时间对齐到整点时间桶,同一小时内同一视频的 `streamUrl` 完全一致,浏览器 206 稀疏缓存与 `<video>` 不会因重新取详情而失效/重载);`/stream` 额外要求 `Sec-Fetch-Dest: video|audio`(缺失时要求同源 `Referer`)。**这是遏制直接下载的手段,不是 DRM**。
 - 网页展示用的是预览图(默认 1600px webp),因此"右键另存图片"得到的只是预览图。
 
 ### 4.4 搜索范围
@@ -877,6 +877,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 ## 13. 前端约定
 
 - 组件全部 `"use client"`,数据通过 `lib/api.ts` 的 `api<T>()`(自动解包 `{ok,data}` 信封,错误抛 `ApiErr`)。
+- 视频查看器(`Viewer.tsx`):`<video>` 的 `key` 为 `<媒体id>:<重试序号>`、`src` 按视频固定(保存备注或令牌跨整点更新不会重建播放器);`onError` 时在舞台显示「重试加载」,重试会重新取详情换取新播放地址(追加 `r=` 参数避开缓存的失败响应)。
 - 弹窗/确认框统一用 `DialogProvider` 的 `useDialog()`(`choose/confirm/prompt/alert/confirmCheck`),不要用原生 `alert/confirm/prompt`;危险且需显式勾选的操作(如"同时删除源文件")用 `confirmCheck({checkLabel, checkHint, defaultChecked})` → `Promise<{checked}|null>`。
 - **位于 `.topbar` / `.dock` / 任何带 `backdrop-filter` 的元素内部的浮层,必须用 `createPortal` 挂到 `document.body`**:带 `backdrop-filter`(或 `filter`/`transform`/`contain`)的祖先会成为 `fixed` 后代的包含块,否则浮层的 `inset-0` 只等于该祖先的尺寸(通知面板曾因此塌成一条细线)。
 - 浮层高度用 `flex` 居中 + `padding` 让出顶栏/底部工具栏,内容区用 `min-h-0 flex-1 overflow-y-auto overscroll-contain` 独立滚动;打开时锁 `document.body.style.overflow`。

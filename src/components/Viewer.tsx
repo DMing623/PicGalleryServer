@@ -393,6 +393,11 @@ export default function Viewer({
   const [full, setFull] = useState(false);
   const hd = useHd(items, index);
 
+  // 播放地址按视频固定:详情重新加载(保存备注、跨整点令牌更新)不会改变正在播放的 src,避免卸载重建 <video>
+  const [videoSrc, setVideoSrc] = useState<{ id: string; url: string } | null>(null);
+  const [videoErr, setVideoErr] = useState(false);
+  const [videoNonce, setVideoNonce] = useState(0);
+
   const load = useCallback(async (bypassCache = false) => {
     const targetId = cur.id;
     const req = ++loadReqId.current;
@@ -426,8 +431,33 @@ export default function Viewer({
     setD(cached ?? null);
     if (cached) setNote(cached.note);
     setEditing(false);
+    setVideoErr(false);
     void load();
   }, [cur.id, load]);
+
+  useEffect(() => {
+    if (!d?.streamUrl) return;
+    const url = d.streamUrl;
+    setVideoSrc((prev) => (prev && prev.id === d.id ? prev : { id: d.id, url }));
+  }, [d?.id, d?.streamUrl]);
+  const streamSrc = videoSrc && videoSrc.id === cur.id ? videoSrc.url : null;
+
+  // 播放失败(网络中断 / 令牌过期 / 解码错误)后重新获取详情,换取新的播放地址并重载 <video>
+  const retryVideo = useCallback(async () => {
+    setVideoErr(false);
+    try {
+      const x = await api<Detail>(`/media/${cur.id}`);
+      detailCache.current.set(cur.id, x);
+      setD(x);
+      if (x.streamUrl) {
+        // 追加 r 参数避开可能被缓存的失败响应(服务端忽略未知查询参数)
+        setVideoSrc({ id: x.id, url: `${x.streamUrl}${x.streamUrl.includes("?") ? "&" : "?"}r=${Date.now()}` });
+        setVideoNonce((n) => n + 1);
+      }
+    } catch {
+      setVideoErr(true);
+    }
+  }, [cur.id]);
 
   // 切换视频或关闭查看器时主动释放浏览器底层媒体网络缓冲流,避免遗留后台下载任务
   useEffect(() => {
@@ -442,7 +472,7 @@ export default function Viewer({
         /* ignore */
       }
     };
-  }, [cur.id, d?.streamUrl]);
+  }, [cur.id, streamSrc, videoNonce]);
 
   // 处理中则轮询详情,以便尽快显示元数据
   useEffect(() => {
@@ -540,11 +570,13 @@ export default function Viewer({
         <div className="relative min-h-0 min-w-0 flex-1">
           {isVideo ? (
             <div className="absolute inset-0 flex items-center justify-center p-2 pt-14">
-              {d?.streamUrl ? (
+              {streamSrc ? (
                 <video
                   ref={videoRef}
-                  key={d.streamUrl}
-                  src={d.streamUrl}
+                  key={`${cur.id}:${videoNonce}`}
+                  src={streamSrc}
+                  onError={() => setVideoErr(true)}
+                  onLoadedData={() => setVideoErr(false)}
                   poster={cur.previewUrl}
                   preload="metadata"
                   controls
@@ -557,6 +589,22 @@ export default function Viewer({
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={cur.previewUrl} alt="" className="max-h-full max-w-full opacity-60" />
+              )}
+              {videoErr && (
+                <div
+                  role="alert"
+                  className="absolute inset-x-0 bottom-24 mx-auto flex w-fit max-w-[90%] items-center gap-3 rounded-lg px-4 py-2 text-sm"
+                  style={{ background: "rgba(0,0,0,.75)" }}
+                >
+                  <span>视频加载失败(网络中断、播放链接过期或浏览器无法解码)</span>
+                  <button
+                    type="button"
+                    onClick={() => void retryVideo()}
+                    className="shrink-0 rounded-md bg-white/20 px-3 py-1 hover:bg-white/30"
+                  >
+                    重试加载
+                  </button>
+                </div>
               )}
             </div>
           ) : hdReady ? (

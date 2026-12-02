@@ -633,6 +633,13 @@ async function sFiles() {
     const sUrl = r.data.streamUrl.startsWith("http") ? r.data.streamUrl : BASE + r.data.streamUrl;
     r = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-99" } });
     ok(r.status === 206 || r.status === 200, "带令牌 + Sec-Fetch-Dest:video 可播放", String(r.status));
+    ok(/\/stream\.mp4\?t=/.test(sUrl), "streamUrl 使用带 .mp4 后缀的播放路径(CDN 才会透传 Range)", sUrl);
+    r = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-" } });
+    ok(r.status === 206 && /^bytes 0-\d+\/\d+$/.test(r.headers.get("content-range") || ""), "开放式 Range(bytes=0-)→ 206 + Content-Range", String(r.status));
+    ok(/max-age=\d+/.test(r.headers.get("cache-control") || "") && /no-transform/.test(r.headers.get("cache-control") || ""), "播放流允许浏览器私有缓存且带 no-transform", r.headers.get("cache-control") || "");
+    eq(r.headers.get("x-accel-buffering"), "no", "播放流带 X-Accel-Buffering: no");
+    const detail2 = await admin.get(`/media/${vid}`);
+    ok(sUrl.endsWith(detail2.data.streamUrl), "同一小时内重复获取详情 streamUrl 保持不变(令牌时间桶对齐)", detail2.data.streamUrl);
     r = await guest.req("GET", sUrl, { headers: { "sec-fetch-dest": "document" } });
     ok(r.status === 403, "同令牌但 Sec-Fetch-Dest:document(像直接下载)→ 403", String(r.status));
 

@@ -141,9 +141,17 @@ export function clearCookie(): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-/** 视频播放令牌:绑定媒体 id,短时有效 */
+/** 播放令牌时间桶(秒):同一小时内签发的令牌到期时间一致 */
+export const STREAM_TOKEN_BUCKET_SEC = 3600;
+
+/**
+ * 视频播放令牌:绑定媒体 id,短时有效。
+ * 到期时间向上对齐到整点时间桶(exp = ceil(now/1h)*1h + ttl):同一视频一小时内多次获取详情得到完全相同的 streamUrl,
+ * 浏览器的 HTTP 206 稀疏缓存与 <video> 不会因保存备注/重新打开详情而失效或重载;剩余有效期始终 ≥ ttlSec。
+ */
 export function issueStreamToken(mediaId: string, ttlSec = 6 * 3600): string {
-  return signToken({ m: mediaId, exp: Math.floor(Date.now() / 1000) + ttlSec });
+  const bucket = Math.ceil(Date.now() / 1000 / STREAM_TOKEN_BUCKET_SEC) * STREAM_TOKEN_BUCKET_SEC;
+  return signToken({ m: mediaId, exp: bucket + ttlSec });
 }
 
 export function verifyStreamToken(token: string | null, mediaId: string): boolean {

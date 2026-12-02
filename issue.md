@@ -14,7 +14,7 @@
 - [x] **#2 §5.2**:`evictVideoCache(keepKey)` 防自删、超缓存上限不生成副本、`If-Range` 播放源一致性、`ffmpeg/ffprobe` 子进程 `LD_PRELOAD` 隔离与 `probeBin` 超时放宽
 - [x] **#3 §5.3**:`/media/:id/stream.mp4` 路由 + `streamUrl` 带 `.mp4` 后缀、`Cache-Control`/`no-transform`/`X-Accel-Buffering` 响应头、Cloudflare 规则文档
 - [x] **#4 §5.4**:开放式 Range 自适应裁剪(首段按 moov 扩窗,Seek 钳制 4MiB)与 `toWeb()` 拉模式背压
-- [ ] **#5 §5.5**:`issueStreamToken` 时间桶对齐、`Viewer.tsx` 的 `<video key>` 稳定化与错误重试提示
+- [x] **#5 §5.5**:`issueStreamToken` 时间桶对齐、`Viewer.tsx` 的 `<video key>` 稳定化与错误重试提示
 
 ---
 
