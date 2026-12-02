@@ -217,7 +217,11 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
     "content-type": resolved.kind === "derived" ? "video/mp4" : row.mime,
     "accept-ranges": "bytes",
     "content-disposition": cd(row.filename, attach),
-    "cache-control": "private, no-store",
+    // 在线播放流允许浏览器私有缓存(启用 HTTP 206 稀疏范围缓存,来回拖动进度条不重复下载;共享 CDN 不得缓存);
+    // 原文件接口(/f、/file)保持 no-store。no-transform 禁止中间代理压缩或改写字节流,保证 Range 与字节 1:1 对应
+    "cache-control": useFastStart ? "private, max-age=3600, no-transform" : "private, no-store, no-transform",
+    // 禁止 Nginx/OpenResty 等反代在后台全速预读整部大视频
+    "x-accel-buffering": "no",
     etag,
     "last-modified": lastModified,
     "x-content-type-options": "nosniff",

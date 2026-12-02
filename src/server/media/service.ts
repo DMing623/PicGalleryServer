@@ -219,7 +219,7 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
       html: row.kind === "video" ? `<video src="${fileUrl}?key=<KEY>" controls></video>` : `<img src="${fileUrl}" alt="${row.filename.replace(/"/g, "&quot;")}">`,
       markdown: row.kind === "video" ? `[${row.filename}](${fileUrl}?key=<KEY>)` : `![${row.filename}](${fileUrl})`,
     },
-    streamUrl: row.kind === "video" ? `/api/v1/media/${row.id}/stream?t=${issueStreamToken(row.id)}` : null,
+    streamUrl: row.kind === "video" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}` : null,
   };
 }
 

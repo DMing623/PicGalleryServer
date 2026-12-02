@@ -197,7 +197,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │       ├─ index.ts                汇总导入并导出 dispatch
    │       ├─ auth.ts                 /auth/*  /site  /branding/icon  /settings*
    │       ├─ albums.ts               /albums*  /fs/browse
-   │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream)  /system/reprocess  /system/regenerate-derived  /media-timeline
+   │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream|stream.mp4)  /system/reprocess  /system/regenerate-derived  /media-timeline
    │       ├─ hd.ts                   /media/:id/hd-token  /media/:id/hd  /security/events  /security/watermark
    │       ├─ blocklist.ts            /blocklist*  (删除黑名单)
    │       ├─ notices.ts              /notices*
@@ -406,7 +406,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.10 `files.ts`
 `serveMedia(req, id, variant, user)`,`variant ∈ thumb|preview|file|stream`,实现 §4.3 的授权表;无效密钥限流通过 `router.ts#clientIp(req)` 取客户端 IP(遵守 `TRUST_PROXY`);派生图带 `ETag`、`Last-Modified` 与 `Cache-Control`(游客可公共缓存,登录态 private);派生图未生成时返回占位 SVG(`x-pgs-state: processing`,不缓存)。
 - **原文件与视频在线播放(HTTP Range + MP4 Fast Start)**:
-  - 支持普通 `GET`(200)、`HEAD`(200/206,零流开销)及单段 `Range`(`bytes=start-end`、`bytes=start-`、`bytes=-suffix` → `206 Partial Content`,非法或越界返回 `416` + `Content-Range: bytes */<size>`);带 `Accept-Ranges: bytes`、`Content-Range`、`Content-Length`、`ETag`、`Last-Modified`,并兼容 `If-None-Match`(304)与 `If-Range`(匹配时 206,不匹配时回退 200 全量);流式输出支持背压并在客户端断开(`AbortSignal`/`cancel`)时立即 `destroy()` 底层文件句柄或 S3 流。
+  - 支持普通 `GET`(200)、`HEAD`(200/206,零流开销)及单段 `Range`(`bytes=start-end`、`bytes=start-`、`bytes=-suffix` → `206 Partial Content`,非法或越界返回 `416` + `Content-Range: bytes */<size>`);带 `Accept-Ranges: bytes`、`X-Accel-Buffering: no`、`Cache-Control`(`stream` 为 `private, max-age=3600, no-transform`,允许浏览器稀疏 206 缓存;原文件接口为 `private, no-store, no-transform`)、`Content-Range`、`Content-Length`、`ETag`、`Last-Modified`,并兼容 `If-None-Match`(304)与 `If-Range`(匹配时 206,不匹配时回退 200 全量);流式输出支持背压并在客户端断开(`AbortSignal`/`cancel`)时立即 `destroy()` 底层文件句柄或 S3 流。
   - `variant === "file"`(`/f/:id?key=` 与 `/media/:id/file`)始终返回未经修改的原始文件字节;`variant === "stream"`(`/media/:id/stream`)对 MP4/M4V/MOV 自动通过 `media/faststart.ts#resolveVideoPlaybackSource` 解析/生成 `moov` 位于 `mdat` 之前的 Fast Start 派生缓存文件(`DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.faststart.mp4`,响应头 `x-pgs-faststart: hit|miss|coalesced|native|fallback`),已符合 Fast Start 的原视频直接标记 `native` 免重复处理,FFmpeg 不可用或异常时自动回退原视频。
   - **非标容器 patched 模式**:`moov` 已在 `mdat` 之前但容器非标(典型:`Twitter-vork muxer` 的 `ctts` v1 有符号负偏移 + `cslg` + 缺失 `edts/elst`,会让 Safari/WebKit 等解复用器 PTS 跳变、画面定格或无法起播)的 MP4,`faststart.ts` 读取 `moov`(≤32MB)交给 `media/moovpatch.ts#normalizeMoov` 做**等长**规范化(`ctts`→v0 并平移、插入标准 `edts/elst`、移除 `cslg`/`iods`,余量用 `free` 补齐;无法补齐时退化为 `cslg`→`free` 原地改名),`resolveVideoPlaybackSource` 返回 `kind:"patched"`(`x-pgs-faststart: patched`,ETag 标记 `-mp-`)。`files.ts#patchedStream` 对 `[moov.offset, moov.offset+moov.size)` 输出修补后的 moov、其余字节直读原文件,因此 `mdat` 偏移与全部 `stco/co64` 保持有效,**无需拷贝 GB 级 `mdat`、不占用 `cache/video/`**。≤128MB 的文件优先走 FFmpeg 重封装(顺带重新交织音视频),失败回退 patched。
   - **播放源一致性与缓存保护**:① `If-Range: "<id>-orig-…"` 续传时,即使派生文件/patched 刚就绪,本次仍用原文件响应 206(同一次 `<video>` 会话不混用 `stco` 偏移,也不因 ETag 不匹配退化成 200 全量);② `evictVideoCache(keepKey)` 淘汰时跳过刚生成的条目,且源文件大于缓存容量上限时不生成派生副本(非标容器回退 patched,其余回退原文件),杜绝"刚生成即自删 → `ENOENT` 500";③ 所有 `ffmpeg`/`ffprobe` 子进程通过 `config.ts#childEnv()` 清空 `LD_PRELOAD`(容器为 Node/sharp 预加载的 jemalloc 不注入外部二进制);④ `/status` 的 `tools.ffmpeg|ffprobe` 由 `media/metadata.ts#probeTools()` 提供(缓存 60s、超时 15s、失败重试一次,`ready.ts` 启动时预热)。
@@ -626,6 +626,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | GET `/media/:id/preview` | 预览图 webp(`PREVIEW_WIDTH`) |
 | GET `/media/:id/file` 与 **`/f/:id[.ext]`** | 无密钥→预览图/封面;`?key=<密钥>`→原文件;`&dl=1`→attachment |
 | GET `/media/:id/stream` | 视频播放(Range) |
+| GET `/media/:id/stream.mp4` | 同上的带 `.mp4` 后缀别名;`streamUrl` 使用它,使 Cloudflare 等 CDN 对其启用 Range 透传 |
 
 ### 8.5 下载密钥
 

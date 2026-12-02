@@ -206,6 +206,12 @@ for (const v of ["thumb", "preview", "file", "stream"] as const) {
   route("GET", `/media/:id/${v}`, "public", (ctx) => serveMedia(ctx.req, ctx.params.id, v, ctx.user));
 }
 
+/**
+ * 视频在线播放的带扩展名别名:Cloudflare 等 CDN 只对 .mp4 等静态媒体扩展名启用边缘 Range 状态机,
+ * 无扩展名的 /stream 会被当作动态响应而剥离 Range 请求头(线上实测 100% 返回 200 全量)。
+ */
+route("GET", "/media/:id/stream.mp4", "public", (ctx) => serveMedia(ctx.req, ctx.params.id, "stream", ctx.user));
+
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */
 route("GET", "/media-timeline", "public", async (ctx) => {
   const { visibleIds } = await import("../albums");

@@ -164,6 +164,12 @@ location ~ ^/api/v1/media/[^/]+/hd {
 
 使用 CDN 时请把 `/api/*` 设为「绕过缓存」。
 
+**视频拖动进度条流量异常(Cloudflare)**:Cloudflare 会对"无媒体扩展名的动态响应"剥离 `Range` 请求头,播放退化成 `200` 全量下载。应用已把播放地址改为 `/api/v1/media/:id/stream.mp4?t=…` 并输出 `Cache-Control: private, max-age=3600, no-transform`;若仍观察到 `200` 全量,请在 Cloudflare 控制台追加:
+1. **Cache Rules**:`URI Path starts with "/api/v1/media/"` 或 `"/f/"` → *Cache eligibility = Bypass cache*(显式绕过后 `Range` 会原样透传);
+2. **Compression Rules**:`URI Path contains "/stream"` 或响应 `Content-Type` 以 `video/` 开头 → 关闭压缩(保证字节范围 1:1)。
+
+Nginx 反代播放路径建议 `proxy_buffering off;`(应用已发送 `X-Accel-Buffering: no`)。
+
 ### 上线前安全清单
 
 1. 改 `ADMIN_PASSWORD`(生产环境用占位值会拒绝启动)、设置 `SESSION_SECRET`(留空会自动生成并保存到 `DATA_DIR/secret.key`)。
