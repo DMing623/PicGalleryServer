@@ -8,7 +8,7 @@ import { ApiError, E } from "./http";
 import { verifyKey } from "./keys";
 import { derivedPath, type Variant } from "./media/derive";
 import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf, type ResolvedVideoSource } from "./media/faststart";
-import { parseByteRange, shouldHonorRange } from "./media/mp4";
+import { clampOpenRange, isOpenEndedRange, parseByteRange, shouldHonorRange } from "./media/mp4";
 import { canSee } from "./media/service";
 import { count, overLimit } from "./rate";
 import { clientIp } from "./router";
@@ -24,13 +24,17 @@ import { eq } from "drizzle-orm";
  *  stream          : 视频在线播放。需要原文件授权,或 [可见 + 短时播放令牌 + 浏览器 <video> 请求特征]
  */
 
+/** 文件读取流水位:64KB,避免 Node 默认流瞬间预读过多数据块 */
+const STREAM_HWM = 64 * 1024;
+
 const PLACEHOLDER = Buffer.from(
   `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"><rect width="480" height="320" fill="#d9d4c5"/><text x="240" y="165" fill="#83827d" font-size="20" text-anchor="middle" font-family="sans-serif">processing…</text></svg>`,
 );
 
 /**
  * 将 Node Readable 包装为 Web ReadableStream:
- *  - 支持流式背压(desiredSize <= 0 时暂停读取,pull 时恢复),防止大视频文件堆积在内存
+ *  - 拉模式(pull-driven)背压:源流先暂停,仅在消费者 pull 时恢复读取,队列满(desiredSize <= 0)立即暂停;
+ *    客户端暂停播放或慢速消费时服务端不会预读/堆积整部视频
  *  - 客户端断开连接(AbortSignal)或取消流(cancel)时立即 destroy 底层文件句柄 / S3 HTTP 流
  */
 function toWeb(stream: Readable, signal?: AbortSignal): ReadableStream {
@@ -48,6 +52,8 @@ function toWeb(stream: Readable, signal?: AbortSignal): ReadableStream {
       stream.once("close", () => signal.removeEventListener("abort", cleanup));
     }
   }
+  // 拉模式:先暂停,由 pull() 按消费速率恢复读取(on("data") 不会自动恢复已显式暂停的流)
+  stream.pause();
   return new ReadableStream({
     start(controller) {
       stream.on("data", (chunk: Buffer | Uint8Array) => {
@@ -163,7 +169,7 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
   if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
   headers["content-length"] = String(st.size);
   if (req.method === "HEAD") return new Response(null, { status: 200, headers });
-  return new Response(toWeb(createReadStream(p), req.signal), { headers });
+  return new Response(toWeb(createReadStream(p, { highWaterMark: STREAM_HWM }), req.signal), { headers });
 }
 
 interface FileRow {
@@ -204,7 +210,14 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   if (row.kind === "video" && useFastStart && resolved.kind !== "original") {
     const ir = req.headers.get("if-range")?.trim();
     if (ir && ir === `"${row.id}-orig-${resolved.ver}-${info.size}"`) {
-      resolved = { kind: "original", size: info.size, mtimeMs: info.mtimeMs, ver: resolved.ver, fastStart: resolved.fastStart };
+      resolved = {
+        kind: "original",
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        ver: resolved.ver,
+        fastStart: resolved.fastStart,
+        moovEnd: resolved.moov ? resolved.moov.offset + resolved.moov.size : resolved.moovEnd,
+      };
     }
   }
 
@@ -238,7 +251,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   }
 
   const honorRange = shouldHonorRange(req.headers.get("if-range"), etag, mtimeMs);
-  const range = rangeHeader && honorRange ? parseByteRange(rangeHeader, totalSize) : null;
+  let range = rangeHeader && honorRange ? parseByteRange(rangeHeader, totalSize) : null;
   if (range === "invalid") {
     return new Response(null, {
       status: 416,
@@ -250,6 +263,14 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
     });
   }
 
+  // 在线播放:浏览器 <video> 几乎只发开放式 Range(bytes=start-)。若原样返回「剩余整个文件」,
+  // 拖动进度条时旧连接会继续灌入大量数据(Scrubbing 风暴 / 大文件下行流量激增)。
+  // 起播段按 moov 扩窗,Seek 段钳制为 4MiB;显式闭合范围与 bytes=-N 严格按请求返回;原文件下载接口不裁剪。
+  if (range && row.kind === "video" && useFastStart && isOpenEndedRange(rangeHeader)) {
+    const moovEnd = resolved.moov ? resolved.moov.offset + resolved.moov.size : resolved.moovEnd;
+    range = clampOpenRange(range, totalSize, moovEnd);
+  }
+
   if (range) {
     headers["content-range"] = `bytes ${range.start}-${range.end}/${totalSize}`;
     headers["content-length"] = String(range.end - range.start + 1);
@@ -257,7 +278,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
       return new Response(null, { status: 206, headers });
     }
     if (resolved.kind === "derived" && resolved.filePath) {
-      const stream = createReadStream(resolved.filePath, { start: range.start, end: range.end });
+      const stream = createReadStream(resolved.filePath, { start: range.start, end: range.end, highWaterMark: STREAM_HWM });
       return new Response(toWeb(stream, req.signal), { status: 206, headers });
     }
     if (resolved.kind === "patched" && resolved.moov) {
@@ -272,7 +293,10 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
     return new Response(null, { status: 200, headers });
   }
   if (resolved.kind === "derived" && resolved.filePath) {
-    const stream = totalSize === 0 ? createReadStream(resolved.filePath, { start: 0, end: -1 }) : createReadStream(resolved.filePath);
+    const stream =
+      totalSize === 0
+        ? createReadStream(resolved.filePath, { start: 0, end: -1 })
+        : createReadStream(resolved.filePath, { highWaterMark: STREAM_HWM });
     return new Response(toWeb(stream, req.signal), { status: 200, headers });
   }
   if (resolved.kind === "patched" && resolved.moov && totalSize > 0) {

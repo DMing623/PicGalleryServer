@@ -4,7 +4,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { inspectMp4File, isMp4Candidate, parseByteRange, parseMp4BoxesFromBuffer, shouldHonorRange } from "../../src/server/media/mp4.ts";
+import {
+  INITIAL_WINDOW_MIN_BYTES,
+  INITIAL_WINDOW_UNKNOWN_BYTES,
+  SEEK_CHUNK_BYTES,
+  clampOpenRange,
+  inspectMp4File,
+  isMp4Candidate,
+  isOpenEndedRange,
+  parseByteRange,
+  parseMp4BoxesFromBuffer,
+  shouldHonorRange,
+} from "../../src/server/media/mp4.ts";
 
 function makeBox(type, payloadSize) {
   const buf = Buffer.alloc(8 + payloadSize);
@@ -120,4 +131,39 @@ test("截断或损坏的 MP4 文件识别为 valid=false", () => {
   assert.equal(noMdatInfo.isMp4, true);
   assert.equal(noMdatInfo.valid, false);
   assert.equal(noMdatInfo.fastStart, false);
+});
+
+test("isOpenEndedRange: 仅 bytes=start- 为开放式,闭合范围与后缀范围不是", () => {
+  assert.equal(isOpenEndedRange("bytes=0-"), true);
+  assert.equal(isOpenEndedRange("bytes=1048576-"), true);
+  assert.equal(isOpenEndedRange(" bytes = 10 - "), true);
+  assert.equal(isOpenEndedRange("bytes=0-1023"), false);
+  assert.equal(isOpenEndedRange("bytes=-500"), false);
+  assert.equal(isOpenEndedRange("bytes=0-1,5-"), false);
+  assert.equal(isOpenEndedRange("items=0-"), false);
+  assert.equal(isOpenEndedRange(null), false);
+  assert.equal(isOpenEndedRange(""), false);
+});
+
+test("clampOpenRange: 起播段按 moov 扩窗,Seek 段钳制为 4MiB,不越过文件末尾", () => {
+  const MiB = 1024 * 1024;
+  const total = 1000 * MiB;
+  // 起播:moov 很小 → 最少 4MiB
+  assert.deepEqual(clampOpenRange({ start: 0, end: total - 1 }, total, 400 * 1024), { start: 0, end: INITIAL_WINDOW_MIN_BYTES - 1 });
+  // 起播:moov 4.03MiB(issue 样本 2yec4aswy6yo)→ moovEnd + 512KiB 完整覆盖 moov 与首块音视频
+  const moovEnd = 4_229_568 + 24;
+  assert.deepEqual(clampOpenRange({ start: 0, end: total - 1 }, total, moovEnd), { start: 0, end: moovEnd + 512 * 1024 - 1 });
+  // 起播:moov 12.24MiB(sp949y5w9vz7)
+  const big = 12_839_682 + 24;
+  assert.equal(clampOpenRange({ start: 0, end: total - 1 }, total, big).end, big + 512 * 1024 - 1);
+  // 起播:moov 位置未知 → 16MiB
+  assert.equal(clampOpenRange({ start: 0, end: total - 1 }, total, null).end, INITIAL_WINDOW_UNKNOWN_BYTES - 1);
+  // Seek:钳制 4MiB
+  assert.deepEqual(clampOpenRange({ start: 500 * MiB, end: total - 1 }, total, moovEnd), { start: 500 * MiB, end: 500 * MiB + SEEK_CHUNK_BYTES - 1 });
+  // Seek 落在 moov 内:补足到 moovEnd + 512KiB
+  assert.equal(clampOpenRange({ start: 1024, end: total - 1 }, total, moovEnd).end, moovEnd + 512 * 1024 - 1);
+  // 文件末尾:不越界
+  assert.deepEqual(clampOpenRange({ start: total - 100, end: total - 1 }, total, moovEnd), { start: total - 100, end: total - 1 });
+  // 小文件:窗口大于文件时取文件末尾
+  assert.deepEqual(clampOpenRange({ start: 0, end: 999 }, 1000, 100), { start: 0, end: 999 });
 });

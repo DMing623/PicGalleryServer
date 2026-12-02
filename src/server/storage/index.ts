@@ -62,7 +62,8 @@ function fsDriver(resolve: (key: string) => string): StorageDriver {
       }
       const start = range?.start ?? 0;
       const end = Math.min(range?.end ?? size - 1, size - 1);
-      const stream = size === 0 ? createReadStream(p, { start: 0, end: -1 }) : createReadStream(p, { start, end });
+      // 64KB 水位:配合 files.ts#toWeb 的拉模式背压,避免预读过多数据块
+      const stream = size === 0 ? createReadStream(p, { start: 0, end: -1 }) : createReadStream(p, { start, end, highWaterMark: 64 * 1024 });
       return { stream, size, start, end };
     },
     async stat(key) {

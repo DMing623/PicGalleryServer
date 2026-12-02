@@ -20,7 +20,7 @@
 | `instabox-test.sh` | 在 **InstaBox** 测试机上更新容器到新镜像并跑 `test-docker.sh`(`EXTRA_ENV="RUN_AS=1000 MEM_LIMIT=1g"` 可传入) | 需要 `INSTABOX_API_KEY` |
 | `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`package.json` ↔ lock ↔ `project.md`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
 | `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号 ↔ `PGS_TAG`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
-| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测与 HTTP Range/If-Range 解析(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`) | Node ≥ 22.6;不需要构建 |
+| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`) | Node ≥ 22.6;不需要构建 |
 | `bench/` | **内存/耗时基准**:`bench-memory`(sharp 解码本身)、`bench-hd`(HD 水印/成品缓存)、`bench-queue`(队列分池/大小图混合/HEIC 混合)、`bench-scan`(挂载目录扫描),详见 `bench/README.md` | 不需要 root/联网/DB;`bench-hd`/`bench-queue` 需先 `npm run build` |
 | `cleanup-image-versions.py` | 清理 GHCR 旧镜像(CI 用) | 与测试无关 |
 

@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
  *  - inspectMp4File: 仅在每个顶层 Box 偏移处读取 16 字节头部并跳转,不将视频载入内存(GB 级文件仅读取数十字节)
  *  - parseMp4BoxesFromBuffer: 支持完整 Buffer 或 S3 前缀分片(64KB)快速判断 moov 与 mdat 顺序
  *  - parseByteRange / shouldHonorRange: 严格遵循 RFC 9110 §14.1.2 / §13.1.5
+ *  - isOpenEndedRange / clampOpenRange: 在线播放时把浏览器 <video> 的开放式 Range(bytes=start-)裁剪成有界窗口
  */
 
 export interface ByteRange {
@@ -51,6 +52,39 @@ export function parseByteRange(header: string | null | undefined, size: number):
   if (!Number.isSafeInteger(rawEnd) || rawEnd < start) return "invalid";
   const end = Math.min(rawEnd, size - 1);
   return { start, end };
+}
+
+/** 在线播放:拖动进度条(start>0)时单次开放式响应的最大字节数 */
+export const SEEK_CHUNK_BYTES = 4 * 1024 * 1024;
+/** 在线播放:首段(start=0)开放式响应至少覆盖的字节数 */
+export const INITIAL_WINDOW_MIN_BYTES = 4 * 1024 * 1024;
+/** 首段窗口在 moov 之后额外多给的字节(覆盖 moov 后紧随的首块音视频交织数据) */
+export const INITIAL_WINDOW_TAIL_BYTES = 512 * 1024;
+/** moov 位置未知(例如 mkv/webm、未登记布局)时的首段窗口 */
+export const INITIAL_WINDOW_UNKNOWN_BYTES = 16 * 1024 * 1024;
+
+/** 是否为开放式单范围 `bytes=start-`(不含 `bytes=-suffix` 与 `bytes=start-end`) */
+export function isOpenEndedRange(header: string | null | undefined): boolean {
+  return !!header && /^\s*bytes\s*=\s*\d+\s*-\s*$/i.test(header);
+}
+
+/**
+ * 把开放式范围裁剪为有界窗口,避免一次拖动进度条就推送「剩余整部视频」:
+ *  - start=0(起播):窗口 = max(4MiB, moovEnd + 512KiB),确保单次请求就拿到完整 moov 与首块音视频;moovEnd 未知取 16MiB
+ *  - start>0(Seek / 续读):窗口 = 4MiB;若 start 仍落在 moov 内,则补足到 moovEnd + 512KiB
+ * 浏览器消费完一个窗口后会自动发起下一段 Range(206 合法地返回比请求更短的范围)。
+ * 显式闭合范围(bytes=a-b)与 bytes=-N 不应调用本函数。
+ */
+export function clampOpenRange(range: ByteRange, totalSize: number, moovEnd?: number | null): ByteRange {
+  let window: number;
+  if (range.start === 0) {
+    window = moovEnd && moovEnd > 0 ? Math.max(INITIAL_WINDOW_MIN_BYTES, moovEnd + INITIAL_WINDOW_TAIL_BYTES) : INITIAL_WINDOW_UNKNOWN_BYTES;
+  } else {
+    window = SEEK_CHUNK_BYTES;
+    if (moovEnd && range.start < moovEnd) window = Math.max(window, moovEnd + INITIAL_WINDOW_TAIL_BYTES - range.start);
+  }
+  const end = Math.min(range.end, totalSize - 1, range.start + window - 1);
+  return { start: range.start, end };
 }
 
 /**

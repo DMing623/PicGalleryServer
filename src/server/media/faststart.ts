@@ -44,6 +44,8 @@ export interface VideoCacheEntry {
   size: number;
   createdAt: number;
   lastAccess: number;
+  /** 派生文件中 moov 的结束偏移(用于在线播放首段 Range 窗口扩展) */
+  moovEnd?: number;
 }
 
 export interface FastStartTaskState {
@@ -73,6 +75,8 @@ export interface ResolvedVideoSource {
   mtimeMs: number;
   ver: string;
   fastStart: FastStartMode;
+  /** moov 结束偏移(已知时):在线播放按它扩展首段开放式 Range 窗口 */
+  moovEnd?: number;
 }
 
 interface InternalOutcome {
@@ -100,6 +104,8 @@ interface VideoCacheState {
   native: Map<string, number>;
   /** 需要 moov 规范化的 (id.ver):缓冲可能被 LRU 丢弃(buf=null),播放时按需重建 */
   patched: Map<string, PatchedEntry>;
+  /** 原文件(native/patched)的 moov 结束偏移,key = id.ver */
+  layout: Map<string, number>;
   inflight: Map<string, Promise<InternalOutcome>>;
   tasks: Map<string, FastStartTaskState>;
   stats: {
@@ -126,6 +132,7 @@ const st: VideoCacheState = (g.__pgsVideoCache ??= {
   gen: new Map(),
   native: new Map(),
   patched: new Map(),
+  layout: new Map(),
   inflight: new Map(),
   tasks: new Map(),
   stats: {
@@ -146,6 +153,7 @@ const st: VideoCacheState = (g.__pgsVideoCache ??= {
 
 // 热更新/旧版本遗留的全局状态可能缺少新字段
 st.patched ??= new Map();
+st.layout ??= new Map();
 st.stats.patched ??= 0;
 
 export const videoCacheStats = st.stats;
@@ -250,6 +258,7 @@ export async function getCachedFastStart(id: string, ver: string): Promise<Video
     return null;
   }
   e.size = s.size;
+  if (check.moovOffset !== null && check.moovSize !== null) e.moovEnd = check.moovOffset + check.moovSize;
   e.lastAccess = Date.now();
   void fs.utimes(e.file, new Date(e.lastAccess), new Date(e.createdAt)).catch(() => undefined);
   return e;
@@ -341,6 +350,12 @@ async function readFileRange(
   } catch {
     return null;
   }
+}
+
+function noteLayout(key: string, moovOffset: number | null, moovSize: number | null) {
+  if (moovOffset === null || moovSize === null) return;
+  if (st.layout.size > 10_000) st.layout.clear();
+  st.layout.set(key, moovOffset + moovSize);
 }
 
 function trimPatchedBuffers() {
@@ -437,6 +452,7 @@ async function generateFastStart(
           return { kind: "fallback", error: "not_mp4" };
         }
         if (prefixCheck.fastStart) {
+          noteLayout(key, prefixCheck.moovOffset, prefixCheck.moovSize);
           if (prefixCheck.moovOffset !== null && prefixCheck.moovSize !== null) {
             const pe = await analyzeMoovPatch(row, key, statInfo.size, null, prefixCheck.moovOffset, prefixCheck.moovSize);
             if (pe) {
@@ -461,6 +477,7 @@ async function generateFastStart(
       throw new Error(srcCheck.reason || "invalid_mp4_source");
     }
     if (srcCheck.fastStart) {
+      noteLayout(key, srcCheck.moovOffset, srcCheck.moovSize);
       // 原文件 moov 已前置:检查容器是否非标(ctts v1 负偏移等),需要时做 moov 规范化
       const pe =
         srcCheck.moovOffset !== null && srcCheck.moovSize !== null
@@ -556,6 +573,7 @@ async function generateFastStart(
       size: outStat.size,
       createdAt: now,
       lastAccess: now,
+      moovEnd: outCheck.moovOffset !== null && outCheck.moovSize !== null ? outCheck.moovOffset + outCheck.moovSize : undefined,
     };
     st.index.set(key, entry);
     st.total += entry.size;
@@ -675,6 +693,7 @@ export async function resolveVideoPlaybackSource(
       mtimeMs: cached.createdAt,
       ver,
       fastStart: "hit",
+      moovEnd: cached.moovEnd,
     };
   }
 
@@ -689,7 +708,7 @@ export async function resolveVideoPlaybackSource(
   if (st.native.has(key)) {
     // 若本地/挂载原文件在磁盘上可直接复核,快速确认;S3 直接信任同版本(id+ver)记录
     st.stats.native++;
-    return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native" };
+    return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native", moovEnd: st.layout.get(key) };
   }
 
   // 检查是否处于失败退避冷却期
@@ -721,6 +740,7 @@ export async function resolveVideoPlaybackSource(
         mtimeMs: outcome.mtimeMs ?? statInfo.mtimeMs,
         ver,
         fastStart: coalesced ? "coalesced" : "miss",
+        moovEnd: st.index.get(key)?.moovEnd,
       };
     }
     if (outcome.kind === "patched") {
@@ -728,7 +748,7 @@ export async function resolveVideoPlaybackSource(
       if (moov) return { kind: "patched", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "patched", moov };
     }
     if (outcome.kind === "native") {
-      return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native" };
+      return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native", moovEnd: st.layout.get(key) };
     }
   }
 
@@ -743,6 +763,7 @@ export async function invalidateVideoCache(id: string): Promise<void> {
   if (st.gen.size > 5000) st.gen.clear();
   for (const k of [...st.native.keys()]) if (k.startsWith(`${id}.`)) st.native.delete(k);
   for (const k of [...st.patched.keys()]) if (k.startsWith(`${id}.`)) st.patched.delete(k);
+  for (const k of [...st.layout.keys()]) if (k.startsWith(`${id}.`)) st.layout.delete(k);
   for (const k of [...st.tasks.keys()]) if (k.startsWith(`${id}.`)) st.tasks.delete(k);
   try {
     await ensureVideoIndex();
