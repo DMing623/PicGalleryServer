@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { config, dirs } from "../config";
+import { childEnv, config, dirs } from "../config";
 import { limiter } from "../queue";
 import { driverFor, materialize } from "../storage";
 import { inspectMp4File, isMp4Candidate, parseMp4BoxesFromBuffer } from "./mp4";
@@ -255,12 +255,14 @@ export async function getCachedFastStart(id: string, ver: string): Promise<Video
   return e;
 }
 
-async function evictVideoCache() {
+/** @param keepKey 刚生成/正在使用的条目键:LRU 淘汰时跳过,避免"刚生成即自删"导致返回已不存在的文件 */
+async function evictVideoCache(keepKey?: string) {
   const maxBytes = effectiveMaxBytes();
   if (st.total <= maxBytes) return;
   const list = [...st.index.values()].sort((a, b) => a.lastAccess - b.lastAccess);
   for (const e of list) {
     if (st.total <= maxBytes) break;
+    if (e.key === keepKey) continue;
     dropEntry(e);
     st.stats.evicted++;
     await unlinkQuiet(e.file);
@@ -272,7 +274,7 @@ function runFfmpegRemux(srcPath: string, outTmpPath: string, args: string[], tim
     execFile(
       config.ffmpeg,
       ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", srcPath, ...args, "-c", "copy", "-movflags", "+faststart", "-f", "mp4", "-y", outTmpPath],
-      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: childEnv() },
       (err, _stdout, stderr) => resolve({ ok: !err, stderr: String(stderr ?? "").slice(0, 500) }),
     );
   });
@@ -481,6 +483,17 @@ async function generateFastStart(
       return { kind: "native" };
     }
 
+    // 派生文件体积≈源文件:超过缓存容量上限时不生成(写满后只会被立刻淘汰)。
+    // 非标容器可回退到零拷贝 patched 模式;mdat 在 moov 之后的超大文件无法在线修复,回退原文件。
+    if (statInfo.size > effectiveMaxBytes()) {
+      if (patchedFallback && st.patched.has(key)) {
+        st.stats.patched++;
+        st.tasks.set(key, { status: "ready", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: Date.now() });
+        return { kind: "patched" };
+      }
+      throw new Error("faststart_source_exceeds_cache_limit");
+    }
+
     // 3) 使用 FFmpeg 无损重封装(-c copy -movflags +faststart),不重编码音视频
     const dstFile = fileOf(row.id, ver);
     await fs.mkdir(path.dirname(dstFile), { recursive: true });
@@ -547,7 +560,7 @@ async function generateFastStart(
     st.index.set(key, entry);
     st.total += entry.size;
     st.tasks.set(key, { status: "ready", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: now });
-    await evictVideoCache();
+    await evictVideoCache(key);
 
     return { kind: "derived", filePath: dstFile, size: entry.size, mtimeMs: now };
   } catch (e) {

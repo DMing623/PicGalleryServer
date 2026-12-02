@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import exifr from "exifr";
-import { config } from "../config";
+import { childEnv, config } from "../config";
 import { detectAi, type AiMeta } from "./ai";
 import { readPngInfo, readStealthInfo } from "./png";
 
@@ -475,10 +475,37 @@ export async function extractImageMeta(file: string, facts: ImageFacts, timezone
 
 function run(cmd: string, args: string[], timeout = 30_000): Promise<{ stdout: string; ok: boolean }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) =>
+    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: childEnv() }, (err, stdout) =>
       resolve({ stdout: String(stdout ?? ""), ok: !err }),
     );
   });
+}
+
+/** ffmpeg / ffprobe 可用性探测结果缓存(60s);冷启动慢或页缓存被挤占时允许 15s,失败自动重试一次 */
+const PROBE_TIMEOUT_MS = 15_000;
+const PROBE_TTL_MS = 60_000;
+let toolProbe: { at: number; ffmpeg: boolean; ffprobe: boolean } | null = null;
+let toolProbing: Promise<{ ffmpeg: boolean; ffprobe: boolean }> | null = null;
+
+async function probeBin(bin: string): Promise<boolean> {
+  for (let i = 0; i < 2; i++) {
+    if ((await run(bin, ["-version"], PROBE_TIMEOUT_MS)).ok) return true;
+  }
+  return false;
+}
+
+/** 返回 ffmpeg / ffprobe 是否可用(带缓存与并发合并;启动时由 ready.ts 预热) */
+export async function probeTools(): Promise<{ ffmpeg: boolean; ffprobe: boolean }> {
+  if (toolProbe && Date.now() - toolProbe.at < PROBE_TTL_MS) return toolProbe;
+  toolProbing ??= Promise.all([probeBin(config.ffmpeg), probeBin(config.ffprobe)])
+    .then(([ffmpeg, ffprobe]) => {
+      toolProbe = { at: Date.now(), ffmpeg, ffprobe };
+      return { ffmpeg, ffprobe };
+    })
+    .finally(() => {
+      toolProbing = null;
+    });
+  return toolProbing;
 }
 
 export interface VideoProbe {

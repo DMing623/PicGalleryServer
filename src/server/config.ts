@@ -44,6 +44,14 @@ function enumOf<T extends string>(name: string, def: T, allowed: readonly T[]): 
   return (allowed as readonly string[]).includes(raw ?? "") ? (raw as T) : def;
 }
 
+/**
+ * ffmpeg / ffprobe 子进程使用的环境变量:容器为 Node/sharp 设置的 LD_PRELOAD(jemalloc)不应注入外部二进制,
+ * 否则会拖慢冷启动并增加额外内存占用(1GiB cgroup 下还会挤占页缓存)。
+ */
+export function childEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, LD_PRELOAD: "" };
+}
+
 /** 项目地址:来源水印使用它(域名会变,GitHub 地址不会变) */
 export const PROJECT_URL = "github.com/DMing623/PicGalleryServer";
 

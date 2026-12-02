@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import { hdCacheInfo } from "../hd/cache";
 import { videoCacheInfo } from "../media/faststart";
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
@@ -11,6 +10,7 @@ import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStren
 import { config } from "../config";
 import { E, json, readJson, str, intParam } from "../http";
 import { createKey, deleteKeyById, deleteKeyByValue, listKeys, verifyKey } from "../keys";
+import { probeTools } from "../media/metadata";
 import { corruptSummary, purgeCorrupt } from "../media/corrupt";
 import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
@@ -160,19 +160,12 @@ route("GET", "/health/ready", "public", async () => {
   return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks } }, { status: ok ? 200 : 503 });
 });
 
-let ffCache: { at: number; ffmpeg: boolean; ffprobe: boolean } | null = null;
-function probeBin(bin: string): Promise<boolean> {
-  return new Promise((r) => execFile(bin, ["-version"], { timeout: 5000 }, (e) => r(!e)));
-}
-
 let statusCache: { at: number; value: Record<string, unknown> } | null = null;
 
 route("GET", "/status", "status", async () => {
   // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3)
   if (statusCache && Date.now() - statusCache.at < 5000) return statusCache.value;
-  if (!ffCache || Date.now() - ffCache.at > 60_000) {
-    ffCache = { at: Date.now(), ffmpeg: await probeBin(config.ffmpeg), ffprobe: await probeBin(config.ffprobe) };
-  }
+  const ffCache = await probeTools();
   const r = await rawQuery(sql`
     SELECT CAST(count(*) AS INTEGER) AS total,
       CAST(count(*) FILTER (WHERE kind='image') AS INTEGER) AS images, CAST(count(*) FILTER (WHERE kind='video') AS INTEGER) AS videos,

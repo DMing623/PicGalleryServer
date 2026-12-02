@@ -11,6 +11,7 @@ import { config, dirs } from "./config";
 import { purgeExpiredKeys } from "./keys";
 import { sweepHdCache } from "./hd/cache";
 import { sweepVideoCache } from "./media/faststart";
+import { probeTools } from "./media/metadata";
 import { processMedia, rejectMedia } from "./media/derive";
 import { probeMedia } from "./media/probe";
 import { startCorruptSweeper } from "./media/corrupt";
@@ -53,6 +54,8 @@ async function init() {
   // 若清理(异步)晚于入队,可能把刚创建的临时文件删掉。进程刚启动时不可能有正在进行的上传,
   // tmp/ 里的文件必然是异常中断(崩溃、kill -9)留下的残骸。
   await cleanTmp(0).catch(() => undefined);
+  // 预热 ffmpeg/ffprobe 可用性缓存(首次探测在冷页缓存下可能较慢),避免 /status 偶发显示不可用
+  void probeTools().catch(() => undefined);
   setProber(probeMedia, rejectMedia);
   setRunner(processMedia);
 

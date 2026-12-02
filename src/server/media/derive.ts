@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { media } from "@/db/schema";
-import { config, dirs } from "../config";
+import { childEnv, config, dirs } from "../config";
 import { materialize } from "../storage";
 import { buildSearchText, extractImageMeta, grabVideoFrame, probeVideo, type MediaMeta } from "./metadata";
 import { invalidateVideoCache, prewarmVideoFastStart } from "./faststart";
@@ -110,7 +110,7 @@ export async function bmpInput(file: string): Promise<{ input: string | Buffer; 
     execFile(
       config.ffmpeg,
       ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-threads", "1", "-y", tmpPng],
-      { timeout: 30_000 },
+      { timeout: 30_000, env: childEnv() },
       (err) => resolve(!err),
     );
   });

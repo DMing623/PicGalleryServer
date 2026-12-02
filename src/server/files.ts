@@ -7,7 +7,7 @@ import { config } from "./config";
 import { ApiError, E } from "./http";
 import { verifyKey } from "./keys";
 import { derivedPath, type Variant } from "./media/derive";
-import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf } from "./media/faststart";
+import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf, type ResolvedVideoSource } from "./media/faststart";
 import { parseByteRange, shouldHonorRange } from "./media/mp4";
 import { canSee } from "./media/service";
 import { count, overLimit } from "./rate";
@@ -187,16 +187,26 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
 
   // 网页视频在线播放(/media/:id/stream)自动使用 MP4 Fast Start 派生文件(moov 位于 mdat 前);
   // 原文件接口(/f/:id?key= 与 /media/:id/file)始终返回未经修改的原始文件字节
-  const resolved =
+  let resolved: ResolvedVideoSource =
     row.kind === "video" && useFastStart
       ? await resolveVideoPlaybackSource(row, info)
       : {
-          kind: "original" as const,
+          kind: "original",
           size: info.size,
           mtimeMs: info.mtimeMs,
           ver: videoVersionOf(row, info),
-          fastStart: "not-mp4" as const,
+          fastStart: "not-mp4",
         };
+
+  // 播放源一致性:浏览器已按「原文件」解析了 moov 并带 If-Range: "<id>-orig-…" 续传时,即使后台派生文件/修补结果刚好就绪,
+  // 本次仍继续用原文件响应 206(原文件始终可用),避免 ETag 不匹配退化成 200 全量下载,
+  // 也避免在同一次 <video> 会话中途混用原文件与派生文件的 stco 偏移。
+  if (row.kind === "video" && useFastStart && resolved.kind !== "original") {
+    const ir = req.headers.get("if-range")?.trim();
+    if (ir && ir === `"${row.id}-orig-${resolved.ver}-${info.size}"`) {
+      resolved = { kind: "original", size: info.size, mtimeMs: info.mtimeMs, ver: resolved.ver, fastStart: resolved.fastStart };
+    }
+  }
 
   const totalSize = resolved.size;
   const mtimeMs = resolved.mtimeMs;
