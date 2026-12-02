@@ -100,6 +100,40 @@ function toWeb(stream: Readable, signal?: AbortSignal): ReadableStream {
   });
 }
 
+/**
+ * patched 模式的输出流:[moov.offset, moov.offset+moov.size) 区间取内存里修补后的 moov,
+ * 其余区间经存储驱动零拷贝直读原文件;客户端断开(流被 destroy)时立即关闭底层句柄。
+ */
+function patchedStream(
+  driver: Awaited<ReturnType<typeof driverFor>>,
+  storageKey: string,
+  moov: { offset: number; size: number; buf: Buffer },
+  range: { start: number; end: number },
+  totalSize: number,
+): Readable {
+  const moovEnd = moov.offset + moov.size;
+  async function* gen() {
+    let pos = range.start;
+    while (pos <= range.end) {
+      if (pos >= moov.offset && pos < moovEnd) {
+        const to = Math.min(range.end, moovEnd - 1);
+        yield moov.buf.subarray(pos - moov.offset, to - moov.offset + 1);
+        pos = to + 1;
+        continue;
+      }
+      const segEnd = pos < moov.offset ? Math.min(range.end, moov.offset - 1) : range.end;
+      const out = await driver.open(storageKey, { start: pos, end: segEnd }, totalSize);
+      try {
+        for await (const chunk of out.stream) yield chunk;
+      } finally {
+        if (!out.stream.destroyed) out.stream.destroy();
+      }
+      pos = segEnd + 1;
+    }
+  }
+  return Readable.from(gen(), { objectMode: false });
+}
+
 const cd = (name: string, attach: boolean) =>
   `${attach ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name).replace(/['()]/g, escape)}`;
 
@@ -166,7 +200,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
 
   const totalSize = resolved.size;
   const mtimeMs = resolved.mtimeMs;
-  const etag = `"${row.id}-${resolved.kind === "derived" ? "fs" : "orig"}-${resolved.ver}-${totalSize}"`;
+  const etag = `"${row.id}-${resolved.kind === "derived" ? "fs" : resolved.kind === "patched" ? "mp" : "orig"}-${resolved.ver}-${totalSize}"`;
   const lastModified = new Date(Math.floor(mtimeMs / 1000) * 1000).toUTCString();
 
   const headers: Record<string, string> = {
@@ -212,6 +246,9 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
       const stream = createReadStream(resolved.filePath, { start: range.start, end: range.end });
       return new Response(toWeb(stream, req.signal), { status: 206, headers });
     }
+    if (resolved.kind === "patched" && resolved.moov) {
+      return new Response(toWeb(patchedStream(driver, row.storageKey, resolved.moov, range, totalSize), req.signal), { status: 206, headers });
+    }
     const out = await driver.open(row.storageKey, range, totalSize);
     return new Response(toWeb(out.stream, req.signal), { status: 206, headers });
   }
@@ -223,6 +260,10 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   if (resolved.kind === "derived" && resolved.filePath) {
     const stream = totalSize === 0 ? createReadStream(resolved.filePath, { start: 0, end: -1 }) : createReadStream(resolved.filePath);
     return new Response(toWeb(stream, req.signal), { status: 200, headers });
+  }
+  if (resolved.kind === "patched" && resolved.moov && totalSize > 0) {
+    const whole = { start: 0, end: totalSize - 1 };
+    return new Response(toWeb(patchedStream(driver, row.storageKey, resolved.moov, whole, totalSize), req.signal), { status: 200, headers });
   }
   const out = await driver.open(row.storageKey, undefined, totalSize);
   return new Response(toWeb(out.stream, req.signal), { status: 200, headers });

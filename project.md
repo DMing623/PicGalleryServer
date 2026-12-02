@@ -90,7 +90,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
-| `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
+| `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
@@ -121,7 +121,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs
 │    check-config.mjs  check-docs.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -186,7 +186,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
    │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道、截断动图首帧抢救(salvageWebpFirstFrame)
    │   │   ├─ mp4.ts                  ISOBMFF/MP4 顶层 Box 随机读取检测(moov vs mdat 顺序)与 RFC 9110 HTTP Range / If-Range 解析
-   │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退
+   │   │   ├─ moovpatch.ts            moov 原地无损规范化纯函数(ctts v1 负偏移 → v0 + edts/elst、移除 cslg/iods,输出与输入等长,可单测)
+   │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退;非标容器(Twitter-vork muxer)的 patched 模式
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
    │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
@@ -407,6 +408,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - **原文件与视频在线播放(HTTP Range + MP4 Fast Start)**:
   - 支持普通 `GET`(200)、`HEAD`(200/206,零流开销)及单段 `Range`(`bytes=start-end`、`bytes=start-`、`bytes=-suffix` → `206 Partial Content`,非法或越界返回 `416` + `Content-Range: bytes */<size>`);带 `Accept-Ranges: bytes`、`Content-Range`、`Content-Length`、`ETag`、`Last-Modified`,并兼容 `If-None-Match`(304)与 `If-Range`(匹配时 206,不匹配时回退 200 全量);流式输出支持背压并在客户端断开(`AbortSignal`/`cancel`)时立即 `destroy()` 底层文件句柄或 S3 流。
   - `variant === "file"`(`/f/:id?key=` 与 `/media/:id/file`)始终返回未经修改的原始文件字节;`variant === "stream"`(`/media/:id/stream`)对 MP4/M4V/MOV 自动通过 `media/faststart.ts#resolveVideoPlaybackSource` 解析/生成 `moov` 位于 `mdat` 之前的 Fast Start 派生缓存文件(`DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.faststart.mp4`,响应头 `x-pgs-faststart: hit|miss|coalesced|native|fallback`),已符合 Fast Start 的原视频直接标记 `native` 免重复处理,FFmpeg 不可用或异常时自动回退原视频。
+  - **非标容器 patched 模式**:`moov` 已在 `mdat` 之前但容器非标(典型:`Twitter-vork muxer` 的 `ctts` v1 有符号负偏移 + `cslg` + 缺失 `edts/elst`,会让 Safari/WebKit 等解复用器 PTS 跳变、画面定格或无法起播)的 MP4,`faststart.ts` 读取 `moov`(≤32MB)交给 `media/moovpatch.ts#normalizeMoov` 做**等长**规范化(`ctts`→v0 并平移、插入标准 `edts/elst`、移除 `cslg`/`iods`,余量用 `free` 补齐;无法补齐时退化为 `cslg`→`free` 原地改名),`resolveVideoPlaybackSource` 返回 `kind:"patched"`(`x-pgs-faststart: patched`,ETag 标记 `-mp-`)。`files.ts#patchedStream` 对 `[moov.offset, moov.offset+moov.size)` 输出修补后的 moov、其余字节直读原文件,因此 `mdat` 偏移与全部 `stco/co64` 保持有效,**无需拷贝 GB 级 `mdat`、不占用 `cache/video/`**。≤128MB 的文件优先走 FFmpeg 重封装(顺带重新交织音视频),失败回退 patched。
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
 
@@ -792,6 +794,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
 | 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动态 WebP 最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
 | 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
+| 非标容器(需 moov 规范化)处理 | ≤128MB 优先 FFmpeg 重封装(失败回退 patched),>128MB 只做 moov 原地规范化(patched,零拷贝);moov >32MB 不处理;修补后 moov 内存缓冲总预算 64MB | `media/faststart.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
 | 直链下载 | 超时 120s、最多 5 次重定向 | `media/fetch-url.ts` | — |
 | 镜像环境 | `HOME=/home/node`、`XDG_CACHE_HOME=/tmp/.cache`(入口脚本与 `config.ts` 自动回退到 `$DATA_DIR/cache` 或 `/tmp/.cache-<uid>`)、`UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | 非 root 字体缓存、libuv 线程池与内存碎片 |

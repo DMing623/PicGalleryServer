@@ -7,6 +7,7 @@ import { config, dirs } from "../config";
 import { limiter } from "../queue";
 import { driverFor, materialize } from "../storage";
 import { inspectMp4File, isMp4Candidate, parseMp4BoxesFromBuffer } from "./mp4";
+import { moovNeedsNormalize, normalizeMoov } from "./moovpatch";
 
 /**
  * MP4 Fast Start 派生文件缓存与无损重封装服务:
@@ -14,7 +15,11 @@ import { inspectMp4File, isMp4Candidate, parseMp4BoxesFromBuffer } from "./mp4";
  *  - 缓存键版本 <ver12>: 由「内容哈希 + 记录大小 + 存储实测大小 + 修改时间(mtimeMs)」SHA-1 前 12 位决定,不依赖文件名;
  *    原文件被替换或修改后版本自动变化,旧派生文件立即清理
  *  - 原文件只读保护: 永远不覆盖或修改 local / ext / s3 原文件
- *  - 已符合 Fast Start(moov 在 mdat 之前)的视频标记为 native,不重复执行 FFmpeg、不产生冗余副本
+ *  - 已符合 Fast Start(moov 在 mdat 之前)且容器规范的视频标记为 native,不重复执行 FFmpeg、不产生冗余副本
+ *  - moov 已前置但容器非标(如 Twitter-vork muxer:ctts v1 负偏移 + cslg + 缺失 edts/elst)的视频:
+ *    · 大体积(> FASTSTART_REMUX_PREFER_MAX_BYTES)走 patched 模式:内存里对 moov 做等长无损规范化(media/moovpatch.ts),
+ *      播放时 [0, moovEnd) 由修补后的 moov 提供,其余字节零拷贝直读原文件,不占用 cache/video 磁盘空间;
+ *    · 中小体积优先用 FFmpeg 重封装(同时重新交织音视频),失败时回退 patched 模式
  *  - 并发合并(inflight): 同一 (id, ver) 的并发播放/后台预处理共享同一个 Promise
  *  - 失败重试与回退: 记录任务状态与指数退避重试冷却(最多 3 次),FFmpeg 缺失/超时/异常时无缝回退到原视频流式输出
  */
@@ -22,6 +27,12 @@ import { inspectMp4File, isMp4Candidate, parseMp4BoxesFromBuffer } from "./mp4";
 export const VIDEO_CACHE_MAX_BYTES = 4096 * 1024 * 1024;
 export const FASTSTART_SYNC_MAX_BYTES = 256 * 1024 * 1024;
 export const FASTSTART_WAIT_MS = 10_000;
+/** 非标容器(需 moov 规范化)且不超过该体积的 MP4 优先用 FFmpeg 重封装,超过则只做 moov 原地规范化(零拷贝) */
+export const FASTSTART_REMUX_PREFER_MAX_BYTES = 128 * 1024 * 1024;
+/** moov 超过该体积时不做内存规范化(极端异常文件) */
+export const MOOV_PATCH_MAX_BYTES = 32 * 1024 * 1024;
+/** 内存里保留的修补后 moov 总字节预算(超出后按 LRU 丢弃缓冲,下次播放按需重建) */
+export const MOOV_PATCH_BUDGET_BYTES = 64 * 1024 * 1024;
 export const FASTSTART_MAX_RETRIES = 3;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -43,10 +54,19 @@ export interface FastStartTaskState {
   updatedAt: number;
 }
 
-export type FastStartMode = "hit" | "miss" | "coalesced" | "native" | "fallback" | "not-mp4";
+export type FastStartMode = "hit" | "miss" | "coalesced" | "native" | "patched" | "fallback" | "not-mp4";
+
+/** patched 模式:修补后的 moov(与原 moov 等长,位于原文件 [offset, offset+size)) */
+export interface PatchedMoov {
+  offset: number;
+  size: number;
+  buf: Buffer;
+}
 
 export interface ResolvedVideoSource {
-  kind: "derived" | "original";
+  kind: "derived" | "original" | "patched";
+  /** kind === "patched" 时:修补后的 moov,其余字节直接读取原文件 */
+  moov?: PatchedMoov;
   /** kind === "derived" 时为本地 Fast Start 派生文件绝对路径 */
   filePath?: string;
   size: number;
@@ -56,11 +76,19 @@ export interface ResolvedVideoSource {
 }
 
 interface InternalOutcome {
-  kind: "derived" | "native" | "fallback";
+  kind: "derived" | "native" | "patched" | "fallback";
   filePath?: string;
   size?: number;
   mtimeMs?: number;
   error?: string;
+}
+
+interface PatchedEntry {
+  offset: number;
+  size: number;
+  mode: "edts" | "inplace";
+  buf: Buffer | null;
+  lastAccess: number;
 }
 
 interface VideoCacheState {
@@ -70,6 +98,8 @@ interface VideoCacheState {
   gen: Map<string, number>;
   /** 已知原文件本身满足 moov < mdat 的 (id.ver) 集合 */
   native: Map<string, number>;
+  /** 需要 moov 规范化的 (id.ver):缓冲可能被 LRU 丢弃(buf=null),播放时按需重建 */
+  patched: Map<string, PatchedEntry>;
   inflight: Map<string, Promise<InternalOutcome>>;
   tasks: Map<string, FastStartTaskState>;
   stats: {
@@ -78,6 +108,7 @@ interface VideoCacheState {
     native: number;
     coalesced: number;
     conversions: number;
+    patched: number;
     failed: number;
     fallbacks: number;
     evicted: number;
@@ -94,6 +125,7 @@ const st: VideoCacheState = (g.__pgsVideoCache ??= {
   loaded: null,
   gen: new Map(),
   native: new Map(),
+  patched: new Map(),
   inflight: new Map(),
   tasks: new Map(),
   stats: {
@@ -102,6 +134,7 @@ const st: VideoCacheState = (g.__pgsVideoCache ??= {
     native: 0,
     coalesced: 0,
     conversions: 0,
+    patched: 0,
     failed: 0,
     fallbacks: 0,
     evicted: 0,
@@ -110,6 +143,10 @@ const st: VideoCacheState = (g.__pgsVideoCache ??= {
     corruptDropped: 0,
   },
 });
+
+// 热更新/旧版本遗留的全局状态可能缺少新字段
+st.patched ??= new Map();
+st.stats.patched ??= 0;
 
 export const videoCacheStats = st.stats;
 
@@ -266,6 +303,110 @@ async function probeRemoteMp4Prefix(storage: string, storageKey: string, totalSi
   }
 }
 
+/** 读取原文件中 [offset, offset+size) 的字节(本地路径直读,否则经存储驱动 Range 读取) */
+async function readFileRange(
+  row: VideoRowRef,
+  totalSize: number,
+  localPath: string | null,
+  offset: number,
+  size: number,
+): Promise<Buffer | null> {
+  try {
+    if (localPath) {
+      const fh = await fs.open(localPath, "r");
+      try {
+        const buf = Buffer.alloc(size);
+        const { bytesRead } = await fh.read(buf, 0, size, offset);
+        return bytesRead === size ? buf : null;
+      } finally {
+        await fh.close().catch(() => undefined);
+      }
+    }
+    const driver = await driverFor(row.storage);
+    const { stream } = await driver.open(row.storageKey, { start: offset, end: offset + size - 1 }, totalSize);
+    const chunks: Buffer[] = [];
+    let read = 0;
+    try {
+      for await (const chunk of stream) {
+        const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+        chunks.push(b);
+        read += b.length;
+      }
+    } finally {
+      if (!stream.destroyed) stream.destroy();
+    }
+    return read === size ? Buffer.concat(chunks) : null;
+  } catch {
+    return null;
+  }
+}
+
+function trimPatchedBuffers() {
+  let total = 0;
+  for (const e of st.patched.values()) total += e.buf?.length ?? 0;
+  if (total <= MOOV_PATCH_BUDGET_BYTES) return;
+  const list = [...st.patched.values()].filter((e) => e.buf).sort((a, b) => a.lastAccess - b.lastAccess);
+  for (const e of list) {
+    if (total <= MOOV_PATCH_BUDGET_BYTES) break;
+    total -= e.buf!.length;
+    e.buf = null;
+  }
+}
+
+/**
+ * 读取 moov 并判断是否需要规范化;需要则登记到 st.patched 并返回条目,不需要(或无法修补)返回 null。
+ * moov 位于 mdat 之前是调用前提(保证 mdat 偏移不受影响)。
+ */
+async function analyzeMoovPatch(
+  row: VideoRowRef,
+  key: string,
+  totalSize: number,
+  localPath: string | null,
+  moovOffset: number,
+  moovSize: number,
+): Promise<PatchedEntry | null> {
+  if (moovSize < 16 || moovSize > MOOV_PATCH_MAX_BYTES || moovOffset + moovSize > totalSize) return null;
+  const buf = await readFileRange(row, totalSize, localPath, moovOffset, moovSize);
+  if (!buf || !moovNeedsNormalize(buf)) return null;
+  const res = normalizeMoov(buf);
+  if (!res.changed || res.mode === "none" || res.buf.length !== moovSize) return null;
+  const entry: PatchedEntry = { offset: moovOffset, size: moovSize, mode: res.mode, buf: res.buf, lastAccess: Date.now() };
+  st.patched.set(key, entry);
+  if (st.patched.size > 10_000) {
+    for (const k of st.patched.keys()) {
+      if (k !== key) {
+        st.patched.delete(k);
+        break;
+      }
+    }
+  }
+  trimPatchedBuffers();
+  return entry;
+}
+
+/** 取修补后的 moov;缓冲已被 LRU 丢弃时按需重建(毫秒级) */
+async function getPatchedMoov(
+  row: VideoRowRef,
+  key: string,
+  statInfo: { size: number },
+): Promise<PatchedMoov | null> {
+  const e = st.patched.get(key);
+  if (!e) return null;
+  e.lastAccess = Date.now();
+  if (!e.buf) {
+    st.patched.delete(key);
+    const raw = await readFileRange(row, statInfo.size, null, e.offset, e.size);
+    if (!raw || !moovNeedsNormalize(raw)) return null;
+    const res = normalizeMoov(raw);
+    if (!res.changed || res.buf.length !== e.size) return null;
+    e.buf = res.buf;
+    e.mode = res.mode === "edts" ? "edts" : "inplace";
+    st.patched.set(key, e);
+    trimPatchedBuffers();
+  }
+  return { offset: e.offset, size: e.size, buf: e.buf };
+}
+
 async function generateFastStart(
   row: VideoRowRef,
   ver: string,
@@ -281,6 +422,8 @@ async function generateFastStart(
 
   let mat: { path: string; cleanup: () => Promise<void> } | null = null;
   let tmpFile: string | null = null;
+  /** 原文件 moov 已前置但需规范化,且体积适合 FFmpeg 重封装(失败时回退 patched 模式) */
+  let patchedFallback = false;
   try {
     // 1) S3 存储且无本地临时副本时,先用 Range 读取前 64KB 判断是否已满足 Fast Start(零整文件下载)
     if (!localHint && row.storage === "s3") {
@@ -292,6 +435,14 @@ async function generateFastStart(
           return { kind: "fallback", error: "not_mp4" };
         }
         if (prefixCheck.fastStart) {
+          if (prefixCheck.moovOffset !== null && prefixCheck.moovSize !== null) {
+            const pe = await analyzeMoovPatch(row, key, statInfo.size, null, prefixCheck.moovOffset, prefixCheck.moovSize);
+            if (pe) {
+              st.stats.patched++;
+              st.tasks.set(key, { status: "ready", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: Date.now() });
+              return { kind: "patched" };
+            }
+          }
           st.native.set(key, Date.now());
           if (st.native.size > 10_000) st.native.clear();
           st.tasks.set(key, { status: "native", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: Date.now() });
@@ -308,7 +459,21 @@ async function generateFastStart(
       throw new Error(srcCheck.reason || "invalid_mp4_source");
     }
     if (srcCheck.fastStart) {
-      // 原文件本身已满足 moov < mdat,无需重复执行 FFmpeg 或生成派生文件
+      // 原文件 moov 已前置:检查容器是否非标(ctts v1 负偏移等),需要时做 moov 规范化
+      const pe =
+        srcCheck.moovOffset !== null && srcCheck.moovSize !== null
+          ? await analyzeMoovPatch(row, key, statInfo.size, srcPath, srcCheck.moovOffset, srcCheck.moovSize)
+          : null;
+      if (pe && statInfo.size > FASTSTART_REMUX_PREFER_MAX_BYTES) {
+        // 大文件:零拷贝 patched 模式(不生成 GB 级派生副本)
+        st.stats.patched++;
+        st.tasks.set(key, { status: "ready", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: Date.now() });
+        return { kind: "patched" };
+      }
+      patchedFallback = !!pe; // 中小文件:优先 FFmpeg 重封装,失败时回退 patched
+    }
+    if (srcCheck.fastStart && !patchedFallback) {
+      // 原文件本身已满足 moov < mdat 且容器规范,无需重复执行 FFmpeg 或生成派生文件
       st.native.set(key, Date.now());
       if (st.native.size > 10_000) st.native.clear();
       st.tasks.set(key, { status: "native", attempts: attempt, nextRetryAt: 0, lastError: null, updatedAt: Date.now() });
@@ -324,10 +489,12 @@ async function generateFastStart(
     const remuxRes = await fastStartGate(async () => {
       st.stats.conversions++;
       // 优先保留全部视频/音频/字幕流;若包含 Apple QuickTime 专有数据流(如 tmcd)导致 mp4 封装报错,自动退回仅映射主视频与音频流
-      let r = await runFfmpegRemux(srcPath, tmpFile!, ["-map", "0:v", "-map", "0:a?", "-map", "0:s?"]);
+      // 非标容器(负 ctts)重封装时让 FFmpeg 把时间戳归零,由 mp4 muxer 写出标准 edts/elst
+      const extra = patchedFallback ? ["-avoid_negative_ts", "make_zero"] : [];
+      let r = await runFfmpegRemux(srcPath, tmpFile!, ["-map", "0:v", "-map", "0:a?", "-map", "0:s?", ...extra]);
       if (!r.ok) {
         await unlinkQuiet(tmpFile!);
-        r = await runFfmpegRemux(srcPath, tmpFile!, ["-map", "0:v:0", "-map", "0:a?"]);
+        r = await runFfmpegRemux(srcPath, tmpFile!, ["-map", "0:v:0", "-map", "0:a?", ...extra]);
       }
       return r;
     });
@@ -363,6 +530,7 @@ async function generateFastStart(
 
     await fs.rename(tmpFile, dstFile);
     tmpFile = null;
+    st.patched.delete(key); // 派生文件已就绪,不再需要 patched 缓冲
 
     const old = st.index.get(key);
     if (old) dropEntry(old);
@@ -384,6 +552,12 @@ async function generateFastStart(
     return { kind: "derived", filePath: dstFile, size: entry.size, mtimeMs: now };
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).slice(0, 300);
+    if (patchedFallback && st.patched.has(key)) {
+      // FFmpeg 重封装失败(缺失/超时/异常):回退到零拷贝 moov 规范化,仍可正常播放
+      st.stats.patched++;
+      st.tasks.set(key, { status: "ready", attempts: attempt, nextRetryAt: 0, lastError: msg, updatedAt: Date.now() });
+      return { kind: "patched" };
+    }
     st.stats.failed++;
     const backoffMs = Math.min(60_000, 2000 * Math.pow(2, Math.max(0, attempt - 1)));
     st.tasks.set(key, {
@@ -442,7 +616,7 @@ export async function prewarmVideoFastStart(row: VideoRowRef, localPath?: string
     if (!statInfo) return;
     const ver = videoVersionOf(row, statInfo);
     const key = keyOf(row.id, ver);
-    if (st.native.has(key)) return;
+    if (st.native.has(key) || st.patched.has(key)) return;
     const cached = await getCachedFastStart(row.id, ver);
     if (cached) return;
 
@@ -461,7 +635,8 @@ export async function prewarmVideoFastStart(row: VideoRowRef, localPath?: string
 /**
  * 播放或原视频读取时解析最佳视频源:
  *  1) 命中有效的 Fast Start 派生缓存 → 直接返回派生文件(hit)
- *  2) 已知原文件本身满足 moov < mdat → 直接返回原文件(native)
+ *  2) 已知原文件需要 moov 规范化 → 返回 patched(修补后的 moov + 原文件其余字节);
+ *     已知原文件本身满足 moov < mdat 且容器规范 → 直接返回原文件(native)
  *  3) 未命中时触发或合并 Fast Start 任务:
  *     - 在等待窗口内完成 → 返回派生文件(miss / coalesced)或原文件(native)
  *     - 任务失败 / 处于退避冷却 / 超大文件后台处理中 → 立即安全回退到原文件(fallback)
@@ -488,6 +663,14 @@ export async function resolveVideoPlaybackSource(
       ver,
       fastStart: "hit",
     };
+  }
+
+  if (st.patched.has(key)) {
+    const moov = await getPatchedMoov(row, key, statInfo);
+    if (moov) {
+      st.stats.patched++;
+      return { kind: "patched", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "patched", moov };
+    }
   }
 
   if (st.native.has(key)) {
@@ -527,6 +710,10 @@ export async function resolveVideoPlaybackSource(
         fastStart: coalesced ? "coalesced" : "miss",
       };
     }
+    if (outcome.kind === "patched") {
+      const moov = await getPatchedMoov(row, key, statInfo);
+      if (moov) return { kind: "patched", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "patched", moov };
+    }
     if (outcome.kind === "native") {
       return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native" };
     }
@@ -542,6 +729,7 @@ export async function invalidateVideoCache(id: string): Promise<void> {
   st.gen.set(id, genOfVideo(id) + 1);
   if (st.gen.size > 5000) st.gen.clear();
   for (const k of [...st.native.keys()]) if (k.startsWith(`${id}.`)) st.native.delete(k);
+  for (const k of [...st.patched.keys()]) if (k.startsWith(`${id}.`)) st.patched.delete(k);
   for (const k of [...st.tasks.keys()]) if (k.startsWith(`${id}.`)) st.tasks.delete(k);
   try {
     await ensureVideoIndex();

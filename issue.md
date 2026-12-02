@@ -8,6 +8,16 @@
 
 ---
 
+## 修复进度(每完成一项即提交并推送;工作区重建后按此继续,全部完成后删除本文件)
+
+- [x] **#1 Issue #1 根因一~四 / §5.1**:`src/server/media/moovpatch.ts` 等长规范化 `moov`(`ctts` v1→v0 + `edts/elst`,移除 `cslg`/`iods`),`faststart.ts` 新增 `patched` 模式(大文件零拷贝、≤128MB 优先 FFmpeg),`files.ts#patchedStream` 拼接输出;`scripts/unit/moovpatch.test.mjs`
+- [ ] **#2 §5.2**:`evictVideoCache(keepKey)` 防自删、超缓存上限不生成副本、`If-Range` 播放源一致性、`ffmpeg/ffprobe` 子进程 `LD_PRELOAD` 隔离与 `probeBin` 超时放宽
+- [ ] **#3 §5.3**:`/media/:id/stream.mp4` 路由 + `streamUrl` 带 `.mp4` 后缀、`Cache-Control`/`no-transform`/`X-Accel-Buffering` 响应头、Cloudflare 规则文档
+- [ ] **#4 §5.4**:开放式 Range 自适应裁剪(首段按 moov 扩窗,Seek 钳制 4MiB)与 `toWeb()` 拉模式背压
+- [ ] **#5 §5.5**:`issueStreamToken` 时间桶对齐、`Viewer.tsx` 的 `<video key>` 稳定化与错误重试提示
+
+---
+
 ## 目录
 
 1. [线上环境（`pgs.lunisolar.de5.net`）实测取证数据总览](#1-线上环境pgslunisolarde5net实测取证数据总览)
