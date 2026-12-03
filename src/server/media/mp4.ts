@@ -88,6 +88,23 @@ export function clampOpenRange(range: ByteRange, totalSize: number, moovEnd?: nu
 }
 
 /**
+ * 浏览器 `<video>`/`<audio>` 发起的媒体请求(`Sec-Fetch-Dest: video|audio`)**一定**携带 `Range`
+ * (Chrome/Firefox 为 `bytes=0-`,Safari 为 `bytes=0-1`)。若到达应用时没有 `Range`,说明链路上的
+ * 反向代理 / CDN 把它剥掉了(典型:Nginx 开启 `proxy_cache`、`proxy_set_header Range ""`、CDN 对非媒体扩展名/可压缩响应回源取全量),
+ * 播放会退化成 200 全量下载,拖动进度条无效。HEAD 请求不计(预检不一定带 Range)。
+ */
+export function isMediaElementMissingRange(
+  method: string,
+  secFetchDest: string | null | undefined,
+  rangeHeader: string | null | undefined,
+): boolean {
+  if (method !== "GET") return false;
+  const dest = (secFetchDest ?? "").toLowerCase();
+  if (dest !== "video" && dest !== "audio") return false;
+  return !rangeHeader || !rangeHeader.trim();
+}
+
+/**
  * 评估 If-Range 条件请求头(RFC 9110 §13.1.5):
  *  - 未携带 If-Range → true(正常执行 Range 返回 206)
  *  - 携带强 ETag 且与当前 ETag 一致 → true;不一致或弱 ETag → false(忽略 Range,返回 200 完整文件)

@@ -91,6 +91,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
 | `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
+| `__pgsPlayback` | `server/media/playback.ts` | stream 请求总数、媒体元素请求数、缺 Range 次数与最近时间、告警限频时间戳 | 重启清零;仅观测,不影响响应 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
@@ -186,6 +187,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
    │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道、截断动图首帧抢救(salvageWebpFirstFrame)
    │   │   ├─ mp4.ts                  ISOBMFF/MP4 顶层 Box 随机读取检测(moov vs mdat 顺序)与 RFC 9110 HTTP Range / If-Range 解析
+   │   │   ├─ playback.ts             视频播放链路自检:统计「浏览器 <video> 的 stream 请求缺 Range」(反代/CDN 吞 Range),供响应头 `x-pgs-range`、限频告警与 `/status.playback`
    │   │   ├─ moovpatch.ts            moov 原地无损规范化纯函数(ctts v1 负偏移 → v0 + edts/elst、移除 cslg/iods,输出与输入等长,可单测)
    │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退;非标容器(Twitter-vork muxer)的 patched 模式
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
@@ -411,6 +413,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - **非标容器 patched 模式**:`moov` 已在 `mdat` 之前但容器非标(典型:`Twitter-vork muxer` 的 `ctts` v1 有符号负偏移 + `cslg` + 缺失 `edts/elst`,会让 Safari/WebKit 等解复用器 PTS 跳变、画面定格或无法起播)的 MP4,`faststart.ts` 读取 `moov`(≤32MB)交给 `media/moovpatch.ts#normalizeMoov` 做**等长**规范化(`ctts`→v0 并平移、插入标准 `edts/elst`、移除 `cslg`/`iods`,余量用 `free` 补齐;无法补齐时退化为 `cslg`→`free` 原地改名),`resolveVideoPlaybackSource` 返回 `kind:"patched"`(`x-pgs-faststart: patched`,ETag 标记 `-mp-`)。`files.ts#patchedStream` 对 `[moov.offset, moov.offset+moov.size)` 输出修补后的 moov、其余字节直读原文件,因此 `mdat` 偏移与全部 `stco/co64` 保持有效,**无需拷贝 GB 级 `mdat`、不占用 `cache/video/`**。≤128MB 的文件优先走 FFmpeg 重封装(顺带重新交织音视频),失败回退 patched。
   - **开放式 Range 裁剪与拉模式背压(仅 `stream`)**:浏览器 `<video>` 的 `Range: bytes=start-` 由 `media/mp4.ts#clampOpenRange` 裁成有界窗口——起播(`start=0`)取 `max(4MiB, moovEnd+512KiB)`(`moovEnd` 来自 patched/派生/原文件的布局登记,未知取 16MiB,保证单次请求拿到完整 moov 与首块音视频),Seek/续读(`start>0`)钳制为 4MiB(`SEEK_CHUNK_BYTES`),`bytes=a-b` 与 `bytes=-N` 严格按请求返回,`/f`、`/file` 原文件下载不裁剪;浏览器消费完一个窗口会自动续发下一段 Range,拖动/Scrubbing 时每条请求最多多传一个窗口。`toWeb()` 为拉模式:源流先 `pause()`,`pull()` 才 `resume()`,队列满即暂停,文件读取水位 64KB。
   - **播放源一致性与缓存保护**:① `If-Range: "<id>-orig-…"` 续传时,即使派生文件/patched 刚就绪,本次仍用原文件响应 206(同一次 `<video>` 会话不混用 `stco` 偏移,也不因 ETag 不匹配退化成 200 全量);② `evictVideoCache(keepKey)` 淘汰时跳过刚生成的条目,且源文件大于缓存容量上限时不生成派生副本(非标容器回退 patched,其余回退原文件),杜绝"刚生成即自删 → `ENOENT` 500";③ 所有 `ffmpeg`/`ffprobe` 子进程通过 `config.ts#childEnv()` 清空 `LD_PRELOAD`(容器为 Node/sharp 预加载的 jemalloc 不注入外部二进制);④ `/status` 的 `tools.ffmpeg|ffprobe` 由 `media/metadata.ts#probeTools()` 提供(缓存 60s、超时 15s、失败重试一次,`ready.ts` 启动时预热)。
+  - **Range 被上游吞掉的自检**:浏览器 `<video>/<audio>`(`Sec-Fetch-Dest: video|audio`)的 GET 一定带 `Range`(Chrome/Firefox `bytes=0-`,Safari `bytes=0-1`)。`media/mp4.ts#isMediaElementMissingRange` 判定「媒体元素请求却无 Range」,`media/playback.ts#noteStreamRequest` 计数并(限频 10 分钟一次)`console.warn`,该响应加头 `x-pgs-range: missing`;`/status.playback.rangeVerdict` 为 `ok|range-stripped|unknown`(最近 30 分钟出现过缺 Range 即 `range-stripped`)。**排查方法**:`node scripts/check-range.mjs <站点URL> --origin-ip <源站IP>` 对比公网域名与源站直连,谁先返回 200 谁就是吞 Range 的层(经验:带正确 ETag 的 `If-None-Match` 也得不到 304 ⇒ 反代整站剥离了条件/Range 头,典型是 Nginx `proxy_cache`)。
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
 
@@ -655,7 +658,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 |---|---|---|
 | GET `/health` | public | liveness:`{status:"ok",version}`,不查数据库(容器 HEALTHCHECK 用;平台用 `/api/health` 同为 liveness) |
 | GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余;不满足返回 503 |
-| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒) |
+| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒) |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
 | POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);受管存储连源文件删除,挂载目录只删登记并加入删除黑名单 |

@@ -9,6 +9,7 @@ import { verifyKey } from "./keys";
 import { derivedPath, type Variant } from "./media/derive";
 import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf, type ResolvedVideoSource } from "./media/faststart";
 import { clampOpenRange, isOpenEndedRange, parseByteRange, shouldHonorRange } from "./media/mp4";
+import { noteStreamRequest } from "./media/playback";
 import { canSee } from "./media/service";
 import { count, overLimit } from "./rate";
 import { clientIp } from "./router";
@@ -244,6 +245,8 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   if (row.kind === "video") {
     headers["x-pgs-faststart"] = useFastStart ? resolved.fastStart : "original";
   }
+  // 自检:浏览器 <video> 请求却没有 Range → 上游代理/CDN 吞了 Range(响应头 x-pgs-range: missing 便于在 DevTools 直接看到)
+  if (useFastStart && noteStreamRequest(req)) headers["x-pgs-range"] = "missing";
 
   const rangeHeader = req.headers.get("range");
   if (req.headers.get("if-none-match") === etag) {

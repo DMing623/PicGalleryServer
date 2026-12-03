@@ -10,6 +10,7 @@ import {
   SEEK_CHUNK_BYTES,
   clampOpenRange,
   inspectMp4File,
+  isMediaElementMissingRange,
   isMp4Candidate,
   isOpenEndedRange,
   parseByteRange,
@@ -166,4 +167,18 @@ test("clampOpenRange: 起播段按 moov 扩窗,Seek 段钳制为 4MiB,不越过�
   assert.deepEqual(clampOpenRange({ start: total - 100, end: total - 1 }, total, moovEnd), { start: total - 100, end: total - 1 });
   // 小文件:窗口大于文件时取文件末尾
   assert.deepEqual(clampOpenRange({ start: 0, end: 999 }, 1000, 100), { start: 0, end: 999 });
+});
+
+test("isMediaElementMissingRange: 仅「浏览器媒体元素 GET 且无 Range」判定为 Range 被上游剥掉", () => {
+  assert.equal(isMediaElementMissingRange("GET", "video", null), true);
+  assert.equal(isMediaElementMissingRange("GET", "audio", ""), true);
+  assert.equal(isMediaElementMissingRange("GET", "Video", "  "), true);
+  // 带 Range(Chrome/Firefox bytes=0-、Safari bytes=0-1)→ 正常
+  assert.equal(isMediaElementMissingRange("GET", "video", "bytes=0-"), false);
+  assert.equal(isMediaElementMissingRange("GET", "video", "bytes=0-1"), false);
+  // 非媒体元素(fetch/curl/导航)与 HEAD 不计
+  assert.equal(isMediaElementMissingRange("GET", "empty", null), false);
+  assert.equal(isMediaElementMissingRange("GET", "document", null), false);
+  assert.equal(isMediaElementMissingRange("GET", null, null), false);
+  assert.equal(isMediaElementMissingRange("HEAD", "video", null), false);
 });

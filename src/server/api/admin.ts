@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import { hdCacheInfo } from "../hd/cache";
 import { videoCacheInfo } from "../media/faststart";
+import { playbackInfo } from "../media/playback";
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
@@ -187,6 +188,7 @@ route("GET", "/status", "status", async () => {
     queue: { ...queueStats(), gates: gateStats() },
     hd: await hdCacheInfo(),
     videoCache: await videoCacheInfo(),
+    playback: playbackInfo(),
     tools: { ffmpeg: ffCache.ffmpeg, ffprobe: ffCache.ffprobe, s3: s3Available() },
     memory: rt.memory,
     sharp: rt.sharp,
