@@ -162,51 +162,96 @@ location ~ ^/api/v1/media/[^/]+/hd {
 }
 ```
 
-使用 CDN 时请把 `/api/*` 设为「绕过缓存」。
+使用 CDN 时请把 `/api/*` 设为「绕过缓存」。视频拖动(Range)相关的完整反代配置见下一节「首次用域名反代」。
 
-### 视频拖动进度条无效 / 播放变成 200 全量下载
+### 首次用域名反代:Nginx / 宝塔 / 1Panel / Cloudflare 部署指南
 
-现象:`<video>` 能播,但拖动进度条没有效果(或每次拖动都重新下载整部视频)。根因永远是**链路上某一层把请求里的 `Range` 头删掉了**,应用收到没有 `Range` 的请求只能返回 `200` 全量。链路是:
+链路是 `浏览器 → [Cloudflare/CDN] → [VPS 上的 Nginx/宝塔/1Panel] → 应用(127.0.0.1:端口)`。视频拖动进度条依赖 HTTP Range:**链路上任何一层把请求里的 `Range`(以及 `If-Range`/`If-None-Match`)删掉,应用只能返回 `200` 全量**,表现为能播但拖动无效。视频地址 `/api/v1/media/:id/stream.mp4?t=…` 已带 `Cache-Control: private, max-age=3600, no-transform` 与 `Accept-Ranges: bytes`,应用侧无需额外配置;下面是首次接入域名时需要改的地方。
 
+#### 1. 源站反代(Nginx / 宝塔 / 1Panel):三件事
+
+1. **关闭本站点的 `proxy_cache`**。Nginx 开启 `proxy_cache` 后**不会把 `Range/If-Range/If-None-Match` 等头转发给上游**。
+   - ⚠ **宝塔坑**:宝塔默认在 `/www/server/nginx/conf/proxy.conf` 的 **http 级**写了 `proxy_cache cache_one;`,所有反代站点默认继承。面板里「反向代理 → 缓存」开关**显示关闭,只代表站点配置里没写 `proxy_cache`,并不会覆盖这条全局默认**,缓存依然生效。必须在站点里显式写 `proxy_cache off;`(不建议改全局,会影响同机其它站点)。
+2. **给媒体路径单独写 location,透传 Range、关闭缓冲/压缩/请求缓冲**。
+3. **`/api/v1/media` 要同时写「精确匹配」**:前缀 location `^~ /api/v1/media/` 以 `/` 结尾,Nginx 会把不带斜杠的 `/api/v1/media?kind=…`(列表接口)**301 重定向**到 `/api/v1/media/?…`,导致列表接口异常,必须再加 `location = /api/v1/media`。
+
+宝塔请把下面内容保存为 `/www/server/panel/vhost/nginx/extension/<域名>/pgs-range.conf`(该目录由站点配置 `include …/extension/<域名>/*.conf` 在 server 级引入,面板改反代/SSL 时不会覆盖);1Panel/原生 Nginx 放进该站点 `server { }` 内即可。把 `3009` 换成你的应用端口:
+
+```nginx
+# server 级:覆盖宝塔 proxy.conf 的 http 级 proxy_cache cache_one(location 未单独设置时继承这里)
+proxy_cache off;
+proxy_no_cache 1;
+proxy_cache_bypass 1;
+
+# 媒体接口(含 stream.mp4、HD、上传):带令牌/鉴权,绝不能缓存,Range 必须 1:1 透传
+location ^~ /api/v1/media/ {
+    proxy_pass http://127.0.0.1:3009;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;            # 覆盖写入真实 IP(不要用 $proxy_add_x_forwarded_for 充当 X-Real-IP)
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header Connection "";
+    proxy_set_header Range $http_range;                 # 显式透传
+    proxy_set_header If-Range $http_if_range;
+    proxy_cache off; proxy_no_cache 1; proxy_cache_bypass 1;
+    proxy_buffering off;                                # 应用已发 X-Accel-Buffering: no
+    proxy_request_buffering off;                        # 上传流式转发,不先落盘
+    gzip off;                                           # 字节范围必须 1:1
+    client_max_body_size 0;                             # 默认 1MB 会让上传直接 413
+    proxy_send_timeout 3600s;
+    proxy_read_timeout 3600s;
+}
+
+# 精确匹配:避免上面的前缀 location 对 /api/v1/media(无尾斜杠)产生 301
+location = /api/v1/media {
+    proxy_pass http://127.0.0.1:3009;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_cache off; proxy_no_cache 1; proxy_cache_bypass 1;
+}
 ```
-浏览器 → [Cloudflare / CDN] → [VPS 上的 Nginx / 宝塔 / 1Panel 反代] → 应用
-```
 
-**第一步:定位是哪一层(别先改 CDN 规则)**。用自带诊断脚本,同时测「公网域名」与「绕过 CDN 直连源站 IP」:
+保存后 `nginx -t && nginx -s reload`。应用同时需要 `.env` 的 `PUBLIC_BASE_URL=https://你的域名`、`COOKIE_SECURE=true`,以及上面的真实 IP 转发(详见「反向代理(HTTPS)」)。
+
+#### 2. Cloudflare(橙云代理)
+
+- **Cache Rules**:`(http.host eq "你的域名" and starts_with(http.request.uri.path, "/api/v1/media"))` → *Bypass cache*。
+- **不需要压缩规则**:`video/mp4` 本就不在 CF 压缩白名单内,应用也已发 `no-transform`。若一定要加,务必用括号把主机名条件包住(`(http.host eq "你的域名") and (…)`),否则 `or` 的优先级会让规则作用到同一 Zone 下的其它站点。
+- 一般无需其它设置;CF 的 `cf-cache-status: DYNAMIC` 表示未缓存、请求直通源站,是预期结果。
+
+#### 3. 验证与排查(发现拖动进度条无效时怎么查)
+
+**先判定是哪一层,别先改 CDN 规则**。用自带诊断脚本同时测「公网域名」与「绕过 CDN 直连源站 IP」(只读响应头,不下载视频):
 
 ```bash
 node scripts/check-range.mjs https://你的域名 --user admin --password '密码' --origin-ip 源站公网IP
 ```
 
-- 源站直连也失败 ⇒ 吞 Range 的是 **VPS 上的 Nginx/反代**(改 CDN 规则无效)。
-- 仅公网失败、源站直连正常 ⇒ 吞 Range 的是 **CDN**。
-- 应用侧也会自检:浏览器 `<video>` 请求(`Sec-Fetch-Dest: video`)到达应用却没有 `Range` 时,日志出现 `[playback] 收到浏览器 <video> 的 stream 请求但没有 Range 头…`,响应带 `x-pgs-range: missing`,管理员 `GET /api/v1/status` 的 `playback.rangeVerdict` 为 `range-stripped`。
-- 指纹:带正确 `ETag` 的 `If-None-Match` 也得不到 `304` ⇒ 反代整站剥离了 `Range/If-Range/If-None-Match` 等请求头——这正是 **Nginx 开启 `proxy_cache`**(宝塔「反向代理 → 缓存」开关)的行为:缓存开启后 Nginx 不会把这些头转发给上游。
+| 结果 | 含义 | 去哪查 |
+|---|---|---|
+| 公网与源站直连**都**不是 206/304 | 吞 Range 的是 **VPS 上的反代**(改 CDN 规则无效) | 见下方源站检查清单 |
+| 仅公网失败、源站直连正常 | 吞 Range 的是 **CDN** | CF Cache Rule 是否命中、是否启用了 Page Rule/Workers/其它缓存、是否有自定义压缩规则 |
+| `If-None-Match` 带正确 ETag 却得不到 304 | 反代**整站**剥离了请求条件头——典型 `proxy_cache` 已生效(宝塔全局默认也算) | 同上 |
+| 全部 ✓,浏览器仍异常 | 浏览器缓存了旧的 200 响应,或 Service Worker/扩展干扰 | 强制刷新、无痕窗口重试 |
 
-**Nginx / 宝塔 / 1Panel(最常见的原因)**:该站点反代**关闭缓存**,并给媒体路径单独写 location(前缀 location 优先于 `location /`):
+源站检查清单(在 VPS 上执行):
 
-```nginx
-location ^~ /api/v1/media/ {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Range $http_range;              # 显式透传
-    proxy_set_header If-Range $http_if_range;
-    proxy_cache off; proxy_no_cache 1; proxy_cache_bypass 1;   # 绝不能缓存(带令牌/鉴权)
-    proxy_buffering off;                             # 应用已发 X-Accel-Buffering: no
-    proxy_request_buffering off;
-    gzip off;                                        # 字节范围必须 1:1
-    proxy_read_timeout 3600s;
-}
+```bash
+nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|slice|server_name'
 ```
 
-改完 `nginx -t && nginx -s reload`,再跑一遍上面的诊断脚本。排查现有配置:`nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|slice'`。
+- 看到 `proxy_cache cache_one;`(宝塔 `proxy.conf`)而站点内没有 `proxy_cache off;` ⇒ 缓存仍在生效。
+- 出现 `proxy_set_header Range ""`、`slice`、`proxy_cache_*` 等字样的站点 `location` ⇒ 逐条核对是否作用于 `/api/v1/media/`。
+- `location ^~ /` 命中后,同站点的正则 location(如宝塔的敏感文件规则)不再参与匹配;媒体路径请用**前缀** location(`^~`)而不是正则。
+- 同时用 `curl -I https://域名/api/v1/media?limit=1` 确认没有 301。
 
-**Cloudflare**(仅当上面判定是 CDN 层):应用已把播放地址设为 `/api/v1/media/:id/stream.mp4?t=…` 并输出 `Cache-Control: private, max-age=3600, no-transform`。若经 CF 仍是 `200`,在控制台追加:
-1. **Cache Rules**:`Hostname eq 你的域名 and URI Path starts with "/api/v1/media/"`(也可加 `"/f/"`)→ *Bypass cache*(显式绕过后 `Range` 原样透传)。
-2. 一般**不需要**压缩规则:`video/mp4` 本就不在 CF 压缩白名单内,且应用已发 `no-transform`。若一定要加,表达式务必把主机名条件用括号包住,避免 `or` 的优先级让规则作用到同一 Zone 下的其它站点:`(http.host eq "你的域名") and (starts_with(http.request.uri.path, "/api/v1/media/"))`。
+应用侧也会自检:浏览器 `<video>` 请求(`Sec-Fetch-Dest: video`)到达应用却没有 `Range` 时,日志出现 `[playback] 收到浏览器 <video> 的 stream 请求但没有 Range 头…`,响应带 `x-pgs-range: missing`,管理员 `GET /api/v1/status` 的 `playback.rangeVerdict` 为 `range-stripped`(⇒ 是上游吞了头,不是应用问题)。
 
 ### 上线前安全清单
 

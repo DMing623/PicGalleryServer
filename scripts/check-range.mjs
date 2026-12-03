@@ -184,7 +184,8 @@ async function main() {
       verdict =
         "【源站这一层就有问题】绕过 CDN 直连源站同样不是 206/304 → 吞 Range 的是 VPS 上的 Nginx/宝塔/1Panel 等反代(或更靠前的一层),改 Cloudflare 规则无效。\n" +
         "  请在 VPS 上执行:  nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|slice|server_name'\n" +
-        "  处理:该站点反代关闭 proxy_cache(宝塔:网站→反向代理→关闭缓存),并给 /api/v1/media/ 单独 location 透传 Range(见 README「视频拖动进度条无效」)。";
+        "  (宝塔:/www/server/nginx/conf/proxy.conf 在 http 级默认 `proxy_cache cache_one`,面板缓存开关显示关闭也不会覆盖,站点内须显式 proxy_cache off;)\n" +
+        "  处理:站点内显式 proxy_cache off,并给 /api/v1/media/ 单独 location 透传 Range、再加 `location = /api/v1/media` 避免 301(见 README「首次用域名反代」)。";
     } else if (!rangeOk(pubR)) {
       verdict = `【公网这一层有问题】源站直连正常、经公网域名异常 → 吞 Range 的是 CDN${viaCf ? "(Cloudflare)" : ""}:检查缓存规则是否对 /api/v1/media/ 设为 Bypass、是否有压缩/Polish/Rocket Loader/Transform 规则。`;
     } else {
