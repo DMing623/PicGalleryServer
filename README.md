@@ -164,11 +164,49 @@ location ~ ^/api/v1/media/[^/]+/hd {
 
 使用 CDN 时请把 `/api/*` 设为「绕过缓存」。
 
-**视频拖动进度条流量异常(Cloudflare)**:Cloudflare 会对"无媒体扩展名的动态响应"剥离 `Range` 请求头,播放退化成 `200` 全量下载。应用已把播放地址改为 `/api/v1/media/:id/stream.mp4?t=…` 并输出 `Cache-Control: private, max-age=3600, no-transform`;若仍观察到 `200` 全量,请在 Cloudflare 控制台追加:
-1. **Cache Rules**:`URI Path starts with "/api/v1/media/"` 或 `"/f/"` → *Cache eligibility = Bypass cache*(显式绕过后 `Range` 会原样透传);
-2. **Compression Rules**:`URI Path contains "/stream"` 或响应 `Content-Type` 以 `video/` 开头 → 关闭压缩(保证字节范围 1:1)。
+### 视频拖动进度条无效 / 播放变成 200 全量下载
 
-Nginx 反代播放路径建议 `proxy_buffering off;`(应用已发送 `X-Accel-Buffering: no`)。
+现象:`<video>` 能播,但拖动进度条没有效果(或每次拖动都重新下载整部视频)。根因永远是**链路上某一层把请求里的 `Range` 头删掉了**,应用收到没有 `Range` 的请求只能返回 `200` 全量。链路是:
+
+```
+浏览器 → [Cloudflare / CDN] → [VPS 上的 Nginx / 宝塔 / 1Panel 反代] → 应用
+```
+
+**第一步:定位是哪一层(别先改 CDN 规则)**。用自带诊断脚本,同时测「公网域名」与「绕过 CDN 直连源站 IP」:
+
+```bash
+node scripts/check-range.mjs https://你的域名 --user admin --password '密码' --origin-ip 源站公网IP
+```
+
+- 源站直连也失败 ⇒ 吞 Range 的是 **VPS 上的 Nginx/反代**(改 CDN 规则无效)。
+- 仅公网失败、源站直连正常 ⇒ 吞 Range 的是 **CDN**。
+- 应用侧也会自检:浏览器 `<video>` 请求(`Sec-Fetch-Dest: video`)到达应用却没有 `Range` 时,日志出现 `[playback] 收到浏览器 <video> 的 stream 请求但没有 Range 头…`,响应带 `x-pgs-range: missing`,管理员 `GET /api/v1/status` 的 `playback.rangeVerdict` 为 `range-stripped`。
+- 指纹:带正确 `ETag` 的 `If-None-Match` 也得不到 `304` ⇒ 反代整站剥离了 `Range/If-Range/If-None-Match` 等请求头——这正是 **Nginx 开启 `proxy_cache`**(宝塔「反向代理 → 缓存」开关)的行为:缓存开启后 Nginx 不会把这些头转发给上游。
+
+**Nginx / 宝塔 / 1Panel(最常见的原因)**:该站点反代**关闭缓存**,并给媒体路径单独写 location(前缀 location 优先于 `location /`):
+
+```nginx
+location ^~ /api/v1/media/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Range $http_range;              # 显式透传
+    proxy_set_header If-Range $http_if_range;
+    proxy_cache off; proxy_no_cache 1; proxy_cache_bypass 1;   # 绝不能缓存(带令牌/鉴权)
+    proxy_buffering off;                             # 应用已发 X-Accel-Buffering: no
+    proxy_request_buffering off;
+    gzip off;                                        # 字节范围必须 1:1
+    proxy_read_timeout 3600s;
+}
+```
+
+改完 `nginx -t && nginx -s reload`,再跑一遍上面的诊断脚本。排查现有配置:`nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|slice'`。
+
+**Cloudflare**(仅当上面判定是 CDN 层):应用已把播放地址设为 `/api/v1/media/:id/stream.mp4?t=…` 并输出 `Cache-Control: private, max-age=3600, no-transform`。若经 CF 仍是 `200`,在控制台追加:
+1. **Cache Rules**:`Hostname eq 你的域名 and URI Path starts with "/api/v1/media/"`(也可加 `"/f/"`)→ *Bypass cache*(显式绕过后 `Range` 原样透传)。
+2. 一般**不需要**压缩规则:`video/mp4` 本就不在 CF 压缩白名单内,且应用已发 `no-transform`。若一定要加,表达式务必把主机名条件用括号包住,避免 `or` 的优先级让规则作用到同一 Zone 下的其它站点:`(http.host eq "你的域名") and (starts_with(http.request.uri.path, "/api/v1/media/"))`。
 
 ### 上线前安全清单
 
