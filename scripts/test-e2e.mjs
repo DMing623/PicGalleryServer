@@ -738,6 +738,32 @@ async function sFiles() {
       const fastPlay = await guest.req("GET", fastStreamUrl, { headers: { "sec-fetch-dest": "video", range: "bytes=0-63" } });
       eq(fastPlay.headers.get("x-pgs-faststart"), "native", "已满足 Fast Start 的视频直接标记 native,不重复处理");
     }
+
+    // 视频兼容播放:详情给出降级阶梯;/playback 后台准备 H.264 兼容格式;?v=h264 取回 MP4(MKV+HEVC10 这类浏览器解不了的视频走这条路)
+    {
+      const pd = await admin.get(`/media/${vid}`);
+      const plan = pd.data?.playback;
+      ok(Array.isArray(plan?.ladder) && plan.ladder.length >= 1 && ["direct", "h264"].includes(plan.ladder[plan.ladder.length - 1]), "详情返回 playback 降级阶梯", JSON.stringify(plan?.ladder));
+      eq((await admin.get(`/media/${vid}/playback?variant=zzz`)).status, 400, "playback 非法 variant → 400");
+      const notReady = await guest.req("GET", `${sUrl}&v=h264`, { headers: { "sec-fetch-dest": "video", range: "bytes=0-63" } });
+      ok(notReady.status === 409 || notReady.status === 206, "兼容格式未就绪 → 409(已就绪 → 206)", String(notReady.status));
+      if (plan?.compat) {
+        let cs = null;
+        for (let i = 0; i < 90; i++) {
+          cs = (await admin.get(`/media/${vid}/playback?variant=h264&prepare=1`)).data;
+          if (cs?.status === "ready" || cs?.status === "failed") break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        eq(cs?.status, "ready", "H.264 兼容格式后台生成完成", cs?.error ?? "");
+        const cu = cs?.url ? (cs.url.startsWith("http") ? cs.url : BASE + cs.url) : "";
+        const cr = await guest.req("GET", cu, { headers: { "sec-fetch-dest": "video", range: "bytes=0-" } });
+        ok(cr.status === 206 && cr.headers.get("content-type") === "video/mp4" && cr.headers.get("x-pgs-faststart") === "compat-h264", "?v=h264 返回 206 video/mp4", String(cr.status));
+        ok(cr.buf.subarray(4, 8).toString("latin1") === "ftyp", "兼容格式是有效的 MP4(ftyp 开头)");
+        const ctotal = Number(/\/(\d+)$/.exec(cr.headers.get("content-range") || "")?.[1] || 0);
+        const ox = await guest.get(`/f/${vid}?key=${st.key}`);
+        ok(ox.status === 200 && sha(ox.buf) === sha(vraw), "生成兼容格式后原视频字节保持不变", String(ctotal));
+      } else skip("视频兼容格式生成", "服务端无 ffmpeg 或 VIDEO_TRANSCODE=false");
+    }
   }
 
   // 游客元数据裁剪 / 备注

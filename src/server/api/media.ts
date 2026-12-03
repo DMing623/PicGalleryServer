@@ -4,7 +4,10 @@ import { db, dbKind, nullSafeEq, rawQuery } from "@/db";
 import { media } from "@/db/schema";
 import { can } from "../auth";
 import { config } from "../config";
+import { issueStreamToken } from "../auth";
 import { serveMedia } from "../files";
+import { compatStatus } from "../media/compat";
+import { driverFor } from "../storage";
 import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
 import { downloadToTmp } from "../media/fetch-url";
@@ -211,6 +214,26 @@ for (const v of ["thumb", "preview", "file", "stream"] as const) {
  * 无扩展名的 /stream 会被当作动态响应而剥离 Range 请求头(线上实测 100% 返回 200 全量)。
  */
 route("GET", "/media/:id/stream.mp4", "public", (ctx) => serveMedia(ctx.req, ctx.params.id, "stream", ctx.user));
+
+/**
+ * 视频兼容播放状态(浏览器无法直接解码的视频:MKV / HEVC 10-bit / DivX / AC-3 音轨等,见 media/compat.ts):
+ *   ?variant=remux|h264(必填);?prepare=1 表示不存在时启动后台任务。
+ * 返回 {variant,status,progress,error,url}:status ∈ idle|queued|running|ready|failed|disabled;
+ * ready 时 url 为可直接给 <video> 的播放地址(带播放令牌与 v=)。需要与详情接口相同的可见性。
+ */
+route("GET", "/media/:id/playback", "public", async (ctx) => {
+  const variant = ctx.q.get("variant");
+  if (variant !== "remux" && variant !== "h264") throw E.badRequest("variant 只能是 remux 或 h264");
+  const row = await getVisible(ctx.params.id, ctx.user);
+  if (row.kind !== "video") throw E.badRequest("仅视频支持兼容播放");
+  const info = await (await driverFor(row.storage)).stat(row.storageKey);
+  if (!info) throw E.notFound("原文件不存在或已被移除");
+  const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false));
+  return {
+    ...st,
+    url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
+  };
+});
 
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */
 route("GET", "/media-timeline", "public", async (ctx) => {

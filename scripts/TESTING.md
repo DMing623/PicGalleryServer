@@ -9,7 +9,7 @@
 |---|---|---|
 | `fetch-samples.mjs` | 准备素材:从 **NASA Image and Video Library** 下载真实图片/视频(含 IPTC/XMP 元数据),并合成边界素材(已知 EXIF 的 JPEG、带 SD 提示词的 PNG、webp/gif/tif/bmp/avif、EXIF 旋转图、损坏文件、中文空格文件名、去重对、2 秒测试视频) | 幂等;`--offline` 只生成合成素材;输出 `manifest.json` |
 | `lib/harness.mjs` | 公共库:断言计数、HTTP 客户端(每请求随机来源 IP 避免互相限流)、服务进程启停(含残留检测、SIGBUS/意外退出提示)、PostgreSQL 重建库、轮询工具 | 被其它脚本 import |
-| `test-e2e.mjs` | **REST API 端到端**(约 420 条断言,分 11 个章节,含 MP4 Range 200/206/416/HEAD/If-Range 与 Fast Start 校验,可用 `ONLY=` 单跑) | 对已运行的服务 |
+| `test-e2e.mjs` | **REST API 端到端**(约 420 条断言,分 11 个章节,含 MP4 Range 200/206/416/HEAD/If-Range 与 Fast Start 校验、视频兼容播放(`/playback` 后台生成 H.264 + `?v=h264` 取回),可用 `ONLY=` 单跑) | 对已运行的服务 |
 | `test-cli.mjs` | **命令行 `cli/pgs.mjs`** 全部子命令 + 错误路径(约 85 条断言) | 对已运行的服务 |
 | `test-hd.mjs` | 高清预览(HD):令牌/水印/缓存/限流/异常批量访问封禁、**游客水印成品缓存**(命中/权限重校验/Key 隔离/伪造 Host/登录用户不串用/替换与删除失效)、BMP 高清预览、**静态/动态 WebP 高清预览**(多帧缩放/透明通道/帧延迟/循环次数/首帧水印/旧缓存升级/截断动图首帧抢救与安全降级,约 92 条断言) | 对已运行的服务,需要 `DATA_DIR` 与 `SESSION_SECRET`;水印成品缓存要求服务配置 `ALLOWED_HOSTS` 或 `PUBLIC_BASE_URL`(matrix/docker 脚本已配置,未配置时相关断言降级为校验「不缓存」);水印成品是**异步落盘**,凡涉及「磁盘成品数量」的断言一律用收敛后计数(连续两次统计一致才算稳定),避免慢机器/高负载下误报 |
 | `test-media.mjs` | 媒体内存治理:`/status` 观测字段、超像素上限 → `[LIMIT]`、自动清理绝不删 `[LIMIT]` 原文件、重处理幂等、预算归零 | 服务须以 `MEDIA_MAX_INPUT_MP=10` 启动(matrix/docker 脚本自动处理) |
@@ -21,7 +21,7 @@
 | `check-range.mjs` | **线上 Range 链路诊断**(零依赖,对已部署站点运行,不进 CI):以浏览器 `<video>` 的请求头探测 `Range: bytes=0-` / 拖动 Range / `HEAD`+Range / `If-None-Match`→304,只读响应头不下载视频;`--origin-ip <IP>` 同时绕过 CDN 直连源站,自动给出结论:**哪一层(CDN / VPS 反代 / 应用)吞了 Range**。用法见脚本头注释与 README「首次用域名反代」 | 需要管理员账号(Basic);首次请求某 MP4 会触发 Fast Start 派生生成;退出码 0 通过 / 1 探测失败 / 2 参数或网络错误 |
 | `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`package.json` ↔ lock ↔ `project.md`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
 | `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号 ↔ `PGS_TAG`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
-| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`) | Node ≥ 22.6;不需要构建 |
+| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`)、视频播放方案规划(MKV+HEVC10、H.264 High10、AC-3 音轨、WebM、无元数据、无 ffmpeg 等分类与降级阶梯,`playback-plan.test.mjs`) | Node ≥ 22.6;不需要构建 |
 | `bench/` | **内存/耗时基准**:`bench-memory`(sharp 解码本身)、`bench-hd`(HD 水印/成品缓存)、`bench-queue`(队列分池/大小图混合/HEIC 混合)、`bench-scan`(挂载目录扫描),详见 `bench/README.md` | 不需要 root/联网/DB;`bench-hd`/`bench-queue` 需先 `npm run build` |
 | `cleanup-image-versions.py` | 清理 GHCR 旧镜像(CI 用) | 与测试无关 |
 

@@ -7,6 +7,7 @@ import { config } from "./config";
 import { ApiError, E } from "./http";
 import { verifyKey } from "./keys";
 import { derivedPath, type Variant } from "./media/derive";
+import { resolveCompatFile, type CompatKind } from "./media/compat";
 import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf, type ResolvedVideoSource } from "./media/faststart";
 import { clampOpenRange, isOpenEndedRange, parseByteRange, shouldHonorRange } from "./media/mp4";
 import { noteStreamRequest } from "./media/playback";
@@ -184,7 +185,7 @@ interface FileRow {
   filename: string;
 }
 
-async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFastStart = false) {
+async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFastStart = false, compat?: CompatKind) {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
   if (!info) {
@@ -194,7 +195,25 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
 
   // 网页视频在线播放(/media/:id/stream)自动使用 MP4 Fast Start 派生文件(moov 位于 mdat 前);
   // 原文件接口(/f/:id?key= 与 /media/:id/file)始终返回未经修改的原始文件字节
-  let resolved: ResolvedVideoSource =
+  let resolved: ResolvedVideoSource;
+  if (row.kind === "video" && useFastStart && compat) {
+    // 兼容播放(?v=remux|h264):浏览器无法直接解码的视频已被后台转成 MP4 派生文件;未就绪返回 409,客户端按 /playback 状态轮询
+    const hit = await resolveCompatFile(row, info, compat);
+    if (!hit) {
+      throw new ApiError(409, "compat_not_ready", "兼容播放格式尚未生成,请先通过 /media/:id/playback?prepare=1 准备", { "retry-after": "3", "cache-control": "no-store" });
+    }
+    resolved = {
+      kind: "derived",
+      filePath: hit.entry.file,
+      size: hit.entry.size,
+      mtimeMs: hit.entry.createdAt,
+      ver: hit.ver,
+      fastStart: compat === "remux" ? "compat-remux" : "compat-h264",
+      moovEnd: hit.entry.moovEnd,
+      tag: compat === "remux" ? "c-remux" : "c-h264",
+    };
+  } else
+    resolved =
     row.kind === "video" && useFastStart
       ? await resolveVideoPlaybackSource(row, info)
       : {
@@ -208,7 +227,7 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
   // 播放源一致性:浏览器已按「原文件」解析了 moov 并带 If-Range: "<id>-orig-…" 续传时,即使后台派生文件/修补结果刚好就绪,
   // 本次仍继续用原文件响应 206(原文件始终可用),避免 ETag 不匹配退化成 200 全量下载,
   // 也避免在同一次 <video> 会话中途混用原文件与派生文件的 stco 偏移。
-  if (row.kind === "video" && useFastStart && resolved.kind !== "original") {
+  if (row.kind === "video" && useFastStart && !compat && resolved.kind !== "original") {
     const ir = req.headers.get("if-range")?.trim();
     if (ir && ir === `"${row.id}-orig-${resolved.ver}-${info.size}"`) {
       resolved = {
@@ -224,13 +243,13 @@ async function serveOriginal(req: Request, row: FileRow, attach: boolean, useFas
 
   const totalSize = resolved.size;
   const mtimeMs = resolved.mtimeMs;
-  const etag = `"${row.id}-${resolved.kind === "derived" ? "fs" : resolved.kind === "patched" ? "mp" : "orig"}-${resolved.ver}-${totalSize}"`;
+  const etag = `"${row.id}-${resolved.tag ?? (resolved.kind === "derived" ? "fs" : resolved.kind === "patched" ? "mp" : "orig")}-${resolved.ver}-${totalSize}"`;
   const lastModified = new Date(Math.floor(mtimeMs / 1000) * 1000).toUTCString();
 
   const headers: Record<string, string> = {
     "content-type": resolved.kind === "derived" ? "video/mp4" : row.mime,
     "accept-ranges": "bytes",
-    "content-disposition": cd(row.filename, attach),
+    "content-disposition": cd(compat ? row.filename.replace(/\.[^.]+$/, "") + ".mp4" : row.filename, attach),
     // 在线播放流允许浏览器私有缓存(启用 HTTP 206 稀疏范围缓存,来回拖动进度条不重复下载;共享 CDN 不得缓存);
     // 原文件接口(/f、/file)保持 no-store。no-transform 禁止中间代理压缩或改写字节流,保证 Range 与字节 1:1 对应
     "cache-control": useFastStart ? "private, max-age=3600, no-transform" : "private, no-store, no-transform",
@@ -376,7 +395,9 @@ export async function serveMedia(
   }
   // stream
   if (row.kind !== "video") throw E.badRequest("仅视频支持在线播放接口");
-  if (keyOk || privileged) return serveOriginal(req, row, false, true);
-  if (verifyStreamToken(url.searchParams.get("t"), id) && looksLikeMediaElement(req)) return serveOriginal(req, row, false, true);
+  const v = url.searchParams.get("v");
+  const compat: CompatKind | undefined = v === "remux" || v === "h264" ? v : undefined;
+  if (keyOk || privileged) return serveOriginal(req, row, false, true, compat);
+  if (verifyStreamToken(url.searchParams.get("t"), id) && looksLikeMediaElement(req)) return serveOriginal(req, row, false, true, compat);
   throw new ApiError(403, "stream_forbidden", "视频仅支持在页面内播放;下载原视频需要下载密钥");
 }

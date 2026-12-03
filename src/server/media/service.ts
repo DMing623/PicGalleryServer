@@ -5,6 +5,7 @@ import { media } from "@/db/schema";
 import { can, issueStreamToken, type AuthUser } from "../auth";
 import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
 import { config } from "../config";
+import { describePlayback } from "./compat";
 import { E } from "../http";
 import { enqueue } from "../queue";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
@@ -220,6 +221,8 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
       markdown: row.kind === "video" ? `[${row.filename}](${fileUrl}?key=<KEY>)` : `![${row.filename}](${fileUrl})`,
     },
     streamUrl: row.kind === "video" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}` : null,
+    // 浏览器能否直接播放、降级阶梯与 canPlayType 探测串(见 lib/playback-plan.ts);非视频为 null
+    playback: row.kind === "video" ? await describePlayback(row) : null,
   };
 }
 

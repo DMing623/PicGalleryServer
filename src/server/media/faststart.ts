@@ -56,7 +56,7 @@ export interface FastStartTaskState {
   updatedAt: number;
 }
 
-export type FastStartMode = "hit" | "miss" | "coalesced" | "native" | "patched" | "fallback" | "not-mp4";
+export type FastStartMode = "hit" | "miss" | "coalesced" | "native" | "patched" | "fallback" | "not-mp4" | "compat-remux" | "compat-h264";
 
 /** patched 模式:修补后的 moov(与原 moov 等长,位于原文件 [offset, offset+size)) */
 export interface PatchedMoov {
@@ -77,6 +77,8 @@ export interface ResolvedVideoSource {
   fastStart: FastStartMode;
   /** moov 结束偏移(已知时):在线播放按它扩展首段开放式 Range 窗口 */
   moovEnd?: number;
+  /** ETag 类型标记(缺省按 kind 推导);兼容播放派生用 `c-remux` / `c-h264`,避免与 Fast Start 派生的 ETag 混淆 */
+  tag?: string;
 }
 
 interface InternalOutcome {
@@ -167,6 +169,22 @@ function effectiveMaxBytes(): number {
   return Math.min(VIDEO_CACHE_MAX_BYTES, Math.max(64 * 1024 * 1024, config.hd.cacheMaxBytes * 2));
 }
 
+/** 视频派生缓存容量上限(Fast Start 与兼容播放 compat.ts 各自独立计容,上限相同) */
+export function videoCacheMaxBytes(): number {
+  return effectiveMaxBytes();
+}
+
+/**
+ * 失效钩子:compat.ts 等同目录的其它派生缓存在此登记,原视频删除/替换/重处理时同步终止任务并清内存索引。
+ * 挂在 globalThis 上,避免 Next 把本模块打进多个 chunk 后各持一份钩子表。
+ */
+type InvalidateHook = (id: string) => void | Promise<void>;
+const gh = globalThis as typeof globalThis & { __pgsVideoInvalidateHooks?: Set<InvalidateHook> };
+const invalidateHooks = (gh.__pgsVideoInvalidateHooks ??= new Set());
+export function onVideoInvalidate(fn: InvalidateHook): void {
+  invalidateHooks.add(fn);
+}
+
 async function unlinkQuiet(file: string) {
   await fs.unlink(file).catch(() => undefined);
 }
@@ -197,6 +215,10 @@ export function videoVersionOf(row: VideoRowRef, stat: { size: number; mtimeMs: 
 }
 
 /** 首次使用时扫描 DATA_DIR/cache/video 重建索引,并清除遗留的 .tmp 文件 */
+export function ensureVideoCacheReady(): Promise<void> {
+  return ensureVideoIndex();
+}
+
 function ensureVideoIndex(): Promise<void> {
   if (!st.loaded) {
     st.loaded = (async () => {
@@ -759,6 +781,13 @@ export async function resolveVideoPlaybackSource(
 /** 原视频删除 / 替换 / 重处理时调用:立即清除该视频的所有 Fast Start 派生缓存与任务状态 */
 export async function invalidateVideoCache(id: string): Promise<void> {
   if (!ID_RE.test(id)) return;
+  for (const hook of invalidateHooks) {
+    try {
+      await hook(id);
+    } catch {
+      /* 钩子失败不影响主流程 */
+    }
+  }
   st.gen.set(id, genOfVideo(id) + 1);
   if (st.gen.size > 5000) st.gen.clear();
   for (const k of [...st.native.keys()]) if (k.startsWith(`${id}.`)) st.native.delete(k);

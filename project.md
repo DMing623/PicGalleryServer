@@ -91,6 +91,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
 | `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
+| `__pgsVideoCompat` | `server/media/compat.ts` | 兼容播放派生缓存索引、进行中/排队任务 `jobs`(含 ffmpeg 子进程句柄与进度)、失败退避表 `failed`、统计 | 重启后索引按目录重扫重建;进行中的转码随进程丢失(临时文件下次启动清理),需客户端重新触发;多实例会重复转码 |
 | `__pgsPlayback` | `server/media/playback.ts` | stream 请求总数、媒体元素请求数、缺 Range 次数与最近时间、告警限频时间戳 | 重启清零;仅观测,不影响响应 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
@@ -122,7 +123,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -133,6 +134,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.webp          HD 无水印基图缓存(LRU+TTL,可随时删除)
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.<wmFp8>.webp     游客水印成品缓存(与基图同目录,以 `.<wmFp8>` 后缀区分)(与基图共享容量上限与失效代数)
 │   ├─ cache/video/<id前2位>/<id>.<ver12>.faststart.mp4   MP4 Fast Start 无损重封装派生缓存(moov 前置,LRU+TTL 管理)
+│   ├─ cache/video/<id前2位>/<id>.<ver12>.compat-remux|h264.mp4   兼容播放派生缓存(无损转封装 / H.264 转码;与 Fast Start 缓存各自计容,按最近访问 LRU+TTL)
 │   ├─ cache/fontconfig/              Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存写权限)
 │   ├─ branding/icon                  自定义站点图标
 │   ├─ logs/security.log(.1)          HD 安全事件(JSON Lines,>5MB 轮转一次)
@@ -149,6 +151,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
+   │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
    │   └─ meta-labels.ts              元数据字段中文标签表(决定 UI 显示哪些字段)
    ├─ server/                         **全部服务端逻辑**(详见 §6)
@@ -190,6 +193,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ playback.ts             视频播放链路自检:统计「浏览器 <video> 的 stream 请求缺 Range」(反代/CDN 吞 Range),供响应头 `x-pgs-range`、限频告警与 `/status.playback`
    │   │   ├─ moovpatch.ts            moov 原地无损规范化纯函数(ctts v1 负偏移 → v0 + edts/elst、移除 cslg/iods,输出与输入等长,可单测)
    │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退;非标容器(Twitter-vork muxer)的 patched 模式
+   │   │   ├─ compat.ts               视频兼容播放(浏览器解不了的视频:MKV/HEVC 10-bit/DivX/AC-3 等):后台 FFmpeg 无损 remux 或 H.264 转码为 MP4 派生缓存(cache/video/…compat-<kind>.mp4)、进度/状态查询、describePlayback() 生成详情里的 playback 方案
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
    │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
@@ -224,6 +228,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ Gallery.tsx                 固定列等宽瀑布流 + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、元数据侧栏、删除/重处理
+       ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
@@ -398,6 +403,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
 - `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
 - `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
+- `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url`。
 - `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
 - `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`、`reprocessFailed`、`baseUrl`、`hostTrusted`。
@@ -414,6 +420,13 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - **开放式 Range 裁剪与拉模式背压(仅 `stream`)**:浏览器 `<video>` 的 `Range: bytes=start-` 由 `media/mp4.ts#clampOpenRange` 裁成有界窗口——起播(`start=0`)取 `max(4MiB, moovEnd+512KiB)`(`moovEnd` 来自 patched/派生/原文件的布局登记,未知取 16MiB,保证单次请求拿到完整 moov 与首块音视频),Seek/续读(`start>0`)钳制为 4MiB(`SEEK_CHUNK_BYTES`),`bytes=a-b` 与 `bytes=-N` 严格按请求返回,`/f`、`/file` 原文件下载不裁剪;浏览器消费完一个窗口会自动续发下一段 Range,拖动/Scrubbing 时每条请求最多多传一个窗口。`toWeb()` 为拉模式:源流先 `pause()`,`pull()` 才 `resume()`,队列满即暂停,文件读取水位 64KB。
   - **播放源一致性与缓存保护**:① `If-Range: "<id>-orig-…"` 续传时,即使派生文件/patched 刚就绪,本次仍用原文件响应 206(同一次 `<video>` 会话不混用 `stco` 偏移,也不因 ETag 不匹配退化成 200 全量);② `evictVideoCache(keepKey)` 淘汰时跳过刚生成的条目,且源文件大于缓存容量上限时不生成派生副本(非标容器回退 patched,其余回退原文件),杜绝"刚生成即自删 → `ENOENT` 500";③ 所有 `ffmpeg`/`ffprobe` 子进程通过 `config.ts#childEnv()` 清空 `LD_PRELOAD`(容器为 Node/sharp 预加载的 jemalloc 不注入外部二进制);④ `/status` 的 `tools.ffmpeg|ffprobe` 由 `media/metadata.ts#probeTools()` 提供(缓存 60s、超时 15s、失败重试一次,`ready.ts` 启动时预热)。
   - **Range 被上游吞掉的自检**:浏览器 `<video>/<audio>`(`Sec-Fetch-Dest: video|audio`)的 GET 一定带 `Range`(Chrome/Firefox `bytes=0-`,Safari `bytes=0-1`)。`media/mp4.ts#isMediaElementMissingRange` 判定「媒体元素请求却无 Range」,`media/playback.ts#noteStreamRequest` 计数并(限频 10 分钟一次)`console.warn`,该响应加头 `x-pgs-range: missing`;`/status.playback.rangeVerdict` 为 `ok|range-stripped|unknown`(最近 30 分钟出现过缺 Range 即 `range-stripped`)。**排查方法**:`node scripts/check-range.mjs <站点URL> --origin-ip <源站IP>` 对比公网域名与源站直连,谁先返回 200 谁就是吞 Range 的层(经验:带正确 ETag 的 `If-None-Match` 也得不到 304 ⇒ 反代整站剥离了条件/Range 头,典型是 Nginx `proxy_cache`;宝塔 `/www/server/nginx/conf/proxy.conf` 在 http 级默认 `proxy_cache cache_one`,面板里缓存开关显示关闭也不会覆盖,站点须显式 `proxy_cache off;`)。
+  - **视频兼容播放(浏览器解不了的视频,v1.5.5)**:`<video>` 能否出画面取决于「容器 + 视频编码 + 像素格式 + 音频编码」,而非扩展名。典型故障:**MKV + HEVC Main10(10-bit)+ AAC**——ffprobe 元数据正常、音频能解码、进度条照常走,但没有视频解码器,画面只剩封面图且**不触发 `error` 事件**。处理链路:
+    1. **规划**(`lib/playback-plan.ts#planPlayback`,纯函数,有单测):依据 `meta.video`(`videoCodec`/`pixelFormat`/`audioCodec`)+ 扩展名/MIME 给出降级阶梯 `ladder`(`direct` 原文件 → `remux` 无损转封装为 MP4 → `h264` 转 H.264 8-bit+AAC)与每级的 `canPlayType` 探测串 `checks`。MP4/MOV/M4V/WebM + 常见编码走 `direct`;MKV/AVI/TS 等容器走 `remux`;H.264 10-bit/4:2:2、MPEG-4 ASP、WMV、ProRes、HEVC RExt、MKV 内 VP8 等浏览器普遍没有解码器 → 只给 `h264`;音频是 AC-3/E-AC-3/DTS/TrueHD/PCM 等 → 即使是 MP4 也不 `direct`,走 `remux`(音频转 AAC)。HEVC/VP9/AV1 属「看浏览器」:`checks` 里带探测串,由浏览器决定是否跳过该级。元数据缺失时按容器猜,保证总有兜底。
+    2. **详情接口**返回 `playback{ladder,checks,reasons,compat,videoCodec,audioCodec,bitDepth,…}`;`compat=false`(无 ffmpeg 或 `VIDEO_TRANSCODE=false`)时阶梯只剩 `direct`。
+    3. **兼容格式生成**(`media/compat.ts`,后台异步,不阻塞请求):`GET /media/:id/playback?variant=remux|h264&prepare=1` 启动并返回 `{status,progress,error,url}`,浏览器轮询;`remux` = `-c copy`(HEVC 加 `-tag:v hvc1`,音频 AAC/MP3 直通否则转 AAC);`h264` = libx264 `veryfast` CRF 23 High 8-bit yuv420p、最高 1080p、音频 AAC 立体声、HDR(PQ/HLG)先尝试色调映射到 SDR(ffmpeg 无 zscale 时自动退回普通转换)、ffmpeg 以较低优先级运行并带「无进度 180s 强杀」看门狗,进度来自 `-progress`。H.264 转码受独立并发门 `VIDEO_TRANSCODE_CONCURRENCY`(默认 1)限制,排队/运行任务总数 ≤32;同 `(id,ver,kind)` 合并;失败按 5s×2ⁿ 退避(上限 60s),`prepare` 在退避期内只返回失败原因。
+    4. **播放**:`/media/:id/stream.mp4?t=…&v=remux|h264` 输出派生 MP4(同样走 Range/ETag/开放式 Range 裁剪,响应头 `x-pgs-faststart: compat-remux|compat-h264`,ETag 前缀 `c-remux`/`c-h264`);未就绪返回 `409 compat_not_ready`(带 `Retry-After`)。原文件始终只读、字节不变。
+    5. **浏览器侧**(`components/useVideoPlayback.ts`):按 `canPlayType` 选阶梯起点;兼容格式准备期间展示进度;运行时三重兜底——`loadedmetadata` 后 `videoWidth===0`(只有音频轨可用)、播放 >1s 但 `getVideoPlaybackQuality().totalVideoFrames===0`、`MediaError` 3/4——自动沿阶梯降级到下一级;网络类错误(2)与最后一级仍失败才报错并允许重试。**新增格式时只需改 `planPlayback`,前端与服务端自动适配。**
+    6. **缓存**:派生文件与 Fast Start 派生同目录同版本号 `ver`,与其各自独立计容(上限相同,见 §10.2),按**最近访问**做 LRU 与 TTL(`HD_CACHE_TTL_DAYS`);原视频删除/替换/重处理由 `invalidateVideoCache` 钩子终止进行中的转码并清理。`/status.videoCompat` 暴露文件数/体积/运行与排队数/统计。
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
 
@@ -613,6 +626,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null)}` | 改备注(只存库,不写原文件)/ 移动相册(ext 文件会真正搬移) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
 | POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}` |
+| GET `/media/:id/playback` | public(与详情同样的可见性) | `variant=remux\|h264`(必填)、`prepare=1`(不存在时启动后台任务) | **视频兼容播放状态**(MKV/HEVC 10-bit 等浏览器无法直接解码的视频,见 §6.10):`{variant,status:idle\|queued\|running\|ready\|failed\|disabled,progress(0..1),error,url}`,`ready` 时 `url` 为可直接播放的 `stream.mp4?…&v=<variant>` 地址;`disabled` = 无 ffmpeg 或 `VIDEO_TRANSCODE=false` |
 | POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据 |
 | POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending` |
 | POST `/system/regenerate-derived` | media.edit | — | 把全部 `status=ready` 的记录重新入队,重新生成派生图与元数据(不改状态,生成完成前仍显示旧图);大库会长时间占满队列,慎用(CLI:`pgs regenerate-derived`) |
@@ -630,7 +644,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | GET `/media/:id/preview` | 预览图 webp(`PREVIEW_WIDTH`) |
 | GET `/media/:id/file` 与 **`/f/:id[.ext]`** | 无密钥→预览图/封面;`?key=<密钥>`→原文件;`&dl=1`→attachment |
 | GET `/media/:id/stream` | 视频播放(Range) |
-| GET `/media/:id/stream.mp4` | 同上的带 `.mp4` 后缀别名;`streamUrl` 使用它,使 Cloudflare 等 CDN 对其启用 Range 透传 |
+| GET `/media/:id/stream.mp4` | 同上的带 `.mp4` 后缀别名;`streamUrl` 使用它,使 Cloudflare 等 CDN 对其启用 Range 透传。可加 `&v=remux\|h264` 取兼容格式派生 MP4(须先经 `/playback?prepare=1` 生成,否则 `409 compat_not_ready`) |
 
 ### 8.5 下载密钥
 
@@ -737,6 +751,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `DATA_DIR` | `./data` | 数据目录 |
 | `THUMB_CONCURRENCY` | `min(4,CPU)` | 图片处理并发(1-128) |
 | `VIDEO_CONCURRENCY` / `HEIC_CONCURRENCY` | 2 / 1 | 视频与 HEIC 解码单独限流 |
+| `VIDEO_TRANSCODE` | true | 视频兼容播放总开关:浏览器无法直接解码的视频(MKV、HEVC 10-bit、DivX、AC-3 音轨等)由服务端 remux/转码为 H.264+AAC 的 MP4 缓存;`false` 则这类视频只能原样输出(需要 ffmpeg/ffprobe) |
+| `VIDEO_TRANSCODE_CONCURRENCY` | 1 | 同时进行的 H.264 转码任务数(1-4;CPU 密集,小机器不要调大) |
 | `SHARP_CONCURRENCY` | 2 | 每个 sharp 任务的 libvips 线程数(1-16;1C1G 低内存机器建议设 1) |
 | `MEDIA_MAX_INPUT_MP` | 268 | 派生图允许的最大输入百万像素(1-2000;超出以 `[LIMIT]` 拒绝,绝不被 `corrupt.ts` 误删原文件) |
 | `MEDIA_BUDGET_MB` | 自动推导 | 媒体处理软内存预算(MB,0-65536;默认按 `(limit×0.85 − baseRss)×0.7` 钳制在 256~2048;`0` 关闭预算约束) |
@@ -800,6 +816,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
 | 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动态 WebP 最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
 | 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
+| 视频兼容播放(转码)参数 | H.264 `veryfast` CRF 23 High yuv420p、最高 1080p、AAC 160k 立体声;缓存容量上限同 Fast Start(与其各自独立计容);排队/运行任务 ≤32;无进度 180s 强杀、单任务 ≤6h;ffmpeg 子进程 nice 10;失败退避 5s×2ⁿ(≤60s) | `media/compat.ts` | — |
 | 非标容器(需 moov 规范化)处理 | ≤128MB 优先 FFmpeg 重封装(失败回退 patched),>128MB 只做 moov 原地规范化(patched,零拷贝);moov >32MB 不处理;修补后 moov 内存缓冲总预算 64MB | `media/faststart.ts` | — |
 | 在线播放开放式 Range 窗口 | 起播 `max(4MiB, moovEnd+512KiB)`(moovEnd 未知 16MiB);Seek 4MiB;文件读取流水位 64KB | `media/mp4.ts`、`files.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
@@ -848,6 +865,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 增加元数据字段 | `media/metadata.ts`(提取)+ `lib/meta-labels.ts`(显示);搜索文本在 `buildSearchText` |
 | 支持新的 AI 工具参数格式 | `media/ai.ts#detectAi` |
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
+| 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |
 | 改原文件/视频保护策略 | `server/files.ts#serveMedia` 与 `server/keys.ts` |
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |
 | 改扫描熔断阈值 / 软删除宽限期 | `SCAN_PRUNE_MAX_RATIO`、`SCAN_PRUNE_MIN_COUNT`;宽限期在 `albums.ts#MISSING_GRACE_MS` |

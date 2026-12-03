@@ -134,6 +134,13 @@ export const config = {
   /** 分池并发:视频(ffmpeg)与 HEIC 解码单独限流 */
   videoConcurrency: int("VIDEO_CONCURRENCY", 2, 1, 32),
   heicConcurrency: int("HEIC_CONCURRENCY", 1, 1, 16),
+  /**
+   * 视频兼容播放(media/compat.ts):浏览器无法直接解码的视频(MKV 容器、HEVC 10-bit、DivX、AC-3 音轨等)
+   * 由服务端无损重封装(remux)或转码为 H.264+AAC 的 MP4 派生缓存。关闭后这类视频只能原样输出。
+   */
+  videoTranscode: flag("VIDEO_TRANSCODE", true),
+  /** 同时进行的 H.264 转码任务数(CPU 密集;默认 1,小机器不要调大) */
+  videoTranscodeConcurrency: int("VIDEO_TRANSCODE_CONCURRENCY", 1, 1, 4),
   /** 媒体处理(缩略图/预览图/HD/水印)的内存治理 */
   media: {
     /** libvips 每个任务内部的线程数(低内存机器设 1);总并行度由队列控制 */

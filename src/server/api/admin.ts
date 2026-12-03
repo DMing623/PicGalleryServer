@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import { hdCacheInfo } from "../hd/cache";
+import { compatInfo } from "../media/compat";
 import { videoCacheInfo } from "../media/faststart";
 import { playbackInfo } from "../media/playback";
 import fs from "node:fs/promises";
@@ -188,6 +189,7 @@ route("GET", "/status", "status", async () => {
     queue: { ...queueStats(), gates: gateStats() },
     hd: await hdCacheInfo(),
     videoCache: await videoCacheInfo(),
+    videoCompat: await compatInfo(),
     playback: playbackInfo(),
     tools: { ffmpeg: ffCache.ffmpeg, ffprobe: ffCache.ffprobe, s3: s3Available() },
     memory: rt.memory,

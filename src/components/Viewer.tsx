@@ -9,6 +9,7 @@ import { useDialog } from "./DialogProvider";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
 import { useHd } from "./useHd";
+import { useVideoPlayback, variantLabel, type PlaybackInfo } from "./useVideoPlayback";
 
 interface Detail extends MediaItem {
   note: string;
@@ -23,6 +24,7 @@ interface Detail extends MediaItem {
   breadcrumbs: Array<{ code: string; name: string }>;
   links: { file: string; thumb: string; preview: string; originalTemplate: string; html: string; markdown: string };
   streamUrl: string | null;
+  playback?: PlaybackInfo | null;
   takenAt: string | null;
 }
 
@@ -393,10 +395,8 @@ export default function Viewer({
   const [full, setFull] = useState(false);
   const hd = useHd(items, index);
 
-  // 播放地址按视频固定:详情重新加载(保存备注、跨整点令牌更新)不会改变正在播放的 src,避免卸载重建 <video>
-  const [videoSrc, setVideoSrc] = useState<{ id: string; url: string } | null>(null);
-  const [videoErr, setVideoErr] = useState(false);
-  const [videoNonce, setVideoNonce] = useState(0);
+  // 视频播放控制器:按浏览器能力选择 原文件 / 无损转封装 / H.264 转码,并在无画面时自动降级(见 useVideoPlayback.ts)
+  const vp = useVideoPlayback(cur.id, d?.streamUrl, d?.playback);
 
   const load = useCallback(async (bypassCache = false) => {
     const targetId = cur.id;
@@ -431,33 +431,8 @@ export default function Viewer({
     setD(cached ?? null);
     if (cached) setNote(cached.note);
     setEditing(false);
-    setVideoErr(false);
     void load();
   }, [cur.id, load]);
-
-  useEffect(() => {
-    if (!d?.streamUrl) return;
-    const url = d.streamUrl;
-    setVideoSrc((prev) => (prev && prev.id === d.id ? prev : { id: d.id, url }));
-  }, [d?.id, d?.streamUrl]);
-  const streamSrc = videoSrc && videoSrc.id === cur.id ? videoSrc.url : null;
-
-  // 播放失败(网络中断 / 令牌过期 / 解码错误)后重新获取详情,换取新的播放地址并重载 <video>
-  const retryVideo = useCallback(async () => {
-    setVideoErr(false);
-    try {
-      const x = await api<Detail>(`/media/${cur.id}`);
-      detailCache.current.set(cur.id, x);
-      setD(x);
-      if (x.streamUrl) {
-        // 追加 r 参数避开可能被缓存的失败响应(服务端忽略未知查询参数)
-        setVideoSrc({ id: x.id, url: `${x.streamUrl}${x.streamUrl.includes("?") ? "&" : "?"}r=${Date.now()}` });
-        setVideoNonce((n) => n + 1);
-      }
-    } catch {
-      setVideoErr(true);
-    }
-  }, [cur.id]);
 
   // 切换视频或关闭查看器时主动释放浏览器底层媒体网络缓冲流,避免遗留后台下载任务
   useEffect(() => {
@@ -472,7 +447,7 @@ export default function Viewer({
         /* ignore */
       }
     };
-  }, [cur.id, streamSrc, videoNonce]);
+  }, [cur.id, vp.src, vp.nonce]);
 
   // 处理中则轮询详情,以便尽快显示元数据
   useEffect(() => {
@@ -570,13 +545,15 @@ export default function Viewer({
         <div className="relative min-h-0 min-w-0 flex-1">
           {isVideo ? (
             <div className="absolute inset-0 flex items-center justify-center p-2 pt-14">
-              {streamSrc ? (
+              {vp.src ? (
                 <video
                   ref={videoRef}
-                  key={`${cur.id}:${videoNonce}`}
-                  src={streamSrc}
-                  onError={() => setVideoErr(true)}
-                  onLoadedData={() => setVideoErr(false)}
+                  key={`${cur.id}:${vp.nonce}`}
+                  src={vp.src}
+                  onError={vp.handlers.onError}
+                  onLoadedMetadata={vp.handlers.onLoadedMetadata}
+                  onLoadedData={vp.handlers.onLoadedData}
+                  onTimeUpdate={vp.handlers.onTimeUpdate}
                   poster={cur.previewUrl}
                   preload="metadata"
                   controls
@@ -590,16 +567,40 @@ export default function Viewer({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={cur.previewUrl} alt="" className="max-h-full max-w-full opacity-60" />
               )}
-              {videoErr && (
+              {vp.preparing && (
+                <div
+                  role="status"
+                  className="absolute inset-x-0 bottom-24 mx-auto flex w-fit max-w-[90%] flex-col gap-2 rounded-lg px-4 py-3 text-sm"
+                  style={{ background: "rgba(0,0,0,.75)" }}
+                >
+                  <span>
+                    {vp.preparing.status === "queued" ? "排队等待转换" : "正在转换"}为浏览器可播放的格式({variantLabel(vp.preparing.variant)})
+                    {vp.preparing.progress !== null && vp.preparing.status === "running" ? ` ${Math.round(vp.preparing.progress * 100)}%` : "…"}
+                  </span>
+                  <span className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
+                    <span
+                      className="block h-full rounded-full bg-white/80 transition-[width] duration-700"
+                      style={{ width: `${Math.max(4, Math.round((vp.preparing.progress ?? 0) * 100))}%` }}
+                    />
+                  </span>
+                  <span className="text-xs text-white/60">首次需要转换,完成后会缓存,下次可直接播放</span>
+                </div>
+              )}
+              {vp.notice && !vp.preparing && !vp.error && (
+                <div className="pointer-events-none absolute inset-x-0 top-14 mx-auto w-fit max-w-[90%] rounded-md px-3 py-1 text-xs text-white/80" style={{ background: "rgba(0,0,0,.55)" }}>
+                  {vp.notice}
+                </div>
+              )}
+              {vp.error && (
                 <div
                   role="alert"
                   className="absolute inset-x-0 bottom-24 mx-auto flex w-fit max-w-[90%] items-center gap-3 rounded-lg px-4 py-2 text-sm"
                   style={{ background: "rgba(0,0,0,.75)" }}
                 >
-                  <span>视频加载失败(网络中断、播放链接过期或浏览器无法解码)</span>
+                  <span>{vp.error}</span>
                   <button
                     type="button"
-                    onClick={() => void retryVideo()}
+                    onClick={() => void vp.retry()}
                     className="shrink-0 rounded-md bg-white/20 px-3 py-1 hover:bg-white/30"
                   >
                     重试加载

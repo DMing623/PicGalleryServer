@@ -22,6 +22,7 @@
 - **完整 API 与命令行**:所有操作都能通过 HTTP API 或命令行完成。
 
 * **高清预览与防盗图**:点击图片按屏幕分辨率加载无元数据的高清 WebP(最大 2560px,按需生成 + LRU 临时缓存;动态 WebP 保留多帧动画、帧延迟、循环次数与透明通道,并在首帧合成水印,超限或异常动图自动安全降级为首帧静态预览),支持滚轮/双击/双指缩放;视频在线播放支持完整 HTTP Range(`206`/`416`/`HEAD`/`If-Range`)与 MP4 Fast Start(`moov` 前置无损重封装缓存,首屏秒开与任意拖动);服务端合成来源水印(`Source: {域名} · github.com/DMing623/PicGalleryServer`,登录用户另有动态标识),短期令牌 + 独立限流 + 异常检测,不影响原图下载密钥体系。配置见 `.env.example` 的 `HD_*`。
+* **视频兼容播放**:浏览器解不了的视频(典型:MKV 容器 + HEVC 10-bit,表现为「只有封面、进度条在走」;还有 H.264 High10、DivX/Xvid、WMV、AC-3/DTS 音轨等)会按「原文件 → 无损转封装 MP4 → H.264 转码」逐级自动适配:浏览器按自身解码能力选起点,运行时发现无画面会自动降级;转换在后台进行并显示进度,结果缓存到 `DATA_DIR/cache/video/`(原文件不会被修改)。需要容器内有 ffmpeg;可用 `VIDEO_TRANSCODE=false` 关闭,`VIDEO_TRANSCODE_CONCURRENCY` 控制同时转码数(默认 1,转码是 CPU 密集型任务)。
 * **站点通知**:顶部栏铃铛(有未读时右上角小红点)打开覆盖式通知面板,背后相册自动虚化;面板顶部「一键已读」,下方长条显示未读数并可下拉选择日期(有未读的日期会轻微闪烁变色),同一天多条通知以时间折叠展示。通知内容支持 **Markdown**,由管理者及以上在 设置 → 通知发布 里撰写(带实时预览)。默认展示安全隐私协议(默认已读,无需再次同意)。
 * **时区可配置**:设置 → 系统状态 里可切换站点时区(默认 `Asia/Shanghai`,容器可用 `TZ` 环境变量指定);通知发布时间与日期分组都按该时区换算,改时区后历史通知的显示时间同步变化。
 * **直链上传**:上传对话框可在「本地文件」与「直链上传」间切换;直链模式把拖拽区换成多行输入框,一行一个图片/视频 URL(可省略 `https://`),服务器下载后入库。带 SSRF 防护(拒绝内网地址)、重定向与体积限制。
@@ -327,6 +328,7 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 | `DATA_DIR` | 数据目录 |
 | `THUMB_CONCURRENCY` | 图片处理并发,默认 `min(4, CPU)` |
 | `VIDEO_CONCURRENCY` / `HEIC_CONCURRENCY` | 视频与 HEIC 解码的独立并发上限(默认 2 / 1) |
+| `VIDEO_TRANSCODE` / `VIDEO_TRANSCODE_CONCURRENCY` | 视频兼容播放开关(默认 `true`)/ 同时转码任务数(默认 1)。浏览器解不了的视频(MKV 容器、HEVC 10-bit、DivX、AC-3 音轨等)首次播放时由服务端转成 H.264+AAC 的 MP4 并缓存,转换期间显示进度 |
 | `MEDIA_BUDGET_MB` / `MEDIA_MAX_EST_MB` | 媒体处理内存预算(软,按容器内存自动推导,0 = 关闭)/ 单任务估算硬上限(超过以 `[LIMIT]` 拒绝) |
 | `MEDIA_MAX_INPUT_MP` / `SHARP_CONCURRENCY` | 派生图输入像素上限(默认 268MP,超过以 `[LIMIT]` 拒绝,不会删除原文件)/ 单个 libvips 任务的内部线程数(默认 2,低内存机器设 1) |
 | `MEDIA_PRESSURE_GUARD` | 动态内存压力保护,默认开启 |
