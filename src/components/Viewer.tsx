@@ -11,6 +11,26 @@ import MetaPanel, { type Meta } from "./MetaPanel";
 import { useHd } from "./useHd";
 import { useVideoPlayback, variantLabel, type PlaybackInfo } from "./useVideoPlayback";
 
+interface CompatRetention {
+  /** null = 跟随默认;0 = 永久 */
+  days: number | null;
+  defaultDays: number;
+  files: Array<{ variant: "remux" | "h264"; size: number; lastAccess: string; expiresAt: string | null }>;
+}
+
+/** 留存时间可选项:value 为 PATCH 的 compatRetentionDays(null = 默认,0 = 永久) */
+const RETENTION_CHOICES: Array<{ value: number | null; label: string }> = [
+  { value: 1, label: "1 天" },
+  { value: 3, label: "3 天" },
+  { value: 7, label: "7 天" },
+  { value: 14, label: "14 天" },
+  { value: 30, label: "30 天" },
+  { value: 90, label: "90 天" },
+  { value: 180, label: "180 天" },
+  { value: 365, label: "1 年" },
+  { value: 0, label: "永久" },
+];
+
 interface Detail extends MediaItem {
   note: string;
   error: string | null;
@@ -20,6 +40,9 @@ interface Detail extends MediaItem {
   storageKey: string | null;
   createdAt: string | null;
   canEdit: boolean;
+  canRename?: boolean;
+  /** 兼容格式(转码 MP4)派生缓存的留存设置;仅视频且有编辑权限时存在 */
+  compatRetention?: CompatRetention | null;
   canOriginal: boolean;
   breadcrumbs: Array<{ code: string; name: string }>;
   links: { file: string; thumb: string; preview: string; originalTemplate: string; html: string; markdown: string };
@@ -368,13 +391,15 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function Viewer({
-  items, index, setIndex, onClose, onRemoved, hasMore,
+  items, index, setIndex, onClose, onRemoved, onRenamed, hasMore,
 }: {
   items: MediaItem[];
   index: number;
   setIndex: (i: number) => void;
   onClose: () => void;
   onRemoved: (id: string) => void;
+  /** 重命名成功后通知列表同步新文件名(不整页刷新,保持详情面板打开) */
+  onRenamed?: (id: string, filename: string) => void;
   hasMore: boolean;
 }) {
   const dlg = useDialog();
@@ -390,6 +415,11 @@ export default function Viewer({
   const [panel, setPanel] = useState(false);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [renameErr, setRenameErr] = useState("");
+  const [retentionBusy, setRetentionBusy] = useState(false);
+  const [retentionMsg, setRetentionMsg] = useState("");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [full, setFull] = useState(false);
@@ -431,6 +461,9 @@ export default function Viewer({
     setD(cached ?? null);
     if (cached) setNote(cached.note);
     setEditing(false);
+    setRenaming(false);
+    setRenameErr("");
+    setRetentionMsg("");
     void load();
   }, [cur.id, load]);
 
@@ -462,7 +495,7 @@ export default function Viewer({
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = (e.target as HTMLElement)?.tagName;
-      if (t === "TEXTAREA" || t === "INPUT") return;
+      if (t === "TEXTAREA" || t === "INPUT" || t === "SELECT") return;
       if (e.key === "Escape") {
         if (panel) setPanel(false);
         else onClose();
@@ -500,6 +533,45 @@ export default function Viewer({
       setErr((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  const shownName = d?.filename ?? cur.filename;
+
+  async function saveName() {
+    if (!d) return;
+    const next = nameDraft.trim();
+    if (!next || next === d.filename) {
+      setRenaming(false);
+      return;
+    }
+    setBusy(true);
+    setRenameErr("");
+    try {
+      const x = await api<Detail>(`/media/${cur.id}`, { method: "PATCH", json: { filename: next } });
+      detailCache.current.set(cur.id, x);
+      setD(x);
+      setRenaming(false);
+      onRenamed?.(cur.id, x.filename);
+    } catch (e) {
+      setRenameErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRetention(value: number | null) {
+    setRetentionBusy(true);
+    setRetentionMsg("");
+    try {
+      const x = await api<Detail>(`/media/${cur.id}`, { method: "PATCH", json: { compatRetentionDays: value } });
+      detailCache.current.set(cur.id, x);
+      setD(x);
+      setRetentionMsg("已保存");
+    } catch (e) {
+      setRetentionMsg((e as Error).message);
+    } finally {
+      setRetentionBusy(false);
     }
   }
 
@@ -650,7 +722,7 @@ export default function Viewer({
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2 p-2" style={{ paddingTop: "calc(env(safe-area-inset-top,0px) + 8px)" }}>
             <button className={`${circle} pointer-events-auto`} onClick={onClose} aria-label="关闭">✕</button>
             <div className="pointer-events-none min-w-0 flex-1 pt-1">
-              <div className="truncate text-sm font-medium drop-shadow">{cur.filename}</div>
+              <div className="truncate text-sm font-medium drop-shadow">{shownName}</div>
               <div className="text-[11px] opacity-70 drop-shadow">{index + 1} / {items.length}{hasMore ? "+" : ""}</div>
             </div>
             <div className="pointer-events-auto flex gap-1.5">
@@ -684,7 +756,48 @@ export default function Viewer({
               <section>
                 <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--accent)" }}>基本信息</h4>
                 <dl>
-                  <InfoRow label="图片名称">{cur.filename}</InfoRow>
+                  <InfoRow label="图片名称">
+                    {renaming ? (
+                      <div className="space-y-1.5">
+                        <input
+                          className="field !py-1 text-[13px]"
+                          value={nameDraft}
+                          autoFocus
+                          maxLength={200}
+                          disabled={busy}
+                          onChange={(e) => setNameDraft(e.target.value)}
+                          onFocus={(e) => {
+                            // 默认只选中不含扩展名的部分,避免误删后缀
+                            const dot = e.currentTarget.value.lastIndexOf(".");
+                            e.currentTarget.setSelectionRange(0, dot > 0 ? dot : e.currentTarget.value.length);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") { e.preventDefault(); void saveName(); }
+                            else if (e.key === "Escape") { e.stopPropagation(); setRenaming(false); setRenameErr(""); }
+                          }}
+                        />
+                        <div className="flex gap-2">
+                          <button className="btn btn-primary !py-1 text-xs" disabled={busy} onClick={saveName}>保存</button>
+                          <button className="btn !py-1 text-xs" disabled={busy} onClick={() => { setRenaming(false); setRenameErr(""); }}>取消</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <span className="min-w-0 flex-1">{shownName}</span>
+                        {d?.canRename && (
+                          <button
+                            className="btn !px-1.5 !py-0.5 text-xs"
+                            title="重命名(扩展名保持不变)"
+                            aria-label="重命名"
+                            onClick={() => { setNameDraft(d.filename); setRenameErr(""); setRenaming(true); }}
+                          >
+                            ✎
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {renameErr && <span className="mt-0.5 block text-xs text-red-600">{renameErr}</span>}
+                  </InfoRow>
                   <InfoRow label="备注">
                     {editing ? (
                       <div className="space-y-2">
@@ -720,6 +833,43 @@ export default function Viewer({
 
               {/* 自动检测的元数据:有什么显示什么 */}
               {d && <MetaPanel meta={d.meta} kind={d.kind} />}
+
+              {/* 视频兼容格式(转码 MP4)留存时间:仅视频、服务器可转码且有编辑权限时显示 */}
+              {d?.kind === "video" && d.compatRetention && d.playback?.compat && (
+                <section className="glass rounded-2xl p-3">
+                  <h4 className="mb-1 text-sm font-semibold">兼容格式留存时间</h4>
+                  <p className="muted mb-2 text-xs">
+                    浏览器无法直接解码的视频会由服务器转成可播放的 MP4 缓存。默认在最近一次播放 {d.compatRetention.defaultDays} 天后自动删除,可在此单独设置;选「永久」则不会自动删除(删除源视频时一并清除)。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      className="field !w-auto !py-1 text-xs"
+                      value={d.compatRetention.days === null ? "default" : String(d.compatRetention.days)}
+                      disabled={retentionBusy}
+                      onChange={(e) => void saveRetention(e.target.value === "default" ? null : Number(e.target.value))}
+                      aria-label="兼容格式留存时间"
+                    >
+                      <option value="default">默认({d.compatRetention.defaultDays} 天)</option>
+                      {RETENTION_CHOICES.map((c) => (
+                        <option key={String(c.value)} value={String(c.value)}>{c.label}</option>
+                      ))}
+                    </select>
+                    {retentionBusy && <span className="muted text-xs">保存中…</span>}
+                    {!retentionBusy && retentionMsg && <span className={`text-xs ${retentionMsg === "已保存" ? "" : "text-red-600"}`} style={retentionMsg === "已保存" ? { color: "var(--accent)" } : undefined}>{retentionMsg}</span>}
+                  </div>
+                  <div className="muted mt-2 space-y-0.5 text-xs">
+                    {d.compatRetention.files.length === 0 ? (
+                      <p>当前没有已生成的兼容格式缓存;生成后将按此设置保留。</p>
+                    ) : (
+                      d.compatRetention.files.map((f) => (
+                        <p key={f.variant}>
+                          {variantLabel(f.variant)} · {bytes(f.size)} · {f.expiresAt ? `预计 ${dateTime(f.expiresAt)} 删除` : "永久保留"}
+                        </p>
+                      ))
+                    )}
+                  </div>
+                </section>
+              )}
 
               {d && (
                 <section className="glass rounded-2xl p-3">

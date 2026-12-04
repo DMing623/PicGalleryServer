@@ -440,6 +440,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
             setOpen(null);
             window.dispatchEvent(new Event("pgs:albums"));
           }}
+          onRenamed={(id, filename) => setItems((p) => p.map((x) => (x.id === id ? { ...x, filename } : x)))}
           hasMore={!!cursor}
         />
       )}

@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.5.5`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.5.6`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -227,7 +227,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ Gallery.tsx                 固定列等宽瀑布流 + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
-       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、元数据侧栏、删除/重处理
+       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
        ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
@@ -324,7 +324,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|s3|ext`) `root_path`(挂载目录,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order` `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
 
-**pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
+**pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `compat_retention_days`(视频兼容格式缓存留存天数:`NULL`=默认 `HD_CACHE_TTL_DAYS`,`0`=永久,N=最近一次播放后保留 N 天) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
 
 **pgs_blocklist**(删除黑名单):`id`(PK) `media_id`(原记录 id,仅追溯) `album_id` `album_code` `kind` `filename` `mime` `size` `storage` `storage_key` `hash` `taken_at` `sort_at` `meta` `note` `created_by` `created_at`;唯一索引 `(storage,storage_key)`、普通索引 `album_id`。记录"被排除但源文件仍在"的文件;扫描时按 `(ext, 绝对路径)` 跳过。
 
@@ -426,7 +426,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
     3. **兼容格式生成**(`media/compat.ts`,后台异步,不阻塞请求):`GET /media/:id/playback?variant=remux|h264&prepare=1` 启动并返回 `{status,progress,error,url}`,浏览器轮询;`remux` = `-c copy`(HEVC 加 `-tag:v hvc1`,音频 AAC/MP3 直通否则转 AAC);`h264` = libx264 `veryfast` CRF 23 High 8-bit yuv420p、最高 1080p、音频 AAC 立体声、HDR(PQ/HLG)先尝试色调映射到 SDR(ffmpeg 无 zscale 时自动退回普通转换)、ffmpeg 以较低优先级运行并带「无进度 180s 强杀」看门狗,进度来自 `-progress`。H.264 转码受独立并发门 `VIDEO_TRANSCODE_CONCURRENCY`(默认 1)限制,排队/运行任务总数 ≤32;同 `(id,ver,kind)` 合并;失败按 5s×2ⁿ 退避(上限 60s),`prepare` 在退避期内只返回失败原因。
     4. **播放**:`/media/:id/stream.mp4?t=…&v=remux|h264` 输出派生 MP4(同样走 Range/ETag/开放式 Range 裁剪,响应头 `x-pgs-faststart: compat-remux|compat-h264`,ETag 前缀 `c-remux`/`c-h264`);未就绪返回 `409 compat_not_ready`(带 `Retry-After`)。原文件始终只读、字节不变。
     5. **浏览器侧**(`components/useVideoPlayback.ts`):按 `canPlayType` 选阶梯起点;兼容格式准备期间展示进度;运行时三重兜底——`loadedmetadata` 后 `videoWidth===0`(只有音频轨可用)、播放 >1s 但 `getVideoPlaybackQuality().totalVideoFrames===0`、`MediaError` 3/4——自动沿阶梯降级到下一级;网络类错误(2)与最后一级仍失败才报错并允许重试。**新增格式时只需改 `planPlayback`,前端与服务端自动适配。**
-    6. **缓存**:派生文件与 Fast Start 派生同目录同版本号 `ver`,与其各自独立计容(上限相同,见 §10.2),按**最近访问**做 LRU 与 TTL(`HD_CACHE_TTL_DAYS`);原视频删除/替换/重处理由 `invalidateVideoCache` 钩子终止进行中的转码并清理。`/status.videoCompat` 暴露文件数/体积/运行与排队数/统计。
+    6. **缓存**:派生文件与 Fast Start 派生同目录同版本号 `ver`,与其各自独立计容(上限相同,见 §10.2),按**最近访问**做 LRU 与 TTL(默认 `HD_CACHE_TTL_DAYS`=7 天;**v1.5.6 起每个视频可单独设置留存时间**:`pgs_media.compat_retention_days`,`null`=默认、`0`=永久、1~3650 天;设置经 `PATCH /media/:id {compatRetentionDays}`(`media.edit`),生效值缓存在 `compat.ts` 的 `st.retention`(首次使用索引时从库加载),`getCompatFile` 与定时 `sweepCompatCache`(每小时)按各自 TTL 清理;永久留存的派生不过期,容量超限时排在 LRU 最后淘汰;详情接口对有编辑权限的用户返回 `compatRetention{days,defaultDays,files[{variant,size,lastAccess,expiresAt}]}`);原视频删除/替换/重处理由 `invalidateVideoCache` 钩子终止进行中的转码并清理。`/status.videoCompat` 暴露文件数/体积/运行与排队数/统计。
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
 
@@ -624,8 +624,8 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`from`/`to`(ISO 时间) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
-| GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canOriginal, links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 默认置空、`error` 置空 |
-| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null)}` | 改备注(只存库,不写原文件)/ 移动相册(ext 文件会真正搬移) |
+| GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 默认置空、`error` 置空 |
+| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
 | POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}` |
 | GET `/media/:id/playback` | public(与详情同样的可见性) | `variant=remux\|h264`(必填)、`prepare=1`(不存在时启动后台任务) | **视频兼容播放状态**(MKV/HEVC 10-bit 等浏览器无法直接解码的视频,见 §6.10):`{variant,status:idle\|queued\|running\|ready\|failed\|disabled,progress(0..1),error,url}`,`ready` 时 `url` 为可直接播放的 `stream.mp4?…&v=<variant>` 地址;`disabled` = 无 ffmpeg 或 `VIDEO_TRANSCODE=false` |
@@ -869,6 +869,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 增加元数据字段 | `media/metadata.ts`(提取)+ `lib/meta-labels.ts`(显示);搜索文本在 `buildSearchText` |
 | 支持新的 AI 工具参数格式 | `media/ai.ts#detectAi` |
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
+| 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
+| 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |
 | 改原文件/视频保护策略 | `server/files.ts#serveMedia` 与 `server/keys.ts` |
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |

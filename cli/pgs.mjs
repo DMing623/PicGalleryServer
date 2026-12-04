@@ -323,7 +323,8 @@ const HELP = `PicGalleryServer CLI ${VERSION}
          [--duplicate skip|keep] [--note 文本] [-r] [--dry-run]
   import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
-  media get <id> [--links] | media note <id> <文本> | media rm <id> [--purge]
+  media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]
+  media retention <id> default|forever|<天数1-3650>   视频兼容格式(转码 MP4)缓存留存时间
   media move <id,id,..> --album 代码|none | media reprocess <id,id,..>
   blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥
@@ -471,6 +472,14 @@ async function main() {
         }
         case "note":
           return out(await call("PATCH", `/media/${a1}`, { note: more.join(" ") }));
+        case "rename":
+          return out(await call("PATCH", `/media/${a1}`, { filename: more.join(" ") }));
+        case "retention": {
+          const v = more[0];
+          if (v === undefined) throw new Error("用法: media retention <id> default|forever|<天数>");
+          const days = v === "default" ? null : v === "forever" ? 0 : Number(v);
+          return out(await call("PATCH", `/media/${a1}`, { compatRetentionDays: days }));
+        }
         case "rm":
           return out(await call("DELETE", `/media/${a1}${qs({ purge: flags.purge ? 1 : 0 })}`));
         case "move":

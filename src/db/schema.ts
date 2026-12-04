@@ -90,6 +90,8 @@ export const media = pgTable(
     searchText: text("search_text").notNull().default(""),
     /** 软删除标记:扫描发现文件暂时消失时只打标记,连续缺失超过阈值才真正清理(issue §2.1) */
     missingAt: timestamp("missing_at", { withTimezone: true }),
+    /** 视频兼容播放派生缓存(转码 MP4)的留存天数:null = 跟随 HD_CACHE_TTL_DAYS 默认值;0 = 永久保留;N = 最近一次访问后保留 N 天 */
+    compatRetentionDays: integer("compat_retention_days"),
     uploadedBy: text("uploaded_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

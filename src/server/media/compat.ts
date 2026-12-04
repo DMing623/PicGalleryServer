@@ -4,6 +4,9 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { isNotNull } from "drizzle-orm";
+import { db } from "@/db";
+import { media } from "@/db/schema";
 import { planPlayback, type PlaybackPlan } from "@/lib/playback-plan";
 import { childEnv, config, dirs } from "../config";
 import { limiter } from "../queue";
@@ -23,7 +26,9 @@ import { inspectMp4File } from "./mp4";
  *
  * 派生文件: DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.compat-<kind>.mp4(与 Fast Start 派生共目录、共版本号 ver,
  *   原文件被替换/重处理/删除时由 faststart.invalidateVideoCache 的钩子终止任务并清理);
- *   与 Fast Start 缓存各自独立计容(上限相同),LRU 按「最近访问」淘汰,TTL 同 HD_CACHE_TTL_DAYS(按最近访问计,常看的不会过期)。
+ *   与 Fast Start 缓存各自独立计容(上限相同),LRU 按「最近访问」淘汰,TTL 默认同 HD_CACHE_TTL_DAYS(按最近访问计,常看的不会过期)。
+ *   每个视频可单独设置留存时间(pgs_media.compat_retention_days:null=默认;0=永久;N=最近访问后保留 N 天),
+ *   永久留存的派生不受 TTL 影响,容量超限时也最后才被 LRU 淘汰。
  * 任务:后台异步执行,调用方只查询状态(idle/queued/running/ready/failed/disabled)+ 进度,不阻塞请求;
  *   同 (id, ver, kind) 并发合并;失败带指数退避;原文件永远只读。
  */
@@ -69,6 +74,9 @@ interface CompatGlobal {
   total: number;
   loaded: Promise<void> | null;
   jobs: Map<string, Job>;
+  /** 视频 id → 单独设置的留存天数(0 = 永久);未出现 = 使用默认 TTL。启动后首次使用索引时从数据库加载 */
+  retention: Map<string, number>;
+  retentionLoaded: Promise<void> | null;
   failed: Map<string, { error: string; attempts: number; nextRetryAt: number }>;
   stats: { started: number; completed: number; failed: number; cancelled: number; evicted: number; expired: number; hits: number };
 }
@@ -79,9 +87,17 @@ const st: CompatGlobal = (g.__pgsVideoCompat ??= {
   total: 0,
   loaded: null,
   jobs: new Map(),
+  retention: new Map(),
+  retentionLoaded: null,
   failed: new Map(),
   stats: { started: 0, completed: 0, failed: 0, cancelled: 0, evicted: 0, expired: 0, hits: 0 },
 });
+
+st.retention ??= new Map();
+st.retentionLoaded ??= null;
+
+/** 留存天数合法范围:0 = 永久,否则 1~3650 天 */
+export const COMPAT_RETENTION_MAX_DAYS = 3650;
 
 /** 排队/运行中的兼容任务总数上限(防止匿名访客对大量视频发起转码) */
 export const COMPAT_MAX_JOBS = 32;
@@ -111,9 +127,45 @@ function dropEntry(e: CompatEntry) {
   if (st.index.delete(e.key)) st.total = Math.max(0, st.total - e.size);
 }
 
+function ensureRetention(): Promise<void> {
+  if (!st.retentionLoaded) {
+    st.retentionLoaded = (async () => {
+      const rows = await db.select({ id: media.id, days: media.compatRetentionDays }).from(media).where(isNotNull(media.compatRetentionDays));
+      for (const r of rows) if (r.days !== null) st.retention.set(r.id, r.days);
+    })().catch((err) => {
+      st.retentionLoaded = null;
+      throw err;
+    });
+  }
+  return st.retentionLoaded;
+}
+
+/** 某视频派生缓存的有效 TTL(毫秒);Infinity = 永久 */
+function ttlMsOf(id: string): number {
+  const d = st.retention.get(id);
+  if (d === undefined) return config.hd.cacheTtlMs;
+  return d === 0 ? Infinity : d * 86_400_000;
+}
+
+/** 设置/清除某视频的留存时间(内存部分;数据库由调用方写入)。days: null = 恢复默认,0 = 永久 */
+export function applyCompatRetention(id: string, days: number | null): void {
+  if (days === null) st.retention.delete(id);
+  else st.retention.set(id, days);
+}
+
+/** 校验并规范化请求里的留存天数:null/空 = 默认;0 = 永久;1~3650 的整数 */
+export function parseRetentionDays(v: unknown): number | null {
+  if (v === null || v === "" || v === "default") return null;
+  if (v === "forever") return 0;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > COMPAT_RETENTION_MAX_DAYS) throw new RangeError(`留存天数必须是 0(永久)或 1~${COMPAT_RETENTION_MAX_DAYS} 的整数`);
+  return n;
+}
+
 function ensureIndex(): Promise<void> {
   if (!st.loaded) {
     st.loaded = (async () => {
+      await ensureRetention().catch(() => undefined); // 数据库暂不可用时退回默认 TTL,下次再试
       await ensureVideoCacheReady(); // Fast Start 索引加载时会清理 .tmp,必须先于任何兼容任务完成
       for (const shard of await fs.readdir(dirs.videoCache).catch(() => [] as string[])) {
         const dir = path.join(dirs.videoCache, shard);
@@ -153,7 +205,7 @@ export async function getCompatFile(id: string, ver: string, kind: CompatKind): 
   const e = st.index.get(keyOf(id, ver, kind));
   if (!e) return null;
   const now = Date.now();
-  if (now - e.lastAccess > config.hd.cacheTtlMs) {
+  if (now - e.lastAccess > ttlMsOf(id)) {
     dropEntry(e);
     st.stats.expired++;
     await unlinkQuiet(e.file);
@@ -187,7 +239,9 @@ export async function getCompatFile(id: string, ver: string, kind: CompatKind): 
 async function evictCompat(keepKey?: string) {
   const max = videoCacheMaxBytes();
   if (st.total <= max) return;
-  for (const e of [...st.index.values()].sort((a, b) => a.lastAccess - b.lastAccess)) {
+  // 永久留存的条目排在最后:容量吃紧时先淘汰其它,实在不够才动它们
+  const pinned = (e: CompatEntry) => (ttlMsOf(e.id) === Infinity ? 1 : 0);
+  for (const e of [...st.index.values()].sort((a, b) => pinned(a) - pinned(b) || a.lastAccess - b.lastAccess)) {
     if (st.total <= max) break;
     if (e.key === keepKey) continue;
     dropEntry(e);
@@ -503,13 +557,35 @@ export async function sweepCompatCache(): Promise<void> {
   await ensureIndex();
   const now = Date.now();
   for (const e of [...st.index.values()]) {
-    if (now - e.lastAccess > config.hd.cacheTtlMs) {
+    if (now - e.lastAccess > ttlMsOf(e.id)) {
       dropEntry(e);
       st.stats.expired++;
       await unlinkQuiet(e.file);
     }
   }
   await evictCompat();
+}
+
+/**
+ * 详情页「兼容格式留存」信息:当前设置 + 该视频已生成的派生文件及到期时间。
+ * days: null = 跟随默认;0 = 永久。expiresAt 为 null 表示永久不过期。
+ */
+export async function compatRetentionInfo(id: string, days: number | null) {
+  await ensureIndex();
+  const ttl = days === null ? config.hd.cacheTtlMs : days === 0 ? Infinity : days * 86_400_000;
+  const files = [...st.index.values()]
+    .filter((e) => e.id === id)
+    .map((e) => ({
+      variant: e.kind,
+      size: e.size,
+      lastAccess: new Date(e.lastAccess).toISOString(),
+      expiresAt: ttl === Infinity ? null : new Date(e.lastAccess + ttl).toISOString(),
+    }));
+  return {
+    days,
+    defaultDays: Math.round((config.hd.cacheTtlMs / 86_400_000) * 100) / 100,
+    files,
+  };
 }
 
 export async function compatInfo() {

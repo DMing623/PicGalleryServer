@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS "pgs_media" (
   "meta" jsonb,
   "search_text" text DEFAULT '' NOT NULL,
   "missing_at" timestamp with time zone,
+  "compat_retention_days" integer,
   "uploaded_by" text,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -131,6 +132,7 @@ ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "mtime_ms" bigint;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "attempts" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "processing_started_ms" bigint;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "missing_at" timestamp with time zone;
+ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "compat_retention_days" integer;
 CREATE INDEX IF NOT EXISTS "pgs_albums_parent_idx" ON "pgs_albums" USING btree ("parent_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "pgs_albums_root_uq" ON "pgs_albums" USING btree ("root_path");
 CREATE INDEX IF NOT EXISTS "pgs_media_sort_idx" ON "pgs_media" USING btree ("sort_at","id");
@@ -212,6 +214,7 @@ CREATE TABLE IF NOT EXISTS "pgs_media" (
   "meta" text,
   "search_text" text DEFAULT '' NOT NULL,
   "missing_at" text,
+  "compat_retention_days" integer,
   "uploaded_by" text,
   "created_at" text NOT NULL
 );
@@ -288,6 +291,7 @@ const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
   { table: "pgs_media", column: "attempts", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "attempts" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_media", column: "processing_started_ms", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "processing_started_ms" integer' },
   { table: "pgs_media", column: "missing_at", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "missing_at" text' },
+  { table: "pgs_media", column: "compat_retention_days", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "compat_retention_days" integer' },
 ];
 
 async function runPostgresBootstrap(): Promise<void> {

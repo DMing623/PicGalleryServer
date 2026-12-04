@@ -781,6 +781,73 @@ async function sFiles() {
   r = await st.upl.patch(`/media/${id}`, { note: "no" });
   eq(r.status, 403, "uploader 不能改备注");
 
+  // 重命名(local):磁盘文件同步改名,扩展名保持,不覆盖同名文件(用专门上传的文件,不影响其它章节对 exif 样本的断言)
+  {
+    const sample = fs.readFileSync(S("dup-source.jpg"));
+    const up1 = await admin.upload({ album: st.A.code, duplicate: "keep", wait: 1 }, [{ data: sample, filename: "rn-a-" + tag + ".jpg" }]);
+    const up2 = await admin.upload({ album: st.A.code, duplicate: "keep", wait: 1 }, [{ data: sample, filename: "rn-b-" + tag + ".jpg" }]);
+    const rid = up1.data?.results?.[0]?.id;
+    const rid2 = up2.data?.results?.[0]?.id;
+    ok(!!rid && !!rid2, "重命名测试文件上传成功");
+    if (rid && rid2) {
+      const before = (await admin.get(`/media/${rid}`)).data;
+      const newBase = "renamed-" + tag;
+      r = await admin.patch(`/media/${rid}`, { filename: newBase });
+      ok(r.status === 200 && r.data.filename === newBase + ".jpg", "PATCH filename 缺扩展名时自动补回原扩展名", r.buf.toString().slice(0, 150));
+      ok(r.data.canRename === true && r.data.storageKey?.endsWith(newBase + ".jpg"), "storageKey 同步更新");
+      if (DATA) {
+        ok(fs.existsSync(path.join(DATA, r.data.storageKey)), "磁盘文件已改名");
+        ok(!fs.existsSync(path.join(DATA, before.storageKey)), "旧文件名已不存在");
+      }
+      r = await admin.get(`/f/${rid}?dl=1`);
+      ok(r.status === 200 && sha(r.buf) === sha(sample), "改名后原文件仍可通过 /f/<id> 取回(id 不变)");
+      r = await admin.get(`/media?q=${encodeURIComponent(newBase)}&limit=50`);
+      ok(r.data?.items?.some((x) => x.id === rid), "按新文件名可搜索到");
+      for (const bad of ["", "   ", "a/b", "a\\b", "..", ".hidden", "x".repeat(300)]) {
+        r = await admin.patch(`/media/${rid}`, { filename: bad });
+        eq(r.status, 400, `非法文件名 ${JSON.stringify(bad).slice(0, 20)} → 400`);
+      }
+      r = await admin.patch(`/media/${rid}`, { filename: 123 });
+      eq(r.status, 400, "filename 非字符串 → 400");
+      r = await admin.patch(`/media/${rid}`, { filename: newBase + ".jpg" });
+      eq(r.status, 200, "名称未变化 → 200(无操作)");
+      r = await st.upl.patch(`/media/${rid}`, { filename: "nope.jpg" });
+      eq(r.status, 403, "uploader 不能重命名");
+      r = await admin.patch(`/media/${rid}`, { filename: "rn-b-" + tag + ".jpg" });
+      eq(r.status, 409, "与同目录文件重名 → 409");
+      r = await admin.get(`/media/${rid}`);
+      eq(r.data.filename, newBase + ".jpg", "重名失败后原文件名不变");
+    }
+  }
+
+  // 视频兼容格式留存时间:null=默认 / 0=永久 / N 天;仅视频、仅编辑权限可见与可改(不依赖 ffmpeg:用一个假 mp4 占位即可,PATCH 只改库)
+  {
+    const fake = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypmp42", "latin1"), Buffer.alloc(64, 7)]);
+    const upv = await admin.upload({ album: st.A.code, duplicate: "keep", wait: 1 }, [{ data: fake, filename: "retention-" + tag + ".mp4" }]);
+    const vid2 = upv.data?.results?.[0]?.id;
+    ok(!!vid2, "留存测试视频上传成功", JSON.stringify(upv.data).slice(0, 150));
+    if (vid2) {
+      let rr = await admin.get(`/media/${vid2}`);
+      ok(rr.data?.kind === "video" && rr.data.compatRetention && rr.data.compatRetention.days === null && rr.data.compatRetention.defaultDays > 0, "视频详情带 compatRetention(默认 days=null)");
+      rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: 0 });
+      ok(rr.status === 200 && rr.data.compatRetention?.days === 0, "PATCH compatRetentionDays=0(永久)", rr.buf.toString().slice(0, 150));
+      rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: 30 });
+      ok(rr.status === 200 && rr.data.compatRetention?.days === 30, "PATCH compatRetentionDays=30");
+      for (const bad of [-1, 3651, 1.5, "abc"]) {
+        rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: bad });
+        eq(rr.status, 400, `compatRetentionDays=${JSON.stringify(bad)} → 400`);
+      }
+      rr = await st.upl.patch(`/media/${vid2}`, { compatRetentionDays: 7 });
+      eq(rr.status, 403, "uploader 不能改留存时间");
+      rr = await guest.get(`/media/${vid2}`);
+      ok(rr.status === 200 && rr.data.compatRetention == null, "游客看不到留存设置");
+      rr = await admin.patch(`/media/${id}`, { compatRetentionDays: 7 });
+      eq(rr.status, 400, "图片不支持留存时间设置 → 400");
+      rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: null });
+      ok(rr.status === 200 && rr.data.compatRetention?.days === null, "PATCH compatRetentionDays=null 恢复默认");
+    }
+  }
+
   // 密钥管理
   r = await admin.post("/keys", { key: "ttl-key-" + tag + "-abcdefgh", expires: "24h" });
   ok(r.status < 300 && r.data?.expiresAt, "24h 密钥带 expiresAt");

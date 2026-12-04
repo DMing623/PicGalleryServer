@@ -3,9 +3,9 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { media } from "@/db/schema";
 import { can, issueStreamToken, type AuthUser } from "../auth";
-import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
+import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
 import { config } from "../config";
-import { describePlayback } from "./compat";
+import { applyCompatRetention, compatRetentionInfo, describePlayback, parseRetentionDays } from "./compat";
 import { E } from "../http";
 import { enqueue } from "../queue";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
@@ -210,6 +210,8 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
     createdAt: row.createdAt,
     breadcrumbs: album ? breadcrumbs(t, album) : [],
     canEdit: can(user, "media.edit"),
+    // 只读挂载目录里的文件不属于本系统,不能重命名
+    canRename: can(user, "media.edit") && !(row.storage === "ext" && album?.readonly),
     canOriginal: can(user, "original"),
     links: {
       file: fileUrl,
@@ -223,6 +225,8 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
     streamUrl: row.kind === "video" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}` : null,
     // 浏览器能否直接播放、降级阶梯与 canPlayType 探测串(见 lib/playback-plan.ts);非视频为 null
     playback: row.kind === "video" ? await describePlayback(row) : null,
+    // 兼容格式(转码 MP4)派生缓存的留存设置与现有文件;仅有编辑权限的用户可见
+    compatRetention: row.kind === "video" && can(user, "media.edit") ? await compatRetentionInfo(row.id, row.compatRetentionDays ?? null) : null,
   };
 }
 
@@ -235,6 +239,26 @@ export async function updateMedia(id: string, patch: Record<string, unknown>) {
     if (patch.note.length > 5000) throw E.badRequest("备注过长(最多 5000 字符)");
     set.note = patch.note;
   }
+  let retention: number | null | undefined;
+  if (patch.compatRetentionDays !== undefined) {
+    if (row.kind !== "video") throw E.badRequest("仅视频支持设置兼容格式留存时间");
+    try {
+      retention = parseRetentionDays(patch.compatRetentionDays);
+    } catch (e) {
+      throw E.badRequest((e as Error).message);
+    }
+    set.compatRetentionDays = retention;
+  }
+  if (patch.filename !== undefined) {
+    if (typeof patch.filename !== "string") throw E.badRequest("filename 必须是字符串");
+    // 磁盘文件先改名,成功后才写库(与移动相册同一原则);名称不变时直接忽略
+    const renamed = await renameMediaFile(row, patch.filename);
+    if (renamed) {
+      set.filename = renamed.filename;
+      set.storageKey = renamed.storageKey;
+      set.searchText = buildSearchText(renamed.filename, (row.meta as MediaMeta | null) ?? null);
+    }
+  }
   if (patch.album !== undefined) {
     if (patch.album === null || patch.album === "") set.albumId = null;
     else {
@@ -245,7 +269,10 @@ export async function updateMedia(id: string, patch: Record<string, unknown>) {
       set.albumId = a.id;
     }
   }
-  if (!Object.keys(set).length) throw E.badRequest("没有可更新的字段");
+  if (!Object.keys(set).length) {
+    if (patch.filename !== undefined) return; // 名称未变化
+    throw E.badRequest("没有可更新的字段");
+  }
   // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删(issue §2.2)
   if (set.albumId !== undefined && set.albumId !== row.albumId) {
     if (row.storage === "ext") {
@@ -263,6 +290,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>) {
     }
   }
   await db.update(media).set(set).where(eq(media.id, id));
+  if (retention !== undefined) applyCompatRetention(id, retention);
   invalidateAlbums();
 }
 

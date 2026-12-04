@@ -773,6 +773,64 @@ async function relocateExtFileInner(
   throw E.conflict("目标目录重名文件过多,无法移动");
 }
 
+/**
+ * 重命名单个文件(详情页「图片名称」旁的铅笔按钮)。
+ *  - local(受管/上传/链接上传)与未只读的 ext(挂载)文件:先在磁盘上原目录内改名(不覆盖同名文件),成功后由调用方写库;
+ *  - 其它存储(如 s3):只改显示名,对象 key 不变;
+ *  - 只读挂载相册里的文件一律拒绝(源文件不属于本系统)。
+ * 扩展名始终保留:新名称不以原扩展名结尾时自动补上,避免 MIME 与后缀脱节。
+ * 返回新的 storageKey/filename;名称无变化返回 null;失败抛错。
+ */
+export async function renameMediaFile(
+  row: typeof media.$inferSelect,
+  rawName: string,
+): Promise<{ storageKey: string; filename: string } | null> {
+  const filename = normalizeNewFilename(rawName, row.filename);
+  if (filename === row.filename) return null;
+  return withMoveLock(row.id, async () => {
+    if (row.storage === "ext") {
+      if (!path.isAbsolute(row.storageKey)) throw E.badRequest("非法存储路径");
+      const t = await loadTree();
+      const owner = row.albumId ? t.byId.get(row.albumId) : undefined;
+      if (owner?.readonly) throw E.forbidden("该文件位于只读挂载目录,不能重命名;如需修改请先在相册设置里关闭只读");
+      return renameOnDisk(row.storageKey, filename, (abs) => abs);
+    }
+    if (row.storage === "local") {
+      return renameOnDisk(localAbs(row.storageKey), filename, localKey);
+    }
+    return { storageKey: row.storageKey, filename };
+  });
+}
+
+/** 校验并规范化新文件名(不含路径分隔符、控制字符、前导点;保留原扩展名) */
+function normalizeNewFilename(raw: string, current: string): string {
+  let name = String(raw).normalize("NFC").trim();
+  if (!name || /[\u0000-\u001f\u007f/\\]/.test(name)) throw E.badRequest("文件名不能为空,且不能包含 / \\ 或控制字符");
+  if (name === "." || name === ".." || name.startsWith(".")) throw E.badRequest("文件名不能以 . 开头");
+  const ext = path.extname(current);
+  if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;
+  if (ext && name.length <= ext.length) throw E.badRequest("文件名不能为空");
+  if (Buffer.byteLength(name) > 255) throw E.badRequest("文件名过长(最多 255 字节)");
+  return name;
+}
+
+async function renameOnDisk(
+  src: string,
+  filename: string,
+  toKey: (abs: string) => string,
+): Promise<{ storageKey: string; filename: string }> {
+  const dst = path.join(path.dirname(src), filename);
+  try {
+    await moveNoOverwrite(src, dst);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw E.conflict("同一目录下已存在同名文件");
+    if (code === "ENOENT") throw E.notFound("源文件不存在,无法重命名");
+    throw e;
+  }
+  return { storageKey: toKey(dst), filename };
+}
+
 /** 不覆盖已有文件的移动:优先硬链接(同盘,原子),跨盘时用 COPYFILE_EXCL 复制 */
 async function moveNoOverwrite(src: string, dst: string): Promise<void> {
   try {
