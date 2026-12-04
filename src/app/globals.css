@@ -93,6 +93,12 @@ select.field { appearance: auto; }
 .dbtn:active, .dbtn.pressing { transform: scale(.94); }
 .dbtn.on { background: var(--accent); color: var(--accent-fg); }
 .dsep { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 18%, transparent); flex: none; }
+/* 页面级常驻工具条(相册页的新建/显示方式、设置页的标签按钮):吸附在顶部搜索栏正下方,
+   top 与 <main> 的 padding-top 相同,首屏位置不跳动、滚动时不遮盖搜索栏 */
+.subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }
+.subbar-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.subbar-tabs::-webkit-scrollbar { display: none; }
+.subbar-tabs > .btn { flex: none; white-space: nowrap; }
 .compact-field { height: 28px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
 
 /* ---------- 通知铃铛 / 通知面板 ---------- */

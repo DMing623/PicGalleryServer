@@ -67,6 +67,84 @@ const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: bo
   );
 });
 
+type ViewMode = "grid" | "list";
+const VIEW_KEY = "pgs-albums-view";
+
+/** 相册分类的显示方式(卡片网格 / 列表),存 localStorage,多个相册视图实例之间通过自定义事件同步 */
+function useAlbumViewMode(): [ViewMode, (m: ViewMode) => void] {
+  const [mode, setMode] = useState<ViewMode>("grid");
+  useEffect(() => {
+    const read = () => {
+      try {
+        setMode(localStorage.getItem(VIEW_KEY) === "list" ? "list" : "grid");
+      } catch {
+        /* 隐私模式等:保持默认 */
+      }
+    };
+    read();
+    window.addEventListener("pgs:albumview", read);
+    return () => window.removeEventListener("pgs:albumview", read);
+  }, []);
+  const set = useCallback((m: ViewMode) => {
+    setMode(m);
+    try {
+      localStorage.setItem(VIEW_KEY, m);
+    } catch {
+      /* ignore */
+    }
+    window.dispatchEvent(new Event("pgs:albumview"));
+  }, []);
+  return [mode, set];
+}
+
+function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode) => void }) {
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="相册显示方式">
+      <button className={`dbtn ${mode === "grid" ? "on" : ""}`} onClick={() => onChange("grid")} title="卡片" aria-label="卡片显示" aria-pressed={mode === "grid"}>▦</button>
+      <button className={`dbtn ${mode === "list" ? "on" : ""}`} onClick={() => onChange("list")} title="列表" aria-label="列表显示" aria-pressed={mode === "list"}>☰</button>
+    </div>
+  );
+}
+
+const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
+  const href = `/albums/${a.code}`;
+  return (
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="glass flex items-center gap-3 overflow-hidden rounded-xl p-2 transition hover:brightness-105">
+      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
+        {a.coverId ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`/api/v1/media/${a.coverId}/thumb`} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex h-full items-center justify-center text-xl opacity-60">📁</div>
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 truncate font-medium" title={a.name}>{a.name}</span>
+          {showManage && <span className="chip shrink-0">{a.visibility === "public" ? "公开" : "私有"}</span>}
+          {showManage && a.kind === "mounted" && <span className="chip shrink-0">目录</span>}
+        </div>
+        <div className="muted mt-0.5 truncate text-xs">
+          {a.counts.mediaTotal} 项 · {bytes(a.counts.sizeTotal)}
+          {a.counts.children > 0 && ` · ${a.counts.children} 个子相册`}
+        </div>
+      </div>
+      <span className="muted shrink-0 pr-1" aria-hidden>›</span>
+    </Link>
+  );
+});
+
+const UnsortedRow = ({ count }: { count: number }) => (
+  <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="glass flex items-center gap-3 overflow-hidden rounded-xl p-2 transition hover:brightness-105">
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-xl opacity-80" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>📥</div>
+    <div className="min-w-0 flex-1">
+      <div className="truncate font-medium">未归类</div>
+      <div className="muted mt-0.5 text-xs">{count} 项</div>
+    </div>
+    <span className="muted shrink-0 pr-1" aria-hidden>›</span>
+  </Link>
+);
+
 export default function AlbumsView({ code, active = true }: { code?: string; active?: boolean }) {
   const { loading, can, me } = useApp();
   const dlg = useDialog();
@@ -75,6 +153,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const [list, setList] = useState<AlbumDto[] | null>(() => (!code && rootCache && rootCache.userId === userId ? rootCache.albums : null));
   const [unsorted, setUnsorted] = useState<number | null>(() => (!code && rootCache && rootCache.userId === userId ? rootCache.unsorted : null));
   const [err, setErr] = useState("");
+  const [viewMode, setViewMode] = useAlbumViewMode();
   const showManage = can("album.manage");
 
   const load = useCallback(async () => {
@@ -143,9 +222,9 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   if (!code) {
     return (
       <div className="px-2">
-        <div className="mb-3 flex items-center gap-3">
-          <h1 className="text-lg font-semibold">相册</h1>
-          {showManage && (
+        {/* 顶部常驻工具条:新建相册在左,显示方式切换在右;滚动时吸附在搜索栏下方 */}
+        <div className="subbar glass">
+          {showManage ? (
             <button
               className="btn btn-primary !py-1 text-xs"
               onClick={async () => {
@@ -161,22 +240,33 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
             >
               ＋ 新建相册
             </button>
+          ) : (
+            <span className="muted px-1 text-xs">{list ? `${list.length} 个相册` : ""}</span>
           )}
+          <span className="flex-1" />
+          <ViewToggle mode={viewMode} onChange={setViewMode} />
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {unsorted !== null && (
-            <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="tile glass group block overflow-hidden rounded-2xl">
-              <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
-                <span className="text-4xl opacity-60">📥</span>
-              </div>
-              <div className="p-3">
-                <div className="truncate font-medium">未归类</div>
-                <div className="muted mt-0.5 text-xs">{unsorted} 项</div>
-              </div>
-            </Link>
-          )}
-          {list?.map((a) => <Card key={a.code} a={a} showManage={showManage} />)}
-        </div>
+        {viewMode === "grid" ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {unsorted !== null && (
+              <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="tile glass group block overflow-hidden rounded-2xl">
+                <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
+                  <span className="text-4xl opacity-60">📥</span>
+                </div>
+                <div className="p-3">
+                  <div className="truncate font-medium">未归类</div>
+                  <div className="muted mt-0.5 text-xs">{unsorted} 项</div>
+                </div>
+              </Link>
+            )}
+            {list?.map((a) => <Card key={a.code} a={a} showManage={showManage} />)}
+          </div>
+        ) : (
+          <div className="mx-auto flex max-w-3xl flex-col gap-2">
+            {unsorted !== null && <UnsortedRow count={unsorted} />}
+            {list?.map((a) => <Row key={a.code} a={a} showManage={showManage} />)}
+          </div>
+        )}
         {list && list.length === 0 && (
           <div className="glass mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
             <div className="text-4xl">📁</div>
@@ -219,8 +309,21 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
       </div>
 
       {detail.children.length > 0 && (
-        <div className="mx-2 mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">
-          {detail.children.map((a) => <Card key={a.code} a={a} showManage={showManage} />)}
+        <div className="mx-2 mb-4">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="muted text-xs">子相册 · {detail.children.length}</span>
+            <span className="flex-1" />
+            <ViewToggle mode={viewMode} onChange={setViewMode} />
+          </div>
+          {viewMode === "grid" ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7">
+              {detail.children.map((a) => <Card key={a.code} a={a} showManage={showManage} />)}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {detail.children.map((a) => <Row key={a.code} a={a} showManage={showManage} />)}
+            </div>
+          )}
         </div>
       )}
       <Suspense fallback={null}>

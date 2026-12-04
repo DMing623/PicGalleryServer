@@ -210,7 +210,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │       └─ admin.ts                /keys*  /users*  /health*  /status*
    ├─ app/
    │   ├─ layout.tsx                  根布局:注入主题 <style id="pgs-theme">、站点图标 metadata、免责声明启动脚本、Splash、AppProvider、Pwa
-   │   ├─ globals.css                 CSS 变量兜底、毛玻璃(.glass)、按钮/输入样式、瀑布流(.masonry)、启动页多轴 3D 星环与逐字流光动画、通知面板
+   │   ├─ globals.css                 CSS 变量兜底、毛玻璃(.glass)、按钮/输入样式、瀑布流(.masonry)、页面级常驻工具条(.subbar / .subbar-tabs)、启动页多轴 3D 星环与逐字流光动画、通知面板
    │   ├─ manifest.ts                 PWA 清单(站点名/图标跟随设置)
    │   ├─ pwa-icon/[name]/route.ts    PWA 图标 PNG(192/512/512-maskable/180,由站点图标按需渲染)
    │   ├─ (app)/layout.tsx            带 Shell 的页面分组
@@ -233,7 +233,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、结果去向提示、只读挂载禁用
-       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片
+       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
@@ -242,7 +242,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DevI18n.tsx                 仅 `next dev` 生效:Next 开发悬浮球汉化(生产不渲染)
        ├─ LoginForm.tsx               登录表单
        └─ settings/
-           ├─ SettingsView.tsx        设置页标签容器(按权限显示标签,已访问子面板常驻保活)
+           ├─ SettingsView.tsx        设置页标签容器(按权限显示标签,已访问子面板常驻保活;标签栏是吸附在搜索栏下方的常驻工具条,页面不再显示「设置」标题)
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框)/BlocklistTab/KeysTab/UsersTab
@@ -879,6 +879,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改挂载目录白名单 / 只读 | `ALLOWED_MOUNT_ROOTS`;`albums.ts#assertMountAllowed`、`pgs_albums.readonly` |
 | 新增主题预设 | `lib/theme.ts#PRESETS`(自动出现在设置页) |
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
+| 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx` |
+| 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
 | 改删除行为 / 黑名单 / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab` |
@@ -910,7 +912,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 启动页有纯 CSS 兜底动画(`splash-auto-hide`):即使客户端脚本没执行,也会在 `durationMs + 1.2s` 后自动淡出,不会永久挡住整站。
 
 - 根布局注入 `<style id="pgs-theme">`(`themeCss()`),设置页修改主题时直接替换其 `textContent` 实现实时预览;保存后全站生效。CSS 变量:`--bg --bg2 --surface --fg --muted --accent --accent-fg --border`;毛玻璃类 `.glass / .glass-strong`;按钮 `.btn / .btn-primary / .btn-danger`;输入 `.field`。
-- 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)。
+- 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)。
+- **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
+- **相册分类显示**:顶层相册列表与相册详情页的子相册都支持「卡片网格 / 列表」两种显示,偏好存 `localStorage["pgs-albums-view"]`(`grid|list`)。
 - 高清图查看:`Viewer.tsx` 在 HD 就绪前只显示转圈加载态,不先渲染无水印预览图;HD 响应本身已在服务端合成水印(`x-pgs-wm: 1`),客户端在生成 Blob URL 后先完成 `img.decode()` 异步预解码再挂载舞台,缩放/平移手势期间直接更新 DOM `transform`(`translate3d + scale`)避免逐帧触发 React 重渲染。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。

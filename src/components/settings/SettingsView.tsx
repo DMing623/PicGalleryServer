@@ -42,11 +42,13 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
 
   return (
     <div className="mx-auto min-w-0 max-w-5xl px-3">
-      <h1 className="mb-2 text-lg font-semibold">设置</h1>
-      <div className="mb-4 flex flex-wrap gap-1.5">
+      {/* 设置标签栏:顶部常驻(吸附在搜索栏正下方),窄屏横向滑动 */}
+      <div className="subbar subbar-tabs glass" role="tablist" aria-label="设置分类">
         {tabs.map((t) => (
           <button
             key={t.id}
+            role="tab"
+            aria-selected={active === t.id}
             className="btn !py-1 text-xs"
             style={active === t.id ? { background: "var(--accent)", color: "var(--accent-fg)", borderColor: "transparent" } : undefined}
             onPointerDown={(e) => {
