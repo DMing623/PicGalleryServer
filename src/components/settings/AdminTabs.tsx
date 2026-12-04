@@ -693,8 +693,8 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
           点击「解除」即可恢复记录并重新生成缩略图/预览图;点击「彻底删除」才会真正移除源文件(仅管理员)。
           服务器会定时检测源文件是否还在:文件已在服务器上被删除的记录会自动清除(挂载目录暂时不可用时不会误清)。
         </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input className="field min-w-0 flex-1" placeholder="按文件名或路径筛选…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="field mt-3 block w-full" placeholder="按文件名或路径筛选…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <button className="btn" onClick={load}>↻ 刷新</button>
           <button className="btn" disabled={busy === "prune"} onClick={pruneNow} title="立即检测源文件是否还存在,清除已缺失文件的记录">
             {busy === "prune" ? "检测中…" : "🧹 清理失效记录"}
