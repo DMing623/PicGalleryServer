@@ -199,6 +199,17 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     .map((s) => s.trim())
     .filter(Boolean);
 
+  /** 清空:文件模式清空列表;直链模式同时清空成功/失败记录与文本框里的链接 */
+  function clearAll() {
+    if (mode === "file") {
+      setJobs([]);
+    } else {
+      setUrlJobs([]);
+      setUrlText("");
+    }
+    setFinished(false);
+  }
+
   async function startUrls() {
     if (!urls.length) return;
     setRunning(true);
@@ -424,7 +435,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 ? `共 ${urls.length} 条链接`
                 : "一行一个直链"}
           </span>
-          <button className="btn ml-auto" onClick={() => (mode === "file" ? setJobs([]) : setUrlJobs([]))} disabled={running || (mode === "file" ? !jobs.length : !urlJobs.length)}>
+          <button className="btn ml-auto" onClick={clearAll} disabled={running || (mode === "file" ? !jobs.length : !urlJobs.length && !urlText)}>
             清空
           </button>
           {mode === "file" ? (
