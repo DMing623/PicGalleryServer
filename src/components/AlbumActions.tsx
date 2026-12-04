@@ -16,6 +16,8 @@ export interface AlbumDto {
   kind: "managed" | "mounted";
   storage: string;
   rootPath: string | null;
+  /** 挂载目录下的子文件夹相册(删除时整个文件夹进入删除黑名单) */
+  mountSub?: boolean;
   visibility: "public" | "private";
   effectivePublic: boolean;
   readonly?: boolean;
@@ -507,7 +509,9 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
             disabled={busy}
             onClick={async () => {
               if (album.kind === "mounted") {
-                if (!(await dlg.confirm({ title: "移除挂载相册", message: `移除挂载相册「${album.name}」?只会删除登记信息,服务器上的原文件不会被删除。`, confirmText: "移除", danger: true }))) return;
+                if (!(await dlg.confirm({ title: "移除挂载相册", message: album.mountSub
+                    ? `删除挂载文件夹相册「${album.name}」?该文件夹会作为一条记录加入「设置 → 删除黑名单」,之后扫描不再收录它(含其中所有文件和子文件夹);服务器上的原文件不会被删除,在黑名单里解除即可恢复到原来的层级。`
+                    : `移除挂载相册「${album.name}」?只会删除登记信息,服务器上的原文件不会被删除。`, confirmText: album.mountSub ? "删除" : "移除", danger: true }))) return;
                 void run(() => api(`/albums/${album.code}`, { method: "DELETE" }), onDeleted ?? onChanged);
               } else {
                 const pick = await dlg.choose({

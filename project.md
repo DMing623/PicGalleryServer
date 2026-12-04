@@ -326,7 +326,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `compat_retention_days`(视频兼容格式缓存留存天数:`NULL`=默认 `HD_CACHE_TTL_DAYS`,`0`=永久,N=最近一次播放后保留 N 天) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
 
-**pgs_blocklist**(删除黑名单):`id`(PK) `media_id`(原记录 id,仅追溯) `album_id` `album_code` `kind` `filename` `mime` `size` `storage` `storage_key` `hash` `taken_at` `sort_at` `meta` `note` `created_by` `created_at`;唯一索引 `(storage,storage_key)`、普通索引 `album_id`。记录"被排除但源文件仍在"的文件;扫描时按 `(ext, 绝对路径)` 跳过。
+**pgs_blocklist**(删除黑名单;`kind='folder'` 的行表示整个相册文件夹,`meta.folder` 存原相册信息,见 §6.12):`id`(PK) `media_id`(原记录 id,仅追溯) `album_id` `album_code` `kind` `filename` `mime` `size` `storage` `storage_key` `hash` `taken_at` `sort_at` `meta` `note` `created_by` `created_at`;唯一索引 `(storage,storage_key)`、普通索引 `album_id`。记录"被排除但源文件仍在"的文件;扫描时按 `(ext, 绝对路径)` 跳过。
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count`。
 
@@ -381,7 +381,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - `relocateExtFile`:把挂载相册(ext)里的文件真正移动到目标相册目录并返回新的 `{storageKey, filename}`,**由调用方在移动成功后再更新数据库**;用 `fs.link`+`unlink`(跨盘回落 `COPYFILE_EXCL`)保证不覆盖已有文件,失败直接抛错;目标或源相册为只读时抛 403。
   - **搬移串行化(v1.3.5)**:`relocateLocalFile` / `relocateExtFile` 外层包 `withMoveLock(row.id, ...)`,同一媒体 id 的搬移互斥;`moveNoOverwrite` 容忍 `unlink` 的 `ENOENT`(并发下另一请求已删源时,目标文件仍有效)。修复并发搬同一文件残留 nlink=2 孤儿硬链接。
   - **建目录回滚(v1.3.5)**:`createManaged` 先 `mkdir` 后 `insert`,insert 失败时 `rm -rf` 已建目录;`cleanName` 过滤 `\u0000-\u001f` 与 `\u007f`(NUL 曾触发 PostgreSQL 22021 → 500 并留孤儿目录)。
-  - 删除挂载相册:只删挂载登记与 `ext` 记录,不动磁盘文件(`purge=true` 才物理删除);若其下挂有 `managed` 受管子相册则安全上移保留。
+  - 删除挂载相册:只删挂载登记与 `ext` 记录,不动磁盘文件(`purge=true` 才物理删除);若其下挂有 `managed` 受管子相册则安全上移保留。**挂载根相册**(其物理路径之上没有别的挂载相册)只解除登记、不进黑名单;**挂载目录下的子文件夹相册**(DTO `mountSub=true`,判定见 `ancestorMountOf`)被删除时,**整个文件夹作为一条 `kind='folder'` 记录写入删除黑名单**(不逐个列出其中文件),原文件保留,扫描遇到黑名单中的目录直接跳过(不进入、不重建相册)。文件夹优先级高于文件:写入文件夹条目的同一事务里,删除黑名单中位于该文件夹内的文件条目与更深层文件夹条目;之后文件夹内路径不再单独写入黑名单(`deleteMediaByIds` 过滤)。`mountDir` 拒绝挂载位于黑名单文件夹内的目录。
   - 删除受管相册:`media=move` 把文件真正搬到父相册目录(根级则 `_inbox`)并更新 `storage_key`;`media=delete` 连文件删除;子相册(及其子树内全部 `local` 物理目录)上移。
 - 扫描:`scanAlbum(code, recursive)`:读取目录(文件 `stat` 8 路受限并发)→ 子目录自动建嵌套相册(跳过 `.`/`@eaDir`/`#recycle`/`node_modules` 等)→ **跳过删除黑名单中的路径** → 新文件批量插入 `pending` 并入队 → `(size, mtime)` 变化的文件重新入队 → 消失/新增按 `(size, mtime)` 配对识别重命名(只改 `storage_key`,保留 id 与备注)→ 其余消失文件先打 `missing_at` 软删除标记(超过 7 天宽限期才真正清理);**消失的子目录同理按整棵子树处理**:先对子树内全部记录打 `missing_at`(同样受熔断保护),子树内所有记录都已缺失超过 7 天(或子树本无记录)才移除相册子树;目录在宽限期内回来则记录自动恢复。扫描互斥覆盖祖先/子孙:父相册(或子相册)正在扫描时,对子相册(或父相册)发起扫描返回 409→ **熔断**:消失比例超过 `SCAN_PRUNE_MAX_RATIO` 且记录数 ≥ `SCAN_PRUNE_MIN_COUNT` 时中止清理并报错(若根目录不可访问同样中止并保留记录)。状态在 `scanStates`(含 `added/removed/updated/renamed/missing/albumsCreated/error`)。
 - `browseDirs(path)`、`assertMountAllowed(abs)`(async,先 `realpath`;受 `ALLOWED_MOUNT_ROOTS` 约束,留空时只允许数据目录与 `/photos /mnt /media /srv /home /volume1`)、`scanAllMounted()`(`SCAN_INTERVAL_MIN` 定时器调用)。
@@ -446,7 +446,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.12 `blocklist.ts`
 - `blockedExtKeys()`:黑名单中 `storage='ext'` 的绝对路径集合(5 秒内存缓存,`invalidateBlocklist()` 失效),扫描时用于跳过。
 - `addToBlocklist(rows, user)`:把即将删除的 `pgs_media` 行写入黑名单(同 `(storage,key)` 已存在则忽略),并冗余保存相册代码。
-- `listBlocklist()`:按创建时间倒序返回,`leftJoin pgs_albums` 带出当前相册名。
+- `listBlocklist()`:按创建时间倒序返回,`leftJoin pgs_albums` 带出当前相册名;每项附 `folder`(文件夹条目 `{files,albums,size}` 摘要,普通文件为 `null`),不返回 `meta`。
+- **文件夹条目**(`FOLDER_KIND='folder'`,无需改表):`storage='ext'`、`storage_key`=文件夹绝对路径、`filename`=相册名、`album_id`=原父相册、`meta.folder`(`FolderInfo`:原相册代码/名称/父相册/可见性/只读/排序/文件数/总大小/相册数)。`unblock(id)` 遇文件夹条目走 `unblockFolder`:校验目录仍在且被某个已登记挂载覆盖 → 事务内删除该条目及其内部残留条目 → 以原代码(冲突则新代码)、原父相册(缺失则回落到物理上级挂载相册)重建挂载相册 → 后台 `scanAlbum` 重新索引全部内容(含曾单独被排除的文件与子文件夹相册),返回 `{id,albumId,albumCode,folder:true}`。`purgeBlocked` 对文件夹条目 `fs.rm` 递归删除整个文件夹(同样要求可写挂载,且拒绝删除挂载根目录);`pruneMissingBlocked` 对文件夹条目按「是否为目录」检测。`blockedFolderRoots()` / `nestedBlockIds(dir)` 供 `albums.ts` 使用。
 - `unblock(id)`:校验源文件仍存在 → 重新插入 `pgs_media`(`status=pending`,沿用原相册/备注/元数据)→ 删除黑名单行 → `enqueue(id, true)` 重新生成缩略图;源文件缺失抛 `source_missing`,已存在同路径记录抛 409。
 - `pruneMissingBlocked({force?})`:**自动清理源文件已不存在的黑名单记录**(源文件都没了,谈不上「解除」;典型:挂载相册里被排除的文件后来在服务器上被直接删掉)。`ready.ts` 启动 60 秒后跑一次,之后每 `BLOCKLIST_PRUNE_INTERVAL_MS`(10 分钟)一次;定时模式需**连续 2 次**检测确认缺失才删(内存计数 `__pgsBlockPrune.strikes`),`POST /blocklist/prune`(设置页「清理失效记录」)`force` 一次即删。保护:只认 `ENOENT/ENOTDIR` 为缺失(权限/IO 错误一律保留);`ext` 记录所属挂载根目录不可访问或是**空目录**(疑似磁盘没挂上)时整个挂载下的记录跳过;`s3` 不检测(网络错误无法与「不存在」区分)。返回 `{checked,removed,skipped}`。
 - `purgeBlocked(id)`:物理删除源文件并移除黑名单行。`ext` 文件按**源文件路径**匹配已登记的挂载(取最深一层)判断只读;匹配不到(登记已移除)同样拒绝。
@@ -548,9 +549,11 @@ DELETE /media/:id?purge=0|1     (purge=1 需要 media.purge,即仅 admin)
   purge=0 → 事务内:记录移入 pgs_blocklist + 删除记录 → 删派生图;源文件保留
              (挂载目录重新扫描时按路径跳过,不会再入库)
 POST /blocklist/:id/restore → 复用原 media_id 重新插入记录(status=pending) + enqueue → 缩略图/预览图重新生成
+                              (文件夹条目:恢复相册到原层级并后台重扫,其中所有内容一并解除黑名单)
 DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 media.purge;源文件删失败返回 409;只读挂载 / 挂载登记已移除 → 403)
 ```
 黑名单记录的源文件若之后在服务器上被删除,定时任务会自动清除该记录(§6.12 `pruneMissingBlocked`)。
+删除挂载目录下的子文件夹相册(`DELETE /albums/:code`,仅 admin)时,黑名单只新增一条文件夹记录,见 §6.6 与 §6.12。
 前端 `Viewer.tsx` 用 `dlg.confirmCheck()` 弹出带勾选框的确认框:勾选"同时删除服务器上的原文件"才 `purge=1`,否则 `purge=0`。批量删除走 `POST /media/batch {action:"delete"}`。
 
 ### 7.5 父子相册不产生重复文件
@@ -683,10 +686,10 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 
 | 方法 路径 | 权限 | 说明 |
 |---|---|---|
-| GET `/blocklist` | media.delete | `{items:[{id,mediaId,albumId,albumCode,albumName,kind,filename,mime,size,storage,storageKey,note,createdBy,createdAt}]}` |
-| POST `/blocklist/:id/restore` | media.delete | 解除黑名单:恢复记录并重新生成缩略图,返回 `{id,albumId}`;源文件不存在 → 400 `source_missing` |
+| GET `/blocklist` | media.delete | `{items:[{id,mediaId,albumId,albumCode,albumName,kind,filename,mime,size,storage,storageKey,note,createdBy,createdAt,folder}]}`;`kind="folder"` 表示整个相册文件夹(`folder={files,albums,size}`,`storageKey`=文件夹绝对路径) |
+| POST `/blocklist/:id/restore` | media.delete | 解除黑名单:恢复记录并重新生成缩略图,返回 `{id,albumId}`;文件夹条目恢复相册到原层级并后台重扫,返回 `{id,albumId,albumCode,folder:true}`;源文件/文件夹不存在 → 400 `source_missing`,所属挂载已不在登记中 → 400 `mount_missing` |
 | POST `/blocklist/prune` | media.delete | 立即检测并清除「源文件已不存在」的记录(服务器每 10 分钟也会自动做一次,见 §6.12),返回 `{checked,removed,skipped}` |
-| DELETE `/blocklist/:id` | media.purge(仅 admin) | 彻底删除:移除服务器源文件并删除黑名单行;挂载文件所在目录为只读、或挂载登记已被移除 → 403 |
+| DELETE `/blocklist/:id` | media.purge(仅 admin) | 彻底删除:移除服务器源文件(文件夹条目 = 递归删除整个文件夹)并删除黑名单行;挂载文件所在目录为只读、或挂载登记已被移除 → 403 |
 
 ### 8.9 站点通知(读取 public,发布需 `notice.publish`)
 
@@ -885,7 +888,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
-| 改删除行为 / 黑名单 / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab` |
+| 改删除行为 / 黑名单(含文件夹条目) / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab`、`components/AlbumActions.tsx`(删除确认文案)、`server/albums.ts#deleteAlbum` |
 | 改水印浓淡 | `.env` 的 `HD_WM_OPACITY`(默认 8);合成逻辑在 `server/hd/watermark.ts` |
 | 改相册管理页层级显示 | `components/settings/AdminTabs.tsx#AlbumManager`(文件夹式导航,移动/删除后按实际 parent 链自动校准面包屑路径) |
 | 加数据库字段 | §5 的三步流程 |

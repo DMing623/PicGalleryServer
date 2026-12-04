@@ -6,7 +6,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, rawQuery } from "@/db";
 import { albums, blocklist, media } from "@/db/schema";
 import { can, type AuthUser } from "./auth";
-import { blockedExtKeys, invalidateBlocklist } from "./blocklist";
+import { blockedExtKeys, blockedFolderRoots, FOLDER_KIND, invalidateBlocklist, nestedBlockIds, type FolderInfo } from "./blocklist";
 import { config, dirs } from "./config";
 import { E } from "./http";
 import { removeDerived } from "./media/derive";
@@ -224,6 +224,7 @@ export async function albumDtos(
 ) {
   const st = await loadStats();
   const showPath = can(user, "album.mount");
+  const mountRoots = mountRootMap(t);
   const coverOf = (a: AlbumRow, depth = 0): string | null => {
     if (a.coverMediaId) return a.coverMediaId;
     const own = st.covers.get(a.id);
@@ -255,6 +256,8 @@ export async function albumDtos(
       kind: a.kind,
       storage: a.storage,
       rootPath: showPath ? a.rootPath : null,
+      /** 挂载目录下的子文件夹相册:删除时整个文件夹进入删除黑名单(只占一条记录) */
+      mountSub: a.kind === "mounted" && !!ancestorMountOf(mountRoots, a.rootPath),
       visibility: a.visibility,
       readonly: a.readonly,
       effectivePublic: effectivelyPublic(t, a),
@@ -513,6 +516,27 @@ function within(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent + path.sep);
 }
 
+/** 已登记挂载相册:绝对路径 → 相册行 */
+function mountRootMap(t: Tree): Map<string, AlbumRow> {
+  const m = new Map<string, AlbumRow>();
+  for (const r of t.rows) if (r.kind === "mounted" && r.rootPath) m.set(r.rootPath, r);
+  return m;
+}
+
+/** 某挂载相册的物理路径之上是否还有另一个已登记的挂载相册(即它是挂载目录下的「子文件夹」相册) */
+function ancestorMountOf(roots: Map<string, AlbumRow>, rootPath: string | null): AlbumRow | null {
+  if (!rootPath) return null;
+  let cur = path.dirname(rootPath);
+  for (let i = 0; i < 64; i++) {
+    const hit = roots.get(cur);
+    if (hit) return hit;
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  return null;
+}
+
 /**
  * 挂载路径白名单校验(issue §1.10):
  *  - 先 realpath,避免用符号链接逃出白名单;
@@ -558,6 +582,9 @@ export async function mountDir(input: {
   const t = await loadTree();
   if (t.rows.some((r) => r.rootPath === abs)) throw E.conflict("该目录已挂载为相册");
   await assertNoOverlap(abs);
+  // 位于「删除黑名单」文件夹之内的目录不能挂载(否则会绕过黑名单把内容重新索引)
+  const blockedDirs = await blockedFolderRoots();
+  if (blockedDirs.some((d) => within(abs, d))) throw E.conflict("该目录位于删除黑名单中的文件夹内,请先在「设置 → 删除黑名单」解除后再挂载");
   const parent = parentOf(t, input.parent);
   const code = `dir_${randomId(8)}`;
   await db.insert(albums).values({
@@ -629,18 +656,21 @@ export async function deleteMediaByIds(
     // 1) 先把「黑名单 + 删除记录」放进同一事务:任何一步失败都不会留下半截状态(issue §2.4)
     await db.transaction(async (tx) => {
       if (block) {
-        const values: Array<typeof blocklist.$inferInsert> = rows.map((r) => ({
+        // 文件优先级低于文件夹:已被整个文件夹屏蔽的路径不再单独写入黑名单
+        const folders = rows.some((r) => r.storage === "ext") ? await blockedFolderRoots() : [];
+        const blockRows = folders.length ? rows.filter((r) => !(r.storage === "ext" && folders.some((d) => within(r.storageKey, d)))) : rows;
+        const values: Array<typeof blocklist.$inferInsert> = blockRows.map((r) => ({
           id: randomId(14), mediaId: r.id, albumId: r.albumId, albumCode: null, kind: r.kind, filename: r.filename,
           mime: r.mime, size: r.size, storage: r.storage, storageKey: r.storageKey, hash: r.hash,
           takenAt: r.takenAt, sortAt: r.sortAt, meta: r.meta, note: r.note, createdBy: opts.user?.id ?? null,
         }));
-        const albumIds = [...new Set(rows.map((r) => r.albumId).filter((v): v is string => !!v))];
+        const albumIds = [...new Set(blockRows.map((r) => r.albumId).filter((v): v is string => !!v))];
         if (albumIds.length) {
           const codes = await tx.select({ id: albums.id, code: albums.code }).from(albums);
           const byId = new Map(codes.map((a) => [a.id, a.code]));
           for (const v of values) v.albumCode = v.albumId ? byId.get(v.albumId) ?? null : null;
         }
-        await tx.insert(blocklist).values(values).onConflictDoNothing();
+        if (values.length) await tx.insert(blocklist).values(values).onConflictDoNothing();
       }
       await tx.delete(media).where(inArray(media.id, chunk));
     });
@@ -906,10 +936,35 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
         await db.update(albums).set({ parentId: parent }).where(eq(albums.id, m.id));
       }
     }
-    const rows = mountedIds.length ? await db.select({ id: media.id }).from(media).where(inArray(media.albumId, mountedIds)) : [];
-    // 解除挂载只清理登记信息:不进入删除黑名单(重新挂载该目录时文件仍会被索引)
+    const rows = mountedIds.length ? await db.select({ id: media.id, size: media.size }).from(media).where(inArray(media.albumId, mountedIds)) : [];
+    // 挂载目录下的子文件夹相册:整个文件夹进入删除黑名单(只记一条,不逐个列出文件),扫描不再重建它;
+    // 挂载根相册 / purge:只清理登记信息(重新挂载该目录时文件仍会被索引)
+    const folderBlock = !opts.purge && a.rootPath && ancestorMountOf(mountRootMap(t), a.rootPath) ? a.rootPath : null;
     if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), opts.purge, { user: opts.user, block: false });
-    if (mountedIds.length) await db.delete(albums).where(inArray(albums.id, mountedIds));
+    if (folderBlock) {
+      const parentRow = parent ? t.byId.get(parent) : undefined;
+      const info: FolderInfo = {
+        code: a.code, name: a.name, description: a.description, parentId: parent, parentCode: parentRow?.code ?? null,
+        visibility: a.visibility === "public" ? "public" : "private", readonly: a.readonly, sortOrder: a.sortOrder,
+        files: rows.length, size: rows.reduce((n, r) => n + Number(r.size || 0), 0), albums: mountedIds.length,
+      };
+      const nested = await nestedBlockIds(folderBlock); // 文件夹优先级高于文件:其中已有的文件/子文件夹条目一并消失
+      await db.transaction(async (tx) => {
+        if (nested.length) await tx.delete(blocklist).where(inArray(blocklist.id, nested));
+        if (mountedIds.length) await tx.delete(albums).where(inArray(albums.id, mountedIds));
+        await tx
+          .insert(blocklist)
+          .values({
+            id: randomId(14), mediaId: null, albumId: parent, albumCode: parentRow?.code ?? null, kind: FOLDER_KIND,
+            filename: a.name, mime: "inode/directory", size: info.size, storage: "ext", storageKey: folderBlock,
+            meta: { folder: info }, note: a.description ?? "", createdBy: opts.user?.id ?? null,
+          })
+          .onConflictDoNothing();
+      });
+      invalidateBlocklist();
+    } else if (mountedIds.length) {
+      await db.delete(albums).where(inArray(albums.id, mountedIds));
+    }
   } else {
     const parent = a.parentId ?? null;
     const aRelDir = a.storage === "local" ? await resolveActualManagedRelDir(t, a) : null;
@@ -1118,6 +1173,8 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
     const abs = path.join(a.rootPath, e.name);
     if (e.isDirectory()) {
       if (!recursive || SKIP_DIR.test(e.name)) continue;
+      // 已加入删除黑名单的整个文件夹:不进入、不建相册
+      if (blocked.has(abs)) continue;
       if (depth >= config.scanMaxDepth) {
         // 超过深度上限:不再下探,但要计数并提示,避免"文件在却搜不到"的静默丢失
         s.truncated++;

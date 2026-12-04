@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, isUniqueViolation } from "@/db";
 import { albums, blocklist, media } from "@/db/schema";
 import type { AuthUser } from "./auth";
@@ -22,6 +22,58 @@ import { driverFor } from "./storage";
  */
 
 type Row = typeof media.$inferSelect;
+type BlockRow = typeof blocklist.$inferSelect;
+
+/**
+ * 文件夹条目:删除挂载目录下的整个子相册(文件夹)时,黑名单只记录这一个文件夹,不再逐个列出其中的文件。
+ *  - 复用 pgs_blocklist 表(无需改表结构):kind = "folder",storage = "ext",storage_key = 文件夹绝对路径;
+ *    meta.folder 保存原相册信息(代码/名称/父相册/可见性/只读/文件数/总大小),用于解除时原样恢复层级;
+ *  - 优先级:文件夹 > 文件。整个文件夹入黑名单时,其中已有的文件条目(及更深层的文件夹条目)一并消失;
+ *  - 解除文件夹:恢复相册到原层级,其中全部内容(含曾单独被排除的文件)重新参与扫描。
+ */
+export const FOLDER_KIND = "folder";
+
+export interface FolderInfo {
+  code: string;
+  name: string;
+  description?: string;
+  parentId: string | null;
+  parentCode: string | null;
+  visibility: "public" | "private";
+  readonly: boolean;
+  sortOrder?: number;
+  /** 删除时该文件夹(含子相册)内的文件数 / 总字节数 / 相册数 */
+  files: number;
+  size: number;
+  albums: number;
+}
+
+function folderInfoOf(b: Pick<BlockRow, "meta">): FolderInfo | null {
+  const m = b.meta as { folder?: FolderInfo } | null;
+  return m && typeof m === "object" && m.folder ? m.folder : null;
+}
+
+function isInside(child: string, dir: string): boolean {
+  return child === dir || child.startsWith(dir + path.sep);
+}
+
+/** 当前黑名单中的文件夹条目路径 */
+export async function blockedFolderRoots(): Promise<string[]> {
+  const rows = await db
+    .select({ k: blocklist.storageKey })
+    .from(blocklist)
+    .where(and(eq(blocklist.storage, "ext"), eq(blocklist.kind, FOLDER_KIND)));
+  return rows.map((r) => r.k);
+}
+
+/** 找出黑名单中位于 dir 之内(不含 dir 本身)的全部条目 id(文件与更深层文件夹),供「文件夹优先级更高」时清理 */
+export async function nestedBlockIds(dir: string): Promise<string[]> {
+  const rows = await db
+    .select({ id: blocklist.id, k: blocklist.storageKey })
+    .from(blocklist)
+    .where(eq(blocklist.storage, "ext"));
+  return rows.filter((r) => r.k !== dir && isInside(r.k, dir)).map((r) => r.id);
+}
 
 /** 扫描时用于快速跳过的 ext 路径集合(5 秒内存缓存) */
 let extCache: { at: number; keys: Set<string> } | null = null;
@@ -86,11 +138,17 @@ export async function listBlocklist() {
       createdBy: blocklist.createdBy,
       createdAt: blocklist.createdAt,
       albumName: albums.name,
+      meta: blocklist.meta,
     })
     .from(blocklist)
     .leftJoin(albums, eq(blocklist.albumId, albums.id))
     .orderBy(desc(blocklist.createdAt));
-  return rows;
+  // 文件条目的 meta 体积大且列表用不到,只对文件夹条目提取摘要
+  return rows.map(({ meta, ...r }) => {
+    if (r.kind !== FOLDER_KIND) return { ...r, folder: null as null | { files: number; albums: number; size: number } };
+    const f = folderInfoOf({ meta });
+    return { ...r, folder: { files: f?.files ?? 0, albums: f?.albums ?? 1, size: f?.size ?? r.size } };
+  });
 }
 
 async function getEntry(id: string) {
@@ -102,6 +160,7 @@ async function getEntry(id: string) {
 /** 解除黑名单:恢复媒体记录(状态 pending)并重新生成缩略图/预览图 */
 export async function unblock(id: string) {
   const b = await getEntry(id);
+  if (b.kind === FOLDER_KIND) return unblockFolder(b);
   const driver = await driverFor(b.storage);
   const info = await driver.stat(b.storageKey);
   if (!info) throw E.badRequest("源文件已不存在,无法恢复(可直接彻底删除该记录)", "source_missing");
@@ -149,6 +208,67 @@ export async function unblock(id: string) {
   return { id: newId, albumId };
 }
 
+/**
+ * 解除文件夹黑名单:把相册恢复到原来的层级,并重新扫描该文件夹(其中所有内容、含曾单独被排除的文件都恢复)。
+ * 原相册代码尽量沿用(外链/书签不失效);原父相册已不存在时回落到物理上级目录对应的挂载相册。
+ */
+async function unblockFolder(b: BlockRow) {
+  const dir = b.storageKey;
+  const st = await fs.stat(dir).catch(() => null);
+  if (!st?.isDirectory()) throw E.badRequest("文件夹已不存在,无法恢复(可直接彻底删除该记录)", "source_missing");
+  const info = folderInfoOf(b);
+
+  const all = await db
+    .select({ id: albums.id, code: albums.code, kind: albums.kind, rootPath: albums.rootPath, visibility: albums.visibility, readonly: albums.readonly })
+    .from(albums);
+  const mounts = all.filter((a) => a.kind === "mounted" && a.rootPath);
+  const existing = mounts.find((a) => a.rootPath === dir);
+  const covering = mounts
+    .filter((a) => isInside(dir, a.rootPath as string) && a.rootPath !== dir)
+    .sort((x, y) => (y.rootPath as string).length - (x.rootPath as string).length)[0];
+  if (!existing && !covering) {
+    throw E.badRequest("该文件夹所属的挂载目录已不在登记中,无法恢复(请先重新挂载其上级目录,或直接删除该记录)", "mount_missing");
+  }
+  const parent =
+    (info?.parentId ? all.find((a) => a.id === info.parentId) : undefined) ??
+    mounts.find((a) => a.rootPath === path.dirname(dir)) ??
+    covering ??
+    null;
+
+  const nested = await nestedBlockIds(dir);
+  let albumId = existing?.id ?? null;
+  let albumCode = existing?.code ?? null;
+  await db.transaction(async (tx) => {
+    await tx.delete(blocklist).where(eq(blocklist.id, b.id));
+    if (nested.length) await tx.delete(blocklist).where(inArray(blocklist.id, nested));
+    if (existing) return;
+    let code = info?.code && /^dir_[A-Za-z0-9]+$/.test(info.code) ? info.code : `dir_${randomId(8)}`;
+    if (all.some((a) => a.code === code)) code = `dir_${randomId(8)}`;
+    albumId = randomId(14);
+    albumCode = code;
+    await tx.insert(albums).values({
+      id: albumId,
+      code,
+      name: info?.name || path.basename(dir) || dir,
+      description: info?.description ?? "",
+      parentId: parent?.id ?? null,
+      kind: "mounted",
+      storage: "ext",
+      rootPath: dir,
+      visibility: info?.visibility ?? (parent?.visibility as "public" | "private" | undefined) ?? "private",
+      readonly: info?.readonly ?? parent?.readonly ?? true,
+      sortOrder: info?.sortOrder ?? 0,
+    });
+  });
+  invalidateBlocklist();
+
+  // 动态引入:albums.ts 静态依赖本模块,这里避免循环引用
+  const alb = await import("./albums");
+  alb.invalidateAlbums();
+  if (albumCode) void alb.scanAlbum(albumCode, true).catch((e) => console.warn("[blocklist] 恢复文件夹后扫描未执行,将由定时扫描补齐:", (e as Error)?.message ?? e));
+  return { id: albumId, albumId, albumCode, folder: true };
+}
+
 /** 彻底删除:移除服务器上的源文件并删除黑名单记录 */
 export async function purgeBlocked(id: string) {
   const b = await getEntry(id);
@@ -167,9 +287,19 @@ export async function purgeBlocked(id: string) {
     }
     if (!best) throw E.forbidden("该文件所在的挂载目录已不在登记中,无法确认是否可写,不能物理删除(请先重新挂载为可写目录)");
     if (best.readonly) throw E.forbidden("该文件位于只读挂载目录,不能物理删除");
+    // 文件夹条目:绝不允许删除挂载根目录本身
+    if (b.kind === FOLDER_KIND && best.root === b.storageKey) throw E.forbidden("不能物理删除挂载根目录");
   }
   try {
-    await (await driverFor(b.storage)).remove(b.storageKey);
+    if (b.kind === FOLDER_KIND) {
+      if (b.storage !== "ext" || !path.isAbsolute(b.storageKey) || b.storageKey === path.parse(b.storageKey).root) throw new Error("非法的文件夹路径");
+      await fs.rm(b.storageKey, { recursive: true, force: true });
+      // 文件夹内部残留的黑名单条目一并清理
+      const nested = await nestedBlockIds(b.storageKey);
+      if (nested.length) await db.delete(blocklist).where(inArray(blocklist.id, nested));
+    } else {
+      await (await driverFor(b.storage)).remove(b.storageKey);
+    }
   } catch (e) {
     console.error("[blocklist] remove source failed", b.storageKey, e);
     throw E.conflict(`删除源文件失败:${(e as Error)?.message ?? e}`);
@@ -192,10 +322,10 @@ const prune = (g.__pgsBlockPrune ??= { strikes: new Map(), running: false });
 type Presence = "exists" | "missing" | "unknown";
 
 /** 只有 ENOENT / ENOTDIR 才算「确认缺失」;权限、IO 等错误一律 unknown(宁可保留记录) */
-async function probeFile(abs: string): Promise<Presence> {
+async function probeFile(abs: string, dir = false): Promise<Presence> {
   try {
     const st = await fs.stat(abs);
-    return st.isFile() ? "exists" : "missing";
+    return (dir ? st.isDirectory() : st.isFile()) ? "exists" : "missing";
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unknown";
@@ -219,7 +349,7 @@ export async function pruneMissingBlocked(opts: { force?: boolean } = {}): Promi
   prune.running = true;
   try {
     const rows = await db
-      .select({ id: blocklist.id, storage: blocklist.storage, storageKey: blocklist.storageKey })
+      .select({ id: blocklist.id, storage: blocklist.storage, storageKey: blocklist.storageKey, kind: blocklist.kind })
       .from(blocklist);
     const mounts = (await db.select({ rootPath: albums.rootPath }).from(albums).where(eq(albums.kind, "mounted")))
       .map((m) => (m.rootPath ? path.resolve(m.rootPath) : ""))
@@ -261,7 +391,7 @@ export async function pruneMissingBlocked(opts: { force?: boolean } = {}): Promi
       }
       if (!abs) continue; // s3 / 非法路径:不检测
       checked++;
-      const p = await probeFile(abs);
+      const p = await probeFile(abs, r.kind === FOLDER_KIND);
       if (p === "missing") {
         const n = (prune.strikes.get(r.id) ?? 0) + 1;
         if (opts.force || n >= BLOCKLIST_PRUNE_STRIKES) toRemove.push(r.id);

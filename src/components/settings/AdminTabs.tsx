@@ -572,6 +572,8 @@ interface BlockRow {
   note: string;
   createdBy: string | null;
   createdAt: string;
+  /** 文件夹条目(整个相册文件夹被删除)的摘要;普通文件为 null */
+  folder: { files: number; albums: number; size: number } | null;
 }
 
 export function BlocklistTab({ active = true }: { active?: boolean }) {
@@ -639,6 +641,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
       await load();
       window.dispatchEvent(new Event("pgs:albums"));
       window.dispatchEvent(new Event("pgs:changed"));
+      if (it.folder) await dlg.alert(`文件夹「${it.filename}」已恢复为相册,并回到原来的层级;其中的内容正在后台重新扫描入库。`, "已解除");
     } catch (e) {
       await dlg.alert((e as Error).message, "解除失败");
     } finally {
@@ -665,7 +668,10 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
   }
 
   async function purge(it: BlockRow) {
-    if (!(await dlg.confirm({ title: "彻底删除源文件", message: `将从服务器删除源文件:\n${it.storageKey}\n\n此操作不可恢复。`, confirmText: "彻底删除", danger: true }))) return;
+    const msg = it.folder
+      ? `将从服务器删除整个文件夹及其中的全部内容:\n${it.storageKey}\n\n此操作不可恢复。`
+      : `将从服务器删除源文件:\n${it.storageKey}\n\n此操作不可恢复。`;
+    if (!(await dlg.confirm({ title: it.folder ? "彻底删除文件夹" : "彻底删除源文件", message: msg, confirmText: "彻底删除", danger: true }))) return;
     setBusy(it.id);
     try {
       await api(`/blocklist/${it.id}`, { method: "DELETE" });
@@ -683,6 +689,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
         <h2 className="mb-1 font-semibold">删除黑名单</h2>
         <p className="muted text-xs leading-relaxed">
           在图片/视频详情页删除时,若未勾选「同时删除服务器上的原文件」,记录会出现在这里:源文件仍保留在服务器上,但被本项目排除,挂载目录重新扫描也不会再入库。
+          整个相册文件夹被删除时,这里只显示该文件夹一条记录(不逐个列出其中的文件),解除后相册回到原来的层级,其中全部内容一并恢复。
           点击「解除」即可恢复记录并重新生成缩略图/预览图;点击「彻底删除」才会真正移除源文件(仅管理员)。
           服务器会定时检测源文件是否还在:文件已在服务器上被删除的记录会自动清除(挂载目录暂时不可用时不会误清)。
         </p>
@@ -702,17 +709,17 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
           <div key={it.id} className="glass overflow-hidden rounded-2xl p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 font-medium break-all">{it.filename}</span>
-              <span className="chip">{it.kind === "video" ? "视频" : "图片"}</span>
+              <span className="chip">{it.folder ? "📁 文件夹" : it.kind === "video" ? "视频" : "图片"}</span>
               <span className="chip">{it.storage}</span>
-              <span className="muted text-xs">{bytes(it.size)}</span>
-              {it.albumName || it.albumCode ? <span className="chip max-w-full break-all">原相册:{it.albumName ?? it.albumCode}</span> : <span className="chip">未归类</span>}
+              <span className="muted text-xs">{it.folder ? `${it.folder.files} 个文件${it.folder.albums > 1 ? ` · ${it.folder.albums} 个相册` : ""} · ` : ""}{bytes(it.size)}</span>
+              {it.albumName || it.albumCode ? <span className="chip max-w-full break-all">{it.folder ? "所在相册" : "原相册"}:{it.albumName ?? it.albumCode}</span> : <span className="chip">{it.folder ? "顶层" : "未归类"}</span>}
             </div>
             <p className="muted mt-0.5 break-all text-xs">{it.storageKey}</p>
             <p className="muted mt-0.5 text-xs">加入时间 {dateTime(it.createdAt)}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <button className="btn btn-primary !py-1 text-xs" disabled={busy === it.id} onClick={() => restore(it)}>↩ 解除黑名单</button>
+              <button className="btn btn-primary !py-1 text-xs" disabled={busy === it.id} onClick={() => restore(it)}>{it.folder ? "↩ 解除并恢复相册" : "↩ 解除黑名单"}</button>
               {canPurge && (
-                <button className="btn btn-danger !py-1 text-xs" disabled={busy === it.id} onClick={() => purge(it)}>🗑 彻底删除源文件</button>
+                <button className="btn btn-danger !py-1 text-xs" disabled={busy === it.id} onClick={() => purge(it)}>{it.folder ? "🗑 彻底删除文件夹" : "🗑 彻底删除源文件"}</button>
               )}
             </div>
           </div>

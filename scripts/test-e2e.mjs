@@ -1443,6 +1443,46 @@ async function sMount() {
   r = await admin.patch(`/albums/${k2024.code}`, { parent: null });
   if (DATA) ok(fs.existsSync(path.join(DATA, "albums", MChildManaged.code, `mgd-mix-${tag}.jpg`)), "挂载相册移回顶层后其下 local 受管子相册目录同步迁回顶层");
 
+  // 删除挂载目录下的「整个子文件夹相册」:删除黑名单只记一条文件夹记录(文件夹 > 文件),扫描不再重建,解除后回到原层级
+  {
+    const tripHost = path.join(H, "2024/trip");
+    const tripAbs = path.join(V, "2024/trip");
+    // 前置:往该子目录放两个新文件并扫描入库(前面的章节可能已把原有文件排除/移走)
+    for (const n of ["fa", "fb"]) {
+      fs.writeFileSync(path.join(tripHost, `blkdir-${n}-${tag}.jpg`), fs.readFileSync(S("dup-source.jpg")));
+      try { fs.chmodSync(path.join(tripHost, `blkdir-${n}-${tag}.jpg`), 0o666); } catch {}
+    }
+    r = await admin.post(`/albums/${M.code}/scan?wait=1&recursive=1`);
+    let inTrip = await list(trip.code);
+    ok(inTrip.length >= 2, "子文件夹相册内有文件(前置)", String(inTrip.length));
+    const f0 = inTrip[0];
+    r = await admin.del(`/media/${f0.id}`);
+    ok(r.status === 200 && r.data.blocked, "先把文件夹内一个文件单独加入黑名单");
+    r = await admin.get(`/albums/${trip.code}`);
+    ok(r.status === 200 && r.data.mountSub === true, "子文件夹相册带 mountSub 标记");
+    r = await admin.del(`/albums/${trip.code}`);
+    ok(r.status === 200, "删除挂载子文件夹相册", r.buf.toString().slice(0, 150));
+    let items = (await admin.get("/blocklist")).data.items;
+    const fe = items.find((x) => x.storageKey === tripAbs);
+    ok(!!fe && fe.kind === "folder" && !!fe.folder, "黑名单显示该文件夹(一条记录)", JSON.stringify(fe || {}).slice(0, 200));
+    ok(!items.some((x) => x.storageKey.startsWith(tripAbs + path.sep)), "文件夹优先于文件:其中的文件条目已消失");
+    ok(fs.existsSync(path.join(tripHost, path.basename(f0.storageKey || f0.filename))) || listFilesRec(tripHost).length >= 1, "删除文件夹相册不动磁盘文件");
+    r = await admin.get(`/albums/${trip.code}`);
+    eq(r.status, 404, "删除后相册不存在");
+    r = await admin.post(`/albums/${M.code}/scan?wait=1&recursive=1`);
+    ok(r.status === 200 && r.data.albumsCreated === 0, "重新扫描不会重建被删除的文件夹相册", JSON.stringify(r.data));
+    r = await admin.get(`/albums/${k2024.code}`);
+    ok(!r.data.children.some((k) => k.name === "trip"), "父相册下不再出现该文件夹");
+    r = await admin.post(`/blocklist/${fe.id}/restore`);
+    ok(r.status === 200 && r.data.folder === true, "解除文件夹黑名单", r.buf.toString().slice(0, 200));
+    await waitFor(async () => (await list(trip.code)).length >= inTrip.length, { timeout: 60_000, what: "文件夹恢复后重新入库" });
+    r = await admin.get(`/albums/${trip.code}`);
+    ok(r.status === 200 && r.data.parent === k2024.code, "恢复到原来的相册层级(沿用原代码与父相册)", JSON.stringify({ s: r.status, p: r.data?.parent }));
+    ok((await list(trip.code)).some((i) => i.filename === f0.filename), "曾单独被排除的文件也一并恢复");
+    items = (await admin.get("/blocklist")).data.items;
+    ok(!items.some((x) => x.storageKey === tripAbs || x.storageKey.startsWith(tripAbs + path.sep)), "解除后黑名单中不再有该文件夹及其内容");
+  }
+
   // 熔断:一次扫描大面积消失时不批量清理(样本 ≥ SCAN_PRUNE_MIN_COUNT 才触发,小库不测)
   // 删除挂载相册:源文件保留,已移到顶层的物理子目录挂载一并清理,且挂在其下的受管相册上移保留而不被误删
   const before = listFilesRec(H).length;
