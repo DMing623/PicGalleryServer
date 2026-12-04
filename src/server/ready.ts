@@ -8,6 +8,7 @@ import { media } from "@/db/schema";
 import { scanAllMounted } from "./albums";
 import { syncEnvAdmin } from "./auth";
 import { config, dirs } from "./config";
+import { BLOCKLIST_PRUNE_INTERVAL_MS, pruneMissingBlocked } from "./blocklist";
 import { purgeExpiredKeys } from "./keys";
 import { sweepHdCache } from "./hd/cache";
 import { sweepCompatCache } from "./media/compat";
@@ -104,6 +105,10 @@ async function init() {
   void sweepVideoCache().catch(() => undefined);
   void sweepCompatCache().catch(() => undefined);
   hourly.unref();
+  // 删除黑名单:源文件已不存在的记录自动清除(连续两次确认缺失才删,见 blocklist.ts#pruneMissingBlocked)
+  const blockPrune = setInterval(() => void pruneMissingBlocked().catch(() => undefined), BLOCKLIST_PRUNE_INTERVAL_MS);
+  blockPrune.unref();
+  setTimeout(() => void pruneMissingBlocked().catch(() => undefined), 60_000).unref();
   void purgeExpiredKeys().catch(() => undefined);
   // 疑似损坏文件的自动清理(停止上传满 CORRUPT_AUTO_PURGE_HOURS 小时后)
   startCorruptSweeper();

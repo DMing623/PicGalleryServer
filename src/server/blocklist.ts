@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import fs from "node:fs/promises";
 import path from "node:path";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { db, isUniqueViolation } from "@/db";
 import { albums, blocklist, media } from "@/db/schema";
 import type { AuthUser } from "./auth";
+import { config } from "./config";
 import { E } from "./http";
 import { randomId } from "./media/types";
 import { enqueue } from "./queue";
@@ -175,4 +177,111 @@ export async function purgeBlocked(id: string) {
   await db.delete(blocklist).where(eq(blocklist.id, id));
   invalidateBlocklist();
   return { deleted: true };
+}
+
+/* ---------- 源文件已不存在的黑名单记录:自动清理 ---------- */
+
+/** 连续几次检测都「确认缺失」才清理(定时任务;手动清理不受此限) */
+export const BLOCKLIST_PRUNE_STRIKES = 2;
+/** 定时检测间隔 */
+export const BLOCKLIST_PRUNE_INTERVAL_MS = 10 * 60_000;
+
+const g = globalThis as typeof globalThis & { __pgsBlockPrune?: { strikes: Map<string, number>; running: boolean } };
+const prune = (g.__pgsBlockPrune ??= { strikes: new Map(), running: false });
+
+type Presence = "exists" | "missing" | "unknown";
+
+/** 只有 ENOENT / ENOTDIR 才算「确认缺失」;权限、IO 等错误一律 unknown(宁可保留记录) */
+async function probeFile(abs: string): Promise<Presence> {
+  try {
+    const st = await fs.stat(abs);
+    return st.isFile() ? "exists" : "missing";
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unknown";
+  }
+}
+
+function localAbsOrNull(key: string): string | null {
+  const abs = path.resolve(config.dataDir, key);
+  return abs === config.dataDir || abs.startsWith(config.dataDir + path.sep) ? abs : null;
+}
+
+/**
+ * 检测黑名单里每条记录的源文件是否还在,不在了就删除记录(源文件都没了,谈不上「解除」)。
+ *  - 典型场景:挂载相册里被排除的文件,之后在服务器上被直接删掉。
+ *  - 保护:① 挂载目录本身不可访问 / 是空目录(疑似磁盘没挂上)→ 该挂载下的记录一律跳过;
+ *          ② 定时模式要连续 BLOCKLIST_PRUNE_STRIKES 次确认缺失才删;`force`(设置页手动「立即清理」)只需一次;
+ *          ③ 只认 ENOENT/ENOTDIR 为缺失;对象存储(s3)不检测(网络错误无法与「不存在」区分)。
+ */
+export async function pruneMissingBlocked(opts: { force?: boolean } = {}): Promise<{ checked: number; removed: number; skipped: number }> {
+  if (prune.running) return { checked: 0, removed: 0, skipped: 0 };
+  prune.running = true;
+  try {
+    const rows = await db
+      .select({ id: blocklist.id, storage: blocklist.storage, storageKey: blocklist.storageKey })
+      .from(blocklist);
+    const mounts = (await db.select({ rootPath: albums.rootPath }).from(albums).where(eq(albums.kind, "mounted")))
+      .map((m) => (m.rootPath ? path.resolve(m.rootPath) : ""))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length); // 最深的一层优先
+    const rootOk = new Map<string, boolean>();
+    const rootUsable = async (root: string) => {
+      let v = rootOk.get(root);
+      if (v === undefined) {
+        try {
+          const st = await fs.stat(root);
+          v = st.isDirectory() && (await fs.readdir(root)).length > 0;
+        } catch {
+          v = false;
+        }
+        rootOk.set(root, v);
+      }
+      return v;
+    };
+
+    const alive = new Set(rows.map((r) => r.id));
+    for (const k of [...prune.strikes.keys()]) if (!alive.has(k)) prune.strikes.delete(k);
+
+    const toRemove: string[] = [];
+    let checked = 0;
+    let skipped = 0;
+    for (const r of rows) {
+      let abs: string | null = null;
+      if (r.storage === "ext") {
+        if (!path.isAbsolute(r.storageKey)) continue;
+        abs = path.resolve(r.storageKey);
+        const root = mounts.find((m) => abs === m || abs!.startsWith(m + path.sep));
+        if (root && !(await rootUsable(root))) {
+          skipped++;
+          continue;
+        }
+      } else if (r.storage === "local") {
+        abs = localAbsOrNull(r.storageKey);
+      }
+      if (!abs) continue; // s3 / 非法路径:不检测
+      checked++;
+      const p = await probeFile(abs);
+      if (p === "missing") {
+        const n = (prune.strikes.get(r.id) ?? 0) + 1;
+        if (opts.force || n >= BLOCKLIST_PRUNE_STRIKES) toRemove.push(r.id);
+        else prune.strikes.set(r.id, n);
+      } else {
+        prune.strikes.delete(r.id);
+        if (p === "unknown") skipped++;
+      }
+    }
+    for (let i = 0; i < toRemove.length; i += 200) {
+      const part = toRemove.slice(i, i + 200);
+      await db.delete(blocklist).where(inArray(blocklist.id, part));
+      for (const id of part) prune.strikes.delete(id);
+    }
+    if (toRemove.length) {
+      invalidateBlocklist();
+      console.log(`[blocklist] 源文件已不存在,自动清理 ${toRemove.length} 条黑名单记录`);
+    }
+    return { checked, removed: toRemove.length, skipped };
+  } finally {
+    prune.running = false;
+  }
 }

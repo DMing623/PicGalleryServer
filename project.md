@@ -448,6 +448,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `addToBlocklist(rows, user)`:把即将删除的 `pgs_media` 行写入黑名单(同 `(storage,key)` 已存在则忽略),并冗余保存相册代码。
 - `listBlocklist()`:按创建时间倒序返回,`leftJoin pgs_albums` 带出当前相册名。
 - `unblock(id)`:校验源文件仍存在 → 重新插入 `pgs_media`(`status=pending`,沿用原相册/备注/元数据)→ 删除黑名单行 → `enqueue(id, true)` 重新生成缩略图;源文件缺失抛 `source_missing`,已存在同路径记录抛 409。
+- `pruneMissingBlocked({force?})`:**自动清理源文件已不存在的黑名单记录**(源文件都没了,谈不上「解除」;典型:挂载相册里被排除的文件后来在服务器上被直接删掉)。`ready.ts` 启动 60 秒后跑一次,之后每 `BLOCKLIST_PRUNE_INTERVAL_MS`(10 分钟)一次;定时模式需**连续 2 次**检测确认缺失才删(内存计数 `__pgsBlockPrune.strikes`),`POST /blocklist/prune`(设置页「清理失效记录」)`force` 一次即删。保护:只认 `ENOENT/ENOTDIR` 为缺失(权限/IO 错误一律保留);`ext` 记录所属挂载根目录不可访问或是**空目录**(疑似磁盘没挂上)时整个挂载下的记录跳过;`s3` 不检测(网络错误无法与「不存在」区分)。返回 `{checked,removed,skipped}`。
 - `purgeBlocked(id)`:物理删除源文件并移除黑名单行。`ext` 文件按**源文件路径**匹配已登记的挂载(取最深一层)判断只读;匹配不到(登记已移除)同样拒绝。
 - 唯一约束冲突统一用 `@/db` 的 `isUniqueViolation()` 判断(兼容 PG `23505` 与 SQLite `UNIQUE constraint failed`)。
 - 刻意不 import `albums.ts`(避免与 `albums.ts → blocklist.ts` 形成循环依赖)。
@@ -549,6 +550,7 @@ DELETE /media/:id?purge=0|1     (purge=1 需要 media.purge,即仅 admin)
 POST /blocklist/:id/restore → 复用原 media_id 重新插入记录(status=pending) + enqueue → 缩略图/预览图重新生成
 DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 media.purge;源文件删失败返回 409;只读挂载 / 挂载登记已移除 → 403)
 ```
+黑名单记录的源文件若之后在服务器上被删除,定时任务会自动清除该记录(§6.12 `pruneMissingBlocked`)。
 前端 `Viewer.tsx` 用 `dlg.confirmCheck()` 弹出带勾选框的确认框:勾选"同时删除服务器上的原文件"才 `purge=1`,否则 `purge=0`。批量删除走 `POST /media/batch {action:"delete"}`。
 
 ### 7.5 父子相册不产生重复文件
@@ -683,6 +685,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 |---|---|---|
 | GET `/blocklist` | media.delete | `{items:[{id,mediaId,albumId,albumCode,albumName,kind,filename,mime,size,storage,storageKey,note,createdBy,createdAt}]}` |
 | POST `/blocklist/:id/restore` | media.delete | 解除黑名单:恢复记录并重新生成缩略图,返回 `{id,albumId}`;源文件不存在 → 400 `source_missing` |
+| POST `/blocklist/prune` | media.delete | 立即检测并清除「源文件已不存在」的记录(服务器每 10 分钟也会自动做一次,见 §6.12),返回 `{checked,removed,skipped}` |
 | DELETE `/blocklist/:id` | media.purge(仅 admin) | 彻底删除:移除服务器源文件并删除黑名单行;挂载文件所在目录为只读、或挂载登记已被移除 → 403 |
 
 ### 8.9 站点通知(读取 public,发布需 `notice.publish`)
@@ -811,6 +814,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 启动恢复 pending 上限 | 20000 条 | `ready.ts` | 超出只警告 |
 | 缓存 TTL | 相册树 10s、相册统计 5s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
 | 软删除宽限期 `MISSING_GRACE_MS` | 7 天 | `albums.ts` | — |
+| 黑名单失效记录自动清理 | 每 10 分钟检测,连续 2 次确认源文件缺失才删(`BLOCKLIST_PRUNE_INTERVAL_MS` / `BLOCKLIST_PRUNE_STRIKES`) | `blocklist.ts` / `ready.ts` | — |
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
 | 登录失败限流 | IP 10 次 / 用户名 20 次 / 10 分钟 | `auth.ts` | — |
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
@@ -877,7 +881,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
-| 改删除行为 / 黑名单 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab` |
+| 改删除行为 / 黑名单 / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab` |
 | 改水印浓淡 | `.env` 的 `HD_WM_OPACITY`(默认 8);合成逻辑在 `server/hd/watermark.ts` |
 | 改相册管理页层级显示 | `components/settings/AdminTabs.tsx#AlbumManager`(文件夹式导航,移动/删除后按实际 parent 链自动校准面包屑路径) |
 | 加数据库字段 | §5 的三步流程 |

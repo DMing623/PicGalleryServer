@@ -325,7 +325,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rm <id> [--purge]
   media move <id,id,..> --album 代码|none | media reprocess <id,id,..>
-  blocklist list | blocklist restore <id> | blocklist purge <id>
+  blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥
   user list | user add <用户名> --pw 密码 [--role admin|manager|uploader|viewer]
   user set <用户名> [--role r] [--pw 新密码] [--disable|--enable] | user rm <用户名>
@@ -400,6 +400,8 @@ async function main() {
           return out(await call("POST", `/blocklist/${a1}/restore`));
         case "purge":
           return out(await call("DELETE", `/blocklist/${a1}`));
+        case "prune":
+          return out(await call("POST", "/blocklist/prune"));
         default:
           throw new Error("未知 blocklist 子命令");
       }

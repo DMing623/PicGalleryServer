@@ -600,6 +600,15 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
     if (active) void load();
   }, [load, active]);
 
+  // 服务器每 10 分钟会自动清除「源文件已不存在」的记录;页面可见时每 60 秒同步一次列表
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 60_000);
+    return () => clearInterval(t);
+  }, [load, active]);
+
   useEffect(() => {
     let queued = false;
     const onChanged = () => {
@@ -637,6 +646,24 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
     }
   }
 
+  async function pruneNow() {
+    setBusy("prune");
+    try {
+      const r = await api<{ checked: number; removed: number; skipped: number }>("/blocklist/prune", { method: "POST" });
+      await load();
+      await dlg.alert(
+        r.removed
+          ? `已清除 ${r.removed} 条源文件已不存在的记录(共检测 ${r.checked} 条)。`
+          : `已检测 ${r.checked} 条记录,没有发现源文件缺失的记录。${r.skipped ? `\n另有 ${r.skipped} 条因挂载目录暂不可用等原因被跳过。` : ""}`,
+        "检测完成",
+      );
+    } catch (e) {
+      await dlg.alert((e as Error).message, "检测失败");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function purge(it: BlockRow) {
     if (!(await dlg.confirm({ title: "彻底删除源文件", message: `将从服务器删除源文件:\n${it.storageKey}\n\n此操作不可恢复。`, confirmText: "彻底删除", danger: true }))) return;
     setBusy(it.id);
@@ -657,10 +684,14 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
         <p className="muted text-xs leading-relaxed">
           在图片/视频详情页删除时,若未勾选「同时删除服务器上的原文件」,记录会出现在这里:源文件仍保留在服务器上,但被本项目排除,挂载目录重新扫描也不会再入库。
           点击「解除」即可恢复记录并重新生成缩略图/预览图;点击「彻底删除」才会真正移除源文件(仅管理员)。
+          服务器会定时检测源文件是否还在:文件已在服务器上被删除的记录会自动清除(挂载目录暂时不可用时不会误清)。
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <input className="field min-w-0 flex-1" placeholder="按文件名或路径筛选…" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="btn" onClick={load}>↻ 刷新</button>
+          <button className="btn" disabled={busy === "prune"} onClick={pruneNow} title="立即检测源文件是否还存在,清除已缺失文件的记录">
+            {busy === "prune" ? "检测中…" : "🧹 清理失效记录"}
+          </button>
           <span className="muted text-xs">{loaded ? `${items.length} 条` : "加载中…"}</span>
         </div>
         {err && <p className="mt-2 text-sm text-red-600">{err}</p>}

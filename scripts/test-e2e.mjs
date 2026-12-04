@@ -991,6 +991,23 @@ async function sMedia() {
   if (DATA) ok(!fs.existsSync(path.join(DATA, d1key)), "彻底删除后源文件已不在磁盘");
   r = await admin.post(`/blocklist/${bl2.id}/restore`);
   ok(r.status === 404, "已彻底删除的黑名单项 restore → 404", String(r.status));
+  // 黑名单自动清理:源文件在服务器上被删后,记录没有存在的意义(POST /blocklist/prune 即时触发,定时任务逻辑相同)
+  if (DATA) {
+    const d3 = await mkImg(`del-gone-${tag}.jpg`, "#0000ff");
+    const d3key = (await admin.get(`/media/${d3}`)).data.storageKey;
+    await admin.del(`/media/${d3}`);
+    const bl3 = (await admin.get("/blocklist")).data.items.find((b) => b.filename === `del-gone-${tag}.jpg`);
+    ok(!!bl3, "清理测试:黑名单出现该文件");
+    r = await admin.post("/blocklist/prune");
+    ok(r.status === 200, "prune 调用成功", r.buf.toString().slice(0, 150));
+    ok((await admin.get("/blocklist")).data.items.some((b) => b.id === bl3.id), "源文件仍在时 prune 不会清除记录");
+    fs.unlinkSync(path.join(DATA, d3key));
+    r = await st.upl.post("/blocklist/prune");
+    eq(r.status, 403, "uploader 调用 prune → 403");
+    r = await admin.post("/blocklist/prune");
+    ok(r.status === 200 && r.data.removed >= 1, "源文件被删后 prune 清除记录", r.buf.toString().slice(0, 150));
+    ok(!(await admin.get("/blocklist")).data.items.some((b) => b.id === bl3.id), "源文件已不存在的黑名单记录已消失");
+  }
   // purge=1 直接删
   const d2 = await mkImg(`del-hard-${tag}.jpg`, "#00ff00");
   const d2d = (await admin.get(`/media/${d2}`)).data;
