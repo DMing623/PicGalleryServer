@@ -82,3 +82,21 @@ export function themeCss(t: ThemeSetting): string {
   if (t.mode === "dark") return `:root{${dark}color-scheme:dark;}`;
   return `:root{${light}color-scheme:light;}@media (prefers-color-scheme:dark){:root{${dark}color-scheme:dark;}}`;
 }
+
+/**
+ * 浏览器/PWA 顶部状态栏(刘海区域)颜色:跟随页面背景色,而不是固定的主色。
+ * 返回浅色/深色两套,`mode=light|dark` 时两套相同;`auto` 时由 `prefers-color-scheme` 决定。
+ */
+export function themeBarColors(t: ThemeSetting): { light: string; dark: string } {
+  const light = palette(t, false).bg;
+  const dark = palette(t, true).bg;
+  if (t.mode === "light") return { light, dark: light };
+  if (t.mode === "dark") return { light: dark, dark };
+  return { light, dark };
+}
+
+/** 清单(manifest)里的单一颜色:auto 取浅色(运行时由 <meta name="theme-color" media> 覆盖) */
+export function manifestThemeColor(t: ThemeSetting): string {
+  const c = themeBarColors(t);
+  return t.mode === "dark" ? c.dark : c.light;
+}

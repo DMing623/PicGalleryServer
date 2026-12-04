@@ -7,7 +7,7 @@ import { DialogProvider } from "@/components/DialogProvider";
 import Disclaimer, { DISCLAIMER_BOOT_SCRIPT } from "@/components/Disclaimer";
 import { PwaRegister } from "@/components/Pwa";
 import Splash from "@/components/Splash";
-import { themeCss } from "@/lib/theme";
+import { themeBarColors, themeCss } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
 import "./globals.css";
@@ -38,15 +38,18 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export async function generateViewport(): Promise<Viewport> {
-  const s = await site();
-  return { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: s.theme.accent || "#d97757" };
+  // theme-color 由根布局的 <meta id="pgs-tc-*"> 输出(设置页可实时修改其 content,刘海/状态栏随主题变化)
+  return { width: "device-width", initialScale: 1, viewportFit: "cover" };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const s = await site();
+  const bar = themeBarColors(s.theme);
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
+        <meta id="pgs-tc-light" name="theme-color" content={bar.light} media="(prefers-color-scheme: light)" />
+        <meta id="pgs-tc-dark" name="theme-color" content={bar.dark} media="(prefers-color-scheme: dark)" />
         <style id="pgs-theme" dangerouslySetInnerHTML={{ __html: themeCss(s.theme) }} />
         {/* 已同意过免责声明的访客:首屏前就标记,避免弹窗闪现 */}
         <script dangerouslySetInnerHTML={{ __html: DISCLAIMER_BOOT_SCRIPT }} />

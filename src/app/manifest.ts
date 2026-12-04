@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import type { MetadataRoute } from "next";
+import { manifestThemeColor } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
 
@@ -24,8 +25,8 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     scope: "/",
     display: "standalone",
     orientation: "any",
-    background_color: "#f0eee6",
-    theme_color: s.theme.accent || "#d97757",
+    background_color: manifestThemeColor(s.theme),
+    theme_color: manifestThemeColor(s.theme),
     lang: "zh-CN",
     categories: ["photo", "entertainment"],
     icons: [

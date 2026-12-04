@@ -211,7 +211,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ app/
    │   ├─ layout.tsx                  根布局:注入主题 <style id="pgs-theme">、站点图标 metadata、免责声明启动脚本、Splash、AppProvider、Pwa
    │   ├─ globals.css                 CSS 变量兜底、毛玻璃(.glass)、按钮/输入样式、瀑布流(.masonry)、页面级常驻工具条(.subbar / .subbar-tabs)、启动页多轴 3D 星环与逐字流光动画、通知面板
-   │   ├─ manifest.ts                 PWA 清单(站点名/图标跟随设置)
+   │   ├─ manifest.ts                 PWA 清单(站点名/图标/状态栏颜色跟随设置;theme_color 取页面背景色而非主色)
    │   ├─ pwa-icon/[name]/route.ts    PWA 图标 PNG(192/512/512-maskable/180,由站点图标按需渲染)
    │   ├─ (app)/layout.tsx            带 Shell 的页面分组
    │   ├─ (app)/page.tsx              首页:全局图库 + 全局搜索(?q=)
@@ -901,7 +901,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改队列 / 准入预算 / 内存估算 / 压力保护 | `server/admission.ts`、`server/queue.ts`、`server/pressure.ts`、`media/probe.ts`、`media/estimate.ts`;改动后重跑 `scripts/bench/*` 并对照 §16 |
 | 改派生图输入限制 / 质量 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_EST_MB`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
-| 改 PWA / 离线 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
+| 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
 | 改 docker 环境变量传递 | `docker-compose.yml` 的 `app.environment`(白名单,见 §10.3)与 `scripts/check-config.mjs`;镜像内环境在 `Dockerfile` |
 
 ## 13. 前端约定

@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { PRESETS, themeCss, type ThemeSetting } from "@/lib/theme";
+import { PRESETS, themeBarColors, themeCss, type ThemeSetting } from "@/lib/theme";
 import { useApp } from "../AppProvider";
 
 interface Site {
@@ -23,6 +23,10 @@ const SPLASH_TEXT_PRESETS: Array<{ label: string; title: string; subtitle: strin
 function applyTheme(t: ThemeSetting) {
   const el = document.getElementById("pgs-theme");
   if (el) el.textContent = themeCss(t);
+  // 同步状态栏/刘海颜色(<meta name="theme-color">)
+  const bar = themeBarColors(t);
+  document.getElementById("pgs-tc-light")?.setAttribute("content", bar.light);
+  document.getElementById("pgs-tc-dark")?.setAttribute("content", bar.dark);
 }
 
 export default function AppearanceTab({ active = true }: { active?: boolean }) {
