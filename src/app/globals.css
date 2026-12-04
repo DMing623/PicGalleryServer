@@ -95,6 +95,9 @@ select.field { appearance: auto; }
 .dsep { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 18%, transparent); flex: none; }
 /* 页面级常驻工具条(相册页的新建/显示方式、设置页的标签按钮):吸附在顶部搜索栏正下方,
    top 与 <main> 的 padding-top 相同,首屏位置不跳动、滚动时不遮盖搜索栏 */
+.scrolltop { position: fixed; z-index: 39; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 19px; color: var(--fg); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; opacity: 0; transform: translateY(10px) scale(.9); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
+.scrolltop.show { opacity: 1; transform: none; pointer-events: auto; }
+.scrolltop:active { transform: scale(.92); }
 .subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }
 .subbar-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .subbar-tabs::-webkit-scrollbar { display: none; }

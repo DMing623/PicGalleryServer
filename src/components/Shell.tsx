@@ -65,6 +65,43 @@ const SearchForm = memo(function SearchForm({
   );
 });
 
+/** 相册浏览页:向下滚动后在右侧显示「一键回到顶部」双箭头按钮 */
+function ScrollTopButton() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const next = window.scrollY > 480;
+      setShow((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className={`scrolltop glass ${show ? "show" : ""}`}
+      aria-label="回到顶部"
+      title="回到顶部"
+      tabIndex={show ? 0 : -1}
+      onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M6 11l6-6 6 6" />
+        <path d="M6 19l6-6 6 6" />
+      </svg>
+    </button>
+  );
+}
+
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /**
@@ -258,6 +295,8 @@ export default function Shell({ children }: { children: ReactNode }) {
           <Link href="/login" prefetch className="dbtn">登录</Link>
         )}
       </nav>
+
+      {scope && <ScrollTopButton key={scope} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
     </div>
