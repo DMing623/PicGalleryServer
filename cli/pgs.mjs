@@ -328,6 +328,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   media move <id,id,..> --album 代码|none | media reprocess <id,id,..>
   blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥
+  key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]   为单个文件生成临时密钥(只对该文件有效) | key files <媒体id>   查看该文件的单文件密钥(含明文)
   user list | user add <用户名> --pw 密码 [--role admin|manager|uploader|viewer]
   user set <用户名> [--role r] [--pw 新密码] [--disable|--enable] | user rm <用户名>
   settings get | settings set '<JSON补丁>' | settings icon <文件> | settings icon-reset
@@ -502,6 +503,22 @@ async function main() {
           return out(
             await call("POST", "/keys", {
               key: flags.key, label: flags.label, expires: ttl === "never" ? "never" : ttl === "24h" ? "24h" : "custom", ttlHours: /^\d+$/.test(ttl) ? Number(ttl) : undefined,
+            }),
+          );
+        }
+        case "files": {
+          if (!a1) throw new Error("用法: key files <媒体id>");
+          return table(
+            (await call("GET", `/media/${a1}/keys`)).keys.map((k) => ({ id: k.id, key: k.key, label: k.label, expiresAt: k.expiresAt ?? "never", uses: k.useCount })),
+            ["id", "key", "label", "expiresAt", "uses"],
+          );
+        }
+        case "file": {
+          if (!a1) throw new Error("用法: key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]");
+          const ttl = flags.ttl ?? "24h";
+          return out(
+            await call("POST", `/media/${a1}/keys`, {
+              label: flags.label, expires: ttl === "never" ? "never" : ttl === "24h" ? "24h" : "custom", ttlHours: /^\d+$/.test(ttl) ? Number(ttl) : undefined,
             }),
           );
         }

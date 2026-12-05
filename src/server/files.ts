@@ -374,10 +374,10 @@ export async function serveMedia(
     if (overLimit(`key:${ip}`, config.keyRatePerMin)) {
       throw E.tooMany("密钥校验失败次数过多,请稍后再试", 60);
     }
-    keyOk = await verifyKey(key, req.method !== "HEAD" && (!rangeStart || rangeStart[1] === "0"));
+    keyOk = await verifyKey(key, req.method !== "HEAD" && (!rangeStart || rangeStart[1] === "0"), row.id);
     if (!keyOk) {
       count(`key:${ip}`);
-      throw new ApiError(403, "invalid_key", "下载密钥无效或已过期");
+      throw new ApiError(403, "invalid_key", "下载密钥无效、已过期或不适用于该文件");
     }
   }
   const privileged = can(user, "original");

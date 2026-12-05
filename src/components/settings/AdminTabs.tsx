@@ -380,7 +380,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
 
 /* ============ 下载密钥 ============ */
 
-interface KeyRow { id: string; hint: string; label: string; expiresAt: string | null; createdAt: string; lastUsedAt: string | null; useCount: number; expired: boolean }
+interface KeyRow { id: string; hint: string; label: string; expiresAt: string | null; createdAt: string; lastUsedAt: string | null; useCount: number; expired: boolean; scope: "global" | "file"; mediaId: string | null; filename: string | null }
 
 export function KeysTab() {
   const [keys, setKeys] = useState<KeyRow[]>([]);
@@ -412,7 +412,7 @@ export function KeysTab() {
     <div className="space-y-4">
       <section className="glass rounded-2xl p-5">
         <h2 className="mb-1 font-semibold">设置下载密钥</h2>
-        <p className="muted mb-3 text-xs">游客通过文件链接只能获得缩略图/预览图;在链接后追加 <code>?key=密钥</code> 才能下载服务器原图/原分辨率视频。选择 24 小时后过期的密钥会被自动删除。</p>
+        <p className="muted mb-3 text-xs">游客通过文件链接只能获得缩略图/预览图;在链接后追加 <code>?key=密钥</code> 才能下载服务器原图/原分辨率视频。选择 24 小时后过期的密钥会被自动删除。全局密钥对所有文件有效;如只想分享某一个文件,请在该文件详情页的「文件链接」里生成<b>单文件临时链接</b>(下方列表中标为「单文件」)。全局密钥不能与有效期内的单文件密钥相同。</p>
         <div className="grid gap-3 sm:grid-cols-4">
           <input className="field sm:col-span-2" placeholder="自定义密钥(留空自动生成,16-128 位字母数字_-)" value={key} onChange={(e) => setKey(e.target.value)} />
           <input className="field" placeholder="备注标签(可选)" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -449,11 +449,12 @@ export function KeysTab() {
         <h2 className="mb-2 font-semibold">已有密钥</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="muted text-xs"><tr><th className="py-1">提示</th><th>标签</th><th>过期时间</th><th>使用次数</th><th>最近使用</th><th /></tr></thead>
+            <thead className="muted text-xs"><tr><th className="py-1">提示</th><th>范围</th><th>标签</th><th>过期时间</th><th>使用次数</th><th>最近使用</th><th /></tr></thead>
             <tbody>
               {keys.map((k) => (
                 <tr key={k.id} className="border-t border-line/40">
                   <td className="py-1.5"><code>{k.hint}</code></td>
+                  <td>{k.scope === "file" ? <span title={k.mediaId ?? ""}>单文件{k.filename ? `:${k.filename}` : "(文件已删除)"}</span> : "全局"}</td>
                   <td>{k.label || "—"}</td>
                   <td>{k.expiresAt ? (k.expired ? "已过期" : dateTime(k.expiresAt)) : "永不过期"}</td>
                   <td>{k.useCount}</td>
@@ -461,7 +462,7 @@ export function KeysTab() {
                   <td className="text-right"><button className="btn btn-danger !py-0.5 text-xs" onClick={async () => { await api(`/keys/${k.id}`, { method: "DELETE" }); await load(); }}>删除</button></td>
                 </tr>
               ))}
-              {!keys.length && <tr><td colSpan={6} className="muted py-3 text-center">暂无密钥</td></tr>}
+              {!keys.length && <tr><td colSpan={7} className="muted py-3 text-center">暂无密钥</td></tr>}
             </tbody>
           </table>
         </div>

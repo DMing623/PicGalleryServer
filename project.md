@@ -232,6 +232,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
+       ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
        ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、结果去向提示、只读挂载禁用
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
@@ -283,6 +284,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `/media/:id/stream`(视频播放) | 需「可见 + 播放令牌 + 浏览器 `<video>` 请求特征」 | 原视频 | 原视频 | 同游客规则 |
 | `/media/:id/thumb`、`/preview` | 按可见性放行 | 放行 | 放行 | 放行 |
 
+- **密钥分两种**:管理员**全局密钥**(对所有文件有效,只在创建时显示一次)与详情页为单个文件生成的**单文件临时密钥**(`pgs_download_keys.media_id` 非空,只对该文件有效,可设过期时间最长永久,管理员可随时查看链接)。`serveMedia` 以 `verifyKey(key, countUse, row.id)` 校验,拿单文件密钥访问其它文件 403 `invalid_key`;两者互斥规则见 §6.9。
+
 - 无效/过期的 `?key=` 直接 403 `invalid_key`(不静默降级)。
 - 播放令牌:`GET /media/:id` 返回的 `streamUrl` 内含 `t=<HMAC令牌,6h>`(到期时间对齐到整点时间桶,同一小时内同一视频的 `streamUrl` 完全一致,浏览器 206 稀疏缓存与 `<video>` 不会因重新取详情而失效/重载);`/stream` 额外要求 `Sec-Fetch-Dest: video|audio`(缺失时要求同源 `Referer`)。**这是遏制直接下载的手段,不是 DRM**。
 - 网页展示用的是预览图(默认 1600px webp),因此"右键另存图片"得到的只是预览图。
@@ -328,7 +331,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_blocklist**(删除黑名单;`kind='folder'` 的行表示整个相册文件夹,`meta.folder` 存原相册信息,见 §6.12):`id`(PK) `media_id`(原记录 id,仅追溯) `album_id` `album_code` `kind` `filename` `mime` `size` `storage` `storage_key` `hash` `taken_at` `sort_at` `meta` `note` `created_by` `created_at`;唯一索引 `(storage,storage_key)`、普通索引 `album_id`。记录"被排除但源文件仍在"的文件;扫描时按 `(ext, 绝对路径)` 跳过。
 
-**pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count`。
+**pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
 **pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。目前只有 `key="site"`,内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone`。
 
@@ -409,7 +412,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`、`reprocessFailed`、`baseUrl`、`hostTrusted`。
 
 ### 6.9 `keys.ts`
-`createKey({key?,label?,expires:'never'|'24h'|'custom',ttlHours?,createdBy})`(相同密钥重复提交 = 更新标签与有效期)、`listKeys`、`deleteKeyById`、`deleteKeyByValue`、`verifyKey(key, countUse)`(过期即惰性删除)、`purgeExpiredKeys()`(每小时定时)。明文密钥只在创建响应里出现一次。
+`createKey({key?,label?,expires:'never'|'24h'|'custom',ttlHours?,createdBy})`(**全局密钥**;相同密钥重复提交 = 更新标签与有效期)、`createFileKey({mediaId,label?,expires,ttlHours?,createdBy})`(**单文件临时密钥**:随机生成、永不覆盖已有密钥、明文入库、每文件 ≤50 条)、`listFileKeys(mediaId)`、`deleteKeysForMedia(ids)`(`albums.ts#deleteMediaByIds` 调用)、`listKeys`(含 `scope: global|file`、`filename`)、`deleteKeyById`、`deleteKeyByValue`、`verifyKey(key, countUse, mediaId?)`(过期即惰性删除;**全局密钥对任何文件有效,单文件密钥只对其绑定的 `mediaId` 有效**,不传 `mediaId` 只认全局密钥)、`purgeExpiredKeys()`(每小时定时,顺带清理已不存在文件的遗留单文件密钥)。全局密钥明文只在创建响应里出现一次;单文件密钥明文管理员可随时查看。
+
+**全局密钥 ↔ 单文件密钥互斥**:`key_hash` 全表唯一,全局密钥不能与「仍在有效期内(含永久)」的单文件密钥同值(自定义值 → 409 `conflict`;自动生成撞上 → 重新生成);同值的单文件密钥已过期则先清除再创建;单文件密钥生成时若与任何已有密钥同值则重新随机。
 
 ### 6.10 `files.ts`
 `serveMedia(req, id, variant, user)`,`variant ∈ thumb|preview|file|stream`,实现 §4.3 的授权表;无效密钥限流通过 `router.ts#clientIp(req)` 取客户端 IP(遵守 `TRUST_PROXY`);派生图带 `ETag`、`Last-Modified` 与 `Cache-Control`(游客可公共缓存,登录态 private);派生图未生成时返回占位 SVG(`x-pgs-state: processing`,不缓存)。
@@ -655,12 +660,14 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/keys` | keys | — | `{keys:[{id,hint,label,expiresAt,createdAt,lastUsedAt,useCount,expired}]}`(不含明文) |
-| POST `/keys` | keys | `{key?(16-128位 [A-Za-z0-9_-],省略则自动生成), label?, expires: never\|24h\|custom, ttlHours?}` | **设置密钥**;明文仅在此响应返回一次;相同密钥重复提交 = 更新有效期。24h/custom 到期自动删除 |
-| DELETE `/keys/:id` | keys | — | 按 id 删除 |
+| GET `/keys` | keys | — | `{keys:[{id,hint,label,expiresAt,createdAt,lastUsedAt,useCount,expired,scope(global\|file),mediaId,filename}]}`(不含明文;含单文件密钥) |
+| POST `/keys` | keys | (**全局密钥**)`{key?(16-128位 [A-Za-z0-9_-],省略则自动生成), label?, expires: never\|24h\|custom, ttlHours?}` | **设置密钥**;明文仅在此响应返回一次;相同密钥重复提交 = 更新有效期。24h/custom 到期自动删除 |
+| GET `/media/:id/keys` | keys | — | **单文件密钥列表**:该文件未过期的单文件临时密钥 `{keys:[{id,key(明文),hint,label,expiresAt,createdAt,lastUsedAt,useCount}]}`;管理员可随时查看完整链接 |
+| POST `/media/:id/keys` | keys | `{label?, expires: never\|24h\|custom, ttlHours?(≤8760)}` | **为单个文件生成临时密钥**(最长永久);返回 `{id,key,hint,label,expiresAt,mediaId}`;该密钥只能下载这一个文件,拿它访问其它文件返回 403 `invalid_key` |
+| DELETE `/keys/:id` | keys | — | 按 id 删除(全局与单文件密钥通用) |
 | DELETE `/keys?key=<明文>` | keys | — | 按明文删除(兼容旧写法,明文会进访问日志) |
 | POST `/keys/revoke` | keys | `{key}` | 按明文删除(推荐:密钥放 body,不进日志) |
-| GET `/keys/verify?key=` / POST `/keys/verify` | keys | `key` | `{valid}`(不计数) |
+| GET `/keys/verify?key=[&media=<id>]` / POST `/keys/verify` | keys | `key`、可选 `media` | `{valid}`(不计数);不带 `media` 只认全局密钥,带 `media` 时单文件密钥仅在匹配该文件时有效 |
 
 ### 8.6 用户
 
@@ -855,6 +862,7 @@ node cli/pgs.mjs import <服务器路径...> [--album|--dir|--storage] [-c 并�
 node cli/pgs.mjs media list [--all] [--cursor C] [--json] | get <id> [--links] | note | rm | move | reprocess
 node cli/pgs.mjs blocklist list | restore <id> | purge <id>
 node cli/pgs.mjs key list | key set [--key K] [--ttl never|24h|<小时>] [--label L] | key rm <id> | key rm --key K
+node cli/pgs.mjs key file <媒体id> [--ttl never|24h|<小时>] [--label L]  |  key files <媒体id>      单文件临时密钥
 node cli/pgs.mjs user list | add <名> --pw 密码 [--role r] | set <名> [--role r] [--pw p] [--disable|--enable] | rm <名>
 node cli/pgs.mjs settings get | set '<JSON>' | icon <文件> | icon-reset
 node cli/pgs.mjs reprocess | regenerate-derived
@@ -876,6 +884,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |
 | 改原文件/视频保护策略 | `server/files.ts#serveMedia` 与 `server/keys.ts` |
+| 改详情页「文件链接」/单文件临时链接 | 前端 `components/FileKeyPanel.tsx`(过期选项 `CHOICES`)、挂载点 `components/Viewer.tsx`;服务端 `server/keys.ts#createFileKey/listFileKeys/verifyKey`、路由 `server/api/admin.ts`(`/media/:id/keys`) |
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |
 | 改扫描熔断阈值 / 软删除宽限期 | `SCAN_PRUNE_MAX_RATIO`、`SCAN_PRUNE_MIN_COUNT`;宽限期在 `albums.ts#MISSING_GRACE_MS` |
 | 改游客可见元数据 | `GUEST_META` / `GUEST_NOTE`;裁剪逻辑在 `media/service.ts#guestMetaView` |

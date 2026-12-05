@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS "pgs_download_keys" (
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "last_used_at" timestamp with time zone,
   "use_count" integer DEFAULT 0 NOT NULL,
+  "media_id" text,
+  "plain_key" text,
   CONSTRAINT "pgs_download_keys_key_hash_unique" UNIQUE("key_hash")
 );
 CREATE TABLE IF NOT EXISTS "pgs_settings" (
@@ -133,6 +135,8 @@ ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "attempts" integer DEFAULT 0 NO
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "processing_started_ms" bigint;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "missing_at" timestamp with time zone;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "compat_retention_days" integer;
+ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "media_id" text;
+ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "plain_key" text;
 CREATE INDEX IF NOT EXISTS "pgs_albums_parent_idx" ON "pgs_albums" USING btree ("parent_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "pgs_albums_root_uq" ON "pgs_albums" USING btree ("root_path");
 CREATE INDEX IF NOT EXISTS "pgs_media_sort_idx" ON "pgs_media" USING btree ("sort_at","id");
@@ -246,7 +250,9 @@ CREATE TABLE IF NOT EXISTS "pgs_download_keys" (
   "created_by" text,
   "created_at" text NOT NULL,
   "last_used_at" text,
-  "use_count" integer DEFAULT 0 NOT NULL
+  "use_count" integer DEFAULT 0 NOT NULL,
+  "media_id" text,
+  "plain_key" text
 );
 CREATE TABLE IF NOT EXISTS "pgs_settings" (
   "key" text PRIMARY KEY NOT NULL,
@@ -292,6 +298,8 @@ const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
   { table: "pgs_media", column: "processing_started_ms", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "processing_started_ms" integer' },
   { table: "pgs_media", column: "missing_at", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "missing_at" text' },
   { table: "pgs_media", column: "compat_retention_days", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "compat_retention_days" integer' },
+  { table: "pgs_download_keys", column: "media_id", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "media_id" text' },
+  { table: "pgs_download_keys", column: "plain_key", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "plain_key" text' },
 ];
 
 async function runPostgresBootstrap(): Promise<void> {

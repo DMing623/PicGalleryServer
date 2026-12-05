@@ -11,7 +11,7 @@ import { users } from "@/db/schema";
 import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength } from "../auth";
 import { config } from "../config";
 import { E, json, readJson, str, intParam } from "../http";
-import { createKey, deleteKeyById, deleteKeyByValue, listKeys, verifyKey } from "../keys";
+import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
 import { corruptSummary, purgeCorrupt } from "../media/corrupt";
 import { invalidateAlbums, invalidateMediaCaches } from "../albums";
@@ -26,7 +26,7 @@ import { s3Available } from "../storage";
 
 route("GET", "/keys", "keys", async () => ({ keys: await listKeys() }));
 
-/** 创建或更新(相同密钥重复提交 = 更新有效期)。 body: {key?, label?, expires: never|24h|custom, ttlHours?} */
+/** 创建或更新全局密钥(相同密钥重复提交 = 更新有效期;不能与有效期内的单文件密钥相同,409)。 body: {key?, label?, expires: never|24h|custom, ttlHours?} */
 route("POST", "/keys", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
   return json({ ok: true, data: await createKey({ ...b, createdBy: ctx.user!.id }) }, { status: 201 });
@@ -54,11 +54,24 @@ route("POST", "/keys/revoke", "keys", async (ctx) => {
   return { deleted: true };
 });
 
-route("GET", "/keys/verify", "keys", async (ctx) => ({ valid: await verifyKey(ctx.q.get("key"), false) }));
+route("GET", "/keys/verify", "keys", async (ctx) => ({ valid: await verifyKey(ctx.q.get("key"), false, ctx.q.get("media")) }));
 
 route("POST", "/keys/verify", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
-  return { valid: await verifyKey(typeof b.key === "string" ? b.key : null, false) };
+  return { valid: await verifyKey(typeof b.key === "string" ? b.key : null, false, typeof b.media === "string" ? b.media : null) };
+});
+
+/**
+ * 单文件临时密钥(只对该文件有效):
+ *  GET  /media/:id/keys  列出该文件未过期的单文件密钥(含明文,管理员可随时查看,不像全局密钥只显示一次)
+ *  POST /media/:id/keys  生成。body: {label?, expires: never|24h|custom, ttlHours?}(最长永久)
+ * 删除沿用 DELETE /keys/:id。
+ */
+route("GET", "/media/:id/keys", "keys", async (ctx) => ({ keys: await listFileKeys(ctx.params.id) }));
+
+route("POST", "/media/:id/keys", "keys", async (ctx) => {
+  const b = await readJson(ctx.req);
+  return json({ ok: true, data: await createFileKey({ ...b, mediaId: ctx.params.id, createdBy: ctx.user!.id }) }, { status: 201 });
 });
 
 /* ---------- 用户 ---------- */

@@ -147,6 +147,10 @@ export const downloadKeys = pgTable("pgs_download_keys", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   useCount: integer("use_count").notNull().default(0),
+  /** 非空 = 单文件临时密钥,只对该媒体 id 有效;空 = 管理员全局密钥 */
+  mediaId: text("media_id"),
+  /** 单文件密钥的明文(管理员可在详情页随时查看链接);全局密钥永远为空,只存哈希 */
+  plainKey: text("plain_key"),
 });
 
 /** 键值设置 */

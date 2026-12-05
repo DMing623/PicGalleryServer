@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { bytes, dateTime } from "@/lib/format";
 import { useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
+import FileKeyPanel from "./FileKeyPanel";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
 import { useHd } from "./useHd";
@@ -880,7 +881,7 @@ export default function Viewer({
                     <CopyLine label="Markdown" value={d.links.markdown} />
                   </div>
                   <p className="muted mt-2 text-xs">
-                    不带密钥的链接只会返回{d.kind === "video" ? "视频封面图" : "网页预览图"}。获取服务器原文件需在链接后追加 <code>?key=下载密钥</code>(由管理员在设置中创建):
+                    不带密钥的链接只会返回{d.kind === "video" ? "视频封面图" : "网页预览图"}。获取服务器原文件需在链接后追加 <code>?key=下载密钥</code>(由管理员在设置中创建的全局密钥,或下方为本文件单独生成的临时链接):
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-2">
                     <input className="field !py-1 text-xs" placeholder="输入下载密钥,生成原文件链接" value={key} onChange={(e) => setKey(e.target.value)} />
@@ -892,6 +893,7 @@ export default function Viewer({
                     )}
                     {d.canOriginal && <a className="btn !py-1 text-xs" href={`/f/${d.id}?dl=1`}>下载原文件(管理权限)</a>}
                   </div>
+                  {can("keys") && <FileKeyPanel key={d.id} mediaId={d.id} fileUrl={d.links.file} />}
                 </section>
               )}
 

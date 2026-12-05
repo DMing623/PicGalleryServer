@@ -14,6 +14,7 @@ import { detectKind, randomId } from "./media/types";
 import { cancelRetry, enqueue } from "./queue";
 import { driverFor, isStorageCode, s3Available } from "./storage";
 import { getSite } from "./settings";
+import { deleteKeysForMedia } from "./keys";
 
 /**
  * 相册分类:树结构、可见性、挂载目录扫描。
@@ -675,6 +676,7 @@ export async function deleteMediaByIds(
       await tx.delete(media).where(inArray(media.id, chunk));
     });
     cancelRetry(chunk); // 退避重试中的已删除媒体不再入队
+    await deleteKeysForMedia(chunk).catch(() => undefined); // 该文件的单文件密钥随之失效
     // 2) 事务提交后再动物理文件:失败只记录并返回,不再"静默继续"(issue §2.4)
     for (const r of rows) {
       if (purge) {
