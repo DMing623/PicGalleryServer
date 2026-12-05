@@ -99,6 +99,17 @@ select.field { appearance: auto; }
 .scrolltop.show { opacity: 1; transform: none; pointer-events: auto; }
 .scrolltop:active { transform: scale(.92); }
 .subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }
+/* 相册详情:滚出视野后常驻在搜索栏下方的精简相册条(仅路径 + 标题行,无操作按钮) */
+.albumbar { position: fixed; z-index: 35; left: 1mm; right: 1mm; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; flex-direction: column; gap: 1px; padding: 5px 10px 6px; border-radius: 14px; animation: albumbar-in .18s ease-out; }
+.crumbs-scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.crumbs-scroll::-webkit-scrollbar { display: none; }
+@keyframes albumbar-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+/* 相册路径层级:闪烁的单色荧光下划线(颜色由 --crumb 提供,七色按层级循环),提示可点击跳转 */
+.crumb { position: relative; display: inline-block; padding-bottom: 2px; text-decoration: none; }
+.crumb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--crumb, var(--accent)); box-shadow: 0 0 4px var(--crumb), 0 0 9px var(--crumb); animation: crumb-glow 1.8s ease-in-out infinite; animation-delay: inherit; }
+.crumb:hover { color: var(--fg); }
+@keyframes crumb-glow { 0%, 100% { opacity: 1; } 50% { opacity: .28; } }
+@media (prefers-reduced-motion: reduce) { .crumb::after { animation: none; } .albumbar { animation: none; } }
 .subbar-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .subbar-tabs::-webkit-scrollbar { display: none; }
 .subbar-tabs > .btn { flex: none; white-space: nowrap; }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import Link from "next/link";
-import { memo, Suspense, useCallback, useEffect, useState } from "react";
+import { Fragment, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
@@ -29,6 +29,81 @@ function onAlbumLinkClick(e: React.MouseEvent<HTMLAnchorElement>, href: string) 
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
   e.preventDefault();
   navigateApp(href);
+}
+
+/** 路径层级下划线的七色荧光色盘(红橙黄绿青蓝紫),随层级依次循环 */
+const CRUMB_COLORS = ["#ff3b5c", "#ff9f1a", "#ffe600", "#2cff6b", "#19e6ff", "#3b82ff", "#c13bff"];
+
+/** 相册路径:每个层级名称带闪烁的单色荧光下划线(提示可点击跳转),颜色按层级循环;`/` 不加下划线 */
+function Crumbs({ crumbs, compact = false }: { crumbs: Array<{ code: string; name: string }>; compact?: boolean }) {
+  const items = [{ code: "", name: "相册", href: "/albums" }, ...crumbs.map((b) => ({ ...b, href: `/albums/${b.code}` }))];
+  return (
+    <nav className={`muted flex items-center gap-1 text-sm ${compact ? "crumbs-scroll" : "mb-1 flex-wrap"}`} aria-label="相册路径">
+      {items.map((b, i) => (
+        <Fragment key={b.code || "root"}>
+          {i > 0 && <span aria-hidden className="shrink-0">/</span>}
+          <Link
+            href={b.href}
+            onClick={(e) => onAlbumLinkClick(e, b.href)}
+            className={`crumb ${compact ? "shrink-0" : ""} ${i === 0 ? "" : compact ? "" : "break-all"}`}
+            style={{ "--crumb": CRUMB_COLORS[i % CRUMB_COLORS.length], animationDelay: `${-(i % CRUMB_COLORS.length) * 0.23}s` } as CSSProperties}
+          >
+            {b.name}
+          </Link>
+        </Fragment>
+      ))}
+    </nav>
+  );
+}
+
+/** 相册标题行(相册名 + 公开/类型标签 + 数量体积);完整头部与常驻吸顶条共用,`actions` 仅完整头部传入 */
+function AlbumTitleRow({ detail, showManage, compact = false, actions }: { detail: Detail; showManage: boolean; compact?: boolean; actions?: React.ReactNode }) {
+  return (
+    <div className={`flex items-center gap-x-3 ${compact ? "flex-nowrap gap-y-0" : "flex-wrap gap-y-3"}`}>
+      <h1 className={`min-w-0 font-semibold ${compact ? "truncate text-base" : "break-all text-xl"}`}>{detail.name}</h1>
+      {showManage && (
+        <>
+          <span className="chip shrink-0">{detail.visibility === "public" ? "公开" : "私有"}</span>
+          <span className="chip shrink-0">{detail.kind === "mounted" ? "挂载目录" : detail.storage === "s3" ? "受管 · S3" : "受管 · 本地"}</span>
+        </>
+      )}
+      <span className="muted shrink-0 text-sm">{detail.counts.mediaTotal} 项 · {bytes(detail.counts.sizeTotal)}</span>
+      {actions && <div className="ml-auto">{actions}</div>}
+    </div>
+  );
+}
+
+/** 监听目标元素是否已完全滚出顶栏(搜索栏)下沿:是 → 返回 true,用于显示常驻相册条 */
+function useScrolledPast(ref: React.RefObject<HTMLElement | null>, enabled: boolean): boolean {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    if (!enabled) {
+      setPast(false);
+      return;
+    }
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const el = ref.current;
+      if (!el) return;
+      const bar = document.querySelector(".topbar");
+      const edge = bar ? bar.getBoundingClientRect().bottom : 40;
+      const next = el.getBoundingClientRect().bottom <= edge + 2;
+      setPast((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [ref, enabled]);
+  return past;
 }
 
 const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
@@ -155,6 +230,8 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const [err, setErr] = useState("");
   const [viewMode, setViewMode] = useAlbumViewMode();
   const showManage = can("album.manage");
+  const headRef = useRef<HTMLDivElement>(null);
+  const pinned = useScrolledPast(headRef, !!code && code !== "_unsorted" && !!detail);
 
   const load = useCallback(async () => {
     try {
@@ -282,28 +359,19 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
 
   return (
     <div>
-      <div className="glass mx-2 mb-3 overflow-hidden rounded-2xl p-3">
-        <nav className="muted mb-1 flex flex-wrap items-center gap-1 text-sm">
-          <Link href="/albums" onClick={(e) => onAlbumLinkClick(e, "/albums")} className="shrink-0 hover:underline">相册</Link>
-          {detail.breadcrumbs.map((b) => (
-            <span key={b.code} className="min-w-0 break-all">
-              / <Link href={`/albums/${b.code}`} onClick={(e) => onAlbumLinkClick(e, `/albums/${b.code}`)} className="break-all hover:underline">{b.name}</Link>
-            </span>
-          ))}
-        </nav>
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-all text-xl font-semibold">{detail.name}</h1>
-          {showManage && (
-            <>
-              <span className="chip">{detail.visibility === "public" ? "公开" : "私有"}</span>
-              <span className="chip">{detail.kind === "mounted" ? "挂载目录" : detail.storage === "s3" ? "受管 · S3" : "受管 · 本地"}</span>
-            </>
-          )}
-          <span className="muted text-sm">{detail.counts.mediaTotal} 项 · {bytes(detail.counts.sizeTotal)}</span>
-          <div className="ml-auto">
-            <AlbumActions album={detail} onChanged={load} onDeleted={() => navigateApp(detail.parent ? `/albums/${detail.parent}` : "/albums")} />
-          </div>
+      {pinned && (
+        <div className="albumbar glass">
+          <Crumbs crumbs={detail.breadcrumbs} compact />
+          <AlbumTitleRow detail={detail} showManage={showManage} compact />
         </div>
+      )}
+      <div ref={headRef} className="glass mx-2 mb-3 overflow-hidden rounded-2xl p-3">
+        <Crumbs crumbs={detail.breadcrumbs} />
+        <AlbumTitleRow
+          detail={detail}
+          showManage={showManage}
+          actions={<AlbumActions album={detail} onChanged={load} onDeleted={() => navigateApp(detail.parent ? `/albums/${detail.parent}` : "/albums")} />}
+        />
         {detail.rootPath && <p className="muted mt-1 break-all text-xs">📂 {detail.rootPath}</p>}
         {detail.description && <p className="mt-2 break-all text-sm">{detail.description}</p>}
       </div>
