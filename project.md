@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.5.7`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.5.8`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -398,7 +398,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.8 `media/*`
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
 - `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
-- `chunks.ts`(**大文件分片上传**,v1.5.7):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/会话数 ≤200,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
+- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/会话数 ≤200,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
   - `ingestOne(file, target, {user,note,duplicate})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名 → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
