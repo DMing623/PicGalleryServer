@@ -94,6 +94,8 @@ for (const driver of a.drivers.split(",")) {
     ADMIN_PASSWORD: PASS,
     SESSION_SECRET: "test-secret",
     HD_SCAN_DISTINCT: "9",
+    // 分片大小 1MB:让 e2e/cli 的大文件用例覆盖多分片上传
+    UPLOAD_CHUNK_MB: "1",
     FFMPEG_PATH: process.env.FFMPEG_PATH || "ffmpeg",
     FFPROBE_PATH: process.env.FFPROBE_PATH || "ffprobe",
   };

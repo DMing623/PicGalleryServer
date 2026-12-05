@@ -164,6 +164,8 @@ export const config = {
   exifReadBytes: int("EXIF_READ_BYTES", 1024 * 1024, 64 * 1024, 64 * 1024 * 1024),
   /** 单文件上传上限(MB),0 = 不限 */
   maxUploadMb: int("MAX_UPLOAD_MB", 2048, 0, 1024 * 100),
+  /** 大文件分片上传的分片大小(MB):应对 Cloudflare 橙/黄云单次请求体 100MB 限制;大于该值的文件由浏览器分片上传,0 = 关闭分片 */
+  uploadChunkMb: int("UPLOAD_CHUNK_MB", 50, 0, 512),
   /** 上传前要求的最小剩余磁盘(MB),0 = 不检查 */
   minFreeDiskMb: int("MIN_FREE_DISK_MB", 1024, 0, 1024 * 1024),
   /** JSON 请求体上限(KB) */

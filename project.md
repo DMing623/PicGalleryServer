@@ -182,6 +182,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ media/
    │   │   ├─ types.ts                扩展名→kind/mime、isHeic、safeName、randomId
    │   │   ├─ upload.ts               parseUpload():busboy 流式 multipart → 临时文件 + sha256
+   │   │   ├─ chunks.ts               大文件分片上传(应对 Cloudflare 橙/黄云单请求 100MB 限制):initChunked / saveChunk / chunkStatus / assembleChunks / abortChunked,会话落盘 `tmp/chunks-<id>/`
    │   │   ├─ fetch-url.ts            直链上传:SSRF 校验、重定向、体积/超时限制
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
    │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
@@ -397,6 +398,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.8 `media/*`
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
 - `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
+- `chunks.ts`(**大文件分片上传**,v1.5.7):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/会话数 ≤200,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
   - `ingestOne(file, target, {user,note,duplicate})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名 → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
@@ -499,7 +501,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 7.1 上传 / 入库
 ```
-POST /media/upload  (multipart)
+POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:init → PUT chunk×N → complete,合并后进入同一个 ingestOne
   parseUpload → 临时文件+sha256(体积上限 MAX_UPLOAD_MB,先查剩余磁盘)
   resolveTarget(album|dir|storage)   ← 目标为只读挂载相册时直接 403
   对每个文件(limiter(concurrency)): ingestOne
@@ -641,6 +643,11 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending` |
 | POST `/system/regenerate-derived` | media.edit | — | 把全部 `status=ready` 的记录重新入队,重新生成派生图与元数据(不改状态,生成完成前仍显示旧图);大库会长时间占满队列,慎用(CLI:`pgs regenerate-derived`) |
 | POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(`local` 或 `s3`)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
+| POST `/media/upload/init` | upload | `{filename, size(字节), mime?}` | **分片上传 · 声明**(见 §6.8 `chunks.ts`):返回 `{uploadId, chunkSize, total, size}`;`size` 超过 `MAX_UPLOAD_MB` → 413,`UPLOAD_CHUNK_MB=0` → 400 `chunk_disabled`,磁盘不足 507 |
+| GET `/media/upload/:uploadId` | upload | — | 已收到的分片 `{uploadId, filename, size, chunkSize, total, received[]}`(断点续传);会话不存在/不属于自己 → 404 |
+| PUT `/media/upload/:uploadId/chunk` | upload | query `index`(0..total-1);body = 原始二进制(`application/octet-stream`) | 上传一个分片,大小必须等于应有大小(否则 400 `chunk_size_mismatch`);同序号重传幂等,可乱序、可并行 |
+| POST `/media/upload/:uploadId/complete` | upload | 参数同 `POST /media/upload`(query 或 JSON body:`album`、`dir`、`storage`、`duplicate`、`note`、`wait`) | 合并全部分片并入库;响应格式与 `POST /media/upload` 完全一致;缺片 → 409 `chunks_missing`;成功后会话目录即被清理 |
+| DELETE `/media/upload/:uploadId` | upload | — | 放弃分片上传并清理已收分片 |
 | POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, note?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` |
 | POST `/media/exists` | upload | `{hashes[]}`(≤5000) | 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传) |
 | POST `/media/import` | album.mount | `{paths[]\|path, album\|dir\|storage, recursive?=true, concurrency?, duplicate?, note?}` | 把**服务器本地**文件/目录**复制**导入目标;返回统计与前 200 条失败项 |
@@ -773,7 +780,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `MEDIA_PRESSURE_GUARD` | true | 动态内存压力保护开关(根据 cgroup `anon`/RSS 水位自动折扣预算或暂停重任务) |
 | `THUMB_WIDTH` / `PREVIEW_WIDTH` | 720 / 1600 | 派生图最大宽度 |
 | `EXIF_READ_BYTES` | 1048576 | EXIF 只读文件头字节数(读不到再放大到 8MB) |
-| `MAX_UPLOAD_MB` | 2048 | 单文件上限,0=不限 |
+| `MAX_UPLOAD_MB` | 2048 | 单文件上限,0=不限(分片上传按整文件大小校验) |
+| `UPLOAD_CHUNK_MB` | 50 | 大文件分片上传的分片大小(MB,0~512):大于该值的文件由网页端/CLI 自动分片上传,每片单独一个请求,应对 Cloudflare 橙/黄云(免费版单请求体 ≤100MB)——站点套 CDN 时必须保持 <100;0=关闭分片 |
 | `MIN_FREE_DISK_MB` | 1024 | 上传前要求的最小剩余磁盘,0=不检查 |
 | `CORRUPT_AUTO_PURGE_HOURS` | 5 | 疑似损坏文件在停止上传满该小时数后自动清理(排除 `[LIMIT]`/`[INTERRUPTED]`),0=关闭 |
 | `JSON_BODY_MAX_KB` | 1024 | JSON 请求体上限 |
@@ -857,7 +865,7 @@ node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage l
 node cli/pgs.mjs album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
 node cli/pgs.mjs album set <code> [--name] [--public|--private] [--cascade] [--readonly|--no-readonly] [--parent 代码|root]
 node cli/pgs.mjs album rm <code> [--delete-media] [--purge]      |  album scan <code> [--wait]
-node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [-r] [--dry-run]
+node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
 node cli/pgs.mjs import <服务器路径...> [--album|--dir|--storage] [-c 并发]
 node cli/pgs.mjs media list [--all] [--cursor C] [--json] | get <id> [--links] | note | rm | move | reprocess
 node cli/pgs.mjs blocklist list | restore <id> | purge <id>
@@ -867,7 +875,7 @@ node cli/pgs.mjs user list | add <名> --pw 密码 [--role r] | set <名> [--rol
 node cli/pgs.mjs settings get | set '<JSON>' | icon <文件> | icon-reset
 node cli/pgs.mjs reprocess | regenerate-derived
 ```
-`upload` 会先流式计算 SHA-256 调 `POST /media/exists` 跳过已存在文件,因此可反复执行做幂等同步;请求带 120 秒超时与 429/5xx 指数退避重试。新增 API 后,同步在 CLI 的 `main()` switch 里加子命令。
+`upload` 遇到大于服务端 `UPLOAD_CHUNK_MB`(或 `--chunk-mb N` 指定阈值)的文件自动走分片上传(init → PUT 分片 → complete,适配 Cloudflare 单请求 100MB 限制);`upload` 会先流式计算 SHA-256 调 `POST /media/exists` 跳过已存在文件,因此可反复执行做幂等同步;请求带 120 秒超时与 429/5xx 指数退避重试。新增 API 后,同步在 CLI 的 `main()` switch 里加子命令。
 
 ## 12. 常见改动速查
 
@@ -897,6 +905,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
+| 改大文件分片上传(分片大小/重试/续传/清理) | 服务端 `media/chunks.ts` + `api/media.ts#/media/upload/*` + `UPLOAD_CHUNK_MB`(`config.ts`);浏览器端 `components/UploadDialog.tsx#sendChunked`(阈值来自 `/auth/me` 的 `features.uploadChunkMb`);CLI `cli/pgs.mjs#uploadChunked`;临时目录清理 `ready.ts#cleanTmp` |
 | 改删除行为 / 黑名单(含文件夹条目) / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab`、`components/AlbumActions.tsx`(删除确认文案)、`server/albums.ts#deleteAlbum` |
 | 改水印浓淡 | `.env` 的 `HD_WM_OPACITY`(默认 8);合成逻辑在 `server/hd/watermark.ts` |
 | 改相册管理页层级显示 | `components/settings/AdminTabs.tsx#AlbumManager`(文件夹式导航,移动/删除后按实际 parent 链自动校准面包屑路径) |

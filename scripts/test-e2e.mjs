@@ -528,6 +528,85 @@ async function sUpload() {
   r = await admin.get("/albums");
   ok(typeof r.data.unsorted === "number" && r.data.unsorted >= 1, "/albums 返回 unsorted 计数");
 
+  // 大文件分片上传(应对 Cloudflare 单请求 100MB 限制):init → PUT 分片(乱序/重试)→ complete
+  r = await admin.post("/media/upload/init", { filename: "probe.png", size: 1 });
+  eq(r.status, 200, "分片上传 init");
+  const chunkSize = r.data?.chunkSize;
+  ok(Number.isInteger(chunkSize) && chunkSize >= 1048576, "init 返回分片大小", String(chunkSize));
+  await admin.del(`/media/upload/${r.data.uploadId}`);
+  r = await admin.get(`/media/upload/${r.data.uploadId}`);
+  eq(r.status, 404, "abort 后会话不存在");
+  r = await admin.post("/media/upload/init", { size: 10 });
+  eq(r.status, 400, "init 缺 filename → 400");
+  r = await admin.post("/media/upload/init", { filename: "x.png", size: 0 });
+  eq(r.status, 400, "init size=0 → 400");
+  r = await guest.post("/media/upload/init", { filename: "x.png", size: 10 });
+  ok(r.status === 401 || r.status === 403, "游客不能 init 分片上传", String(r.status));
+  {
+    // 分片大小 ≤4MiB(测试服务以 UPLOAD_CHUNK_MB 小值启动)时构造 ~2.5 倍分片的无损噪声 PNG,覆盖多分片;否则退化为单分片
+    const want = chunkSize <= 4 * 1048576 ? Math.round(chunkSize * 2.5) : 200_000;
+    const w = 800;
+    const h = Math.ceil(want / 3 / w);
+    const big = await sharp(crypto.randomBytes(w * h * 3), { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
+    const name = `chunked-${tag}.png`;
+    r = await admin.post("/media/upload/init", { filename: name, size: big.length, mime: "image/png" });
+    eq(r.status, 200, "分片 init(真实文件)");
+    const upId = r.data.uploadId;
+    const total = r.data.total;
+    ok(total === Math.ceil(big.length / chunkSize), "分片数 = ceil(size/chunkSize)", `${total}`);
+    const piece = (i) => big.subarray(i * chunkSize, Math.min(big.length, (i + 1) * chunkSize));
+    r = await st.upl.get(`/media/upload/${upId}`);
+    eq(r.status, 404, "他人不能访问我的分片会话");
+    r = await st.upl.req("PUT", `/media/upload/${upId}/chunk?index=0`, { body: piece(0), headers: { "content-type": "application/octet-stream" } });
+    eq(r.status, 404, "他人不能向我的会话上传分片");
+    r = await admin.req("PUT", `/media/upload/${upId}/chunk?index=${total}`, { body: piece(0), headers: { "content-type": "application/octet-stream" } });
+    eq(r.status, 400, "分片序号越界 → 400");
+    if (total > 1) {
+      r = await admin.req("PUT", `/media/upload/${upId}/chunk?index=0`, { body: piece(0).subarray(0, 10), headers: { "content-type": "application/octet-stream" } });
+      eq(r.status, 400, "分片大小不符 → 400");
+    }
+    // 倒序上传,其中第一片传两次(重试幂等)
+    for (let i = total - 1; i >= 0; i--) {
+      r = await admin.req("PUT", `/media/upload/${upId}/chunk?index=${i}`, { body: piece(i), headers: { "content-type": "application/octet-stream" } });
+      if (r.status !== 200) break;
+    }
+    eq(r.status, 200, "全部分片上传成功");
+    r = await admin.req("PUT", `/media/upload/${upId}/chunk?index=0`, { body: piece(0), headers: { "content-type": "application/octet-stream" } });
+    eq(r.status, 200, "重复上传同一分片(重试)幂等");
+    r = await admin.get(`/media/upload/${upId}`);
+    ok(r.data?.received?.length === total, "状态接口列出已收分片(断点续传)", JSON.stringify(r.data?.received));
+    r = await admin.post(`/media/upload/${upId}/complete?album=${st.A.code}&wait=1`, {});
+    ok(r.status === 200 && r.data?.results?.[0]?.status === "created", "complete → 合并并入库", r.buf.toString().slice(0, 200));
+    const cid2 = r.data?.results?.[0]?.id;
+    if (cid2) {
+      r = await admin.get(`/f/${cid2}`);
+      ok(sha(r.buf) === sha(big), "分片合并后的原文件与源文件字节一致(SHA-256)");
+      r = await admin.get(`/media/${cid2}`);
+      eq(r.data?.filename, name, "分片上传保留文件名");
+    }
+    r = await admin.get(`/media/upload/${upId}`);
+    eq(r.status, 404, "complete 后会话已清理");
+    if (DATA) ok(!fs.readdirSync(path.join(DATA, "tmp")).some((f) => f.startsWith("chunks-" + upId)), "分片临时目录已清理");
+    // 再传一次同内容 → 按普通上传的去重规则 duplicate
+    r = await admin.post("/media/upload/init", { filename: name, size: big.length });
+    const up2 = r.data.uploadId;
+    for (let i = 0; i < total; i++) await admin.req("PUT", `/media/upload/${up2}/chunk?index=${i}`, { body: piece(i), headers: { "content-type": "application/octet-stream" } });
+    r = await admin.post(`/media/upload/${up2}/complete?album=${st.A.code}`, {});
+    eq(r.data?.results?.[0]?.status, "duplicate", "分片上传同样走去重");
+    // 缺片 → 409,补传后可合并
+    if (total > 1) {
+      r = await admin.post("/media/upload/init", { filename: `missing-${tag}.png`, size: big.length });
+      const up3 = r.data.uploadId;
+      await admin.req("PUT", `/media/upload/${up3}/chunk?index=0`, { body: piece(0), headers: { "content-type": "application/octet-stream" } });
+      r = await admin.post(`/media/upload/${up3}/complete?album=${st.A.code}`, {});
+      eq(r.status, 409, "缺分片时 complete → 409 chunks_missing");
+      eq(r.err?.code, "chunks_missing", "错误码 chunks_missing");
+      await admin.del(`/media/upload/${up3}`);
+    }
+  }
+  r = await admin.post("/media/upload/init", { filename: "huge.mp4", size: 5 * 1024 * 1024 * 1024 * 1024 });
+  ok(r.status === 413 || r.status === 400, "超过 MAX_UPLOAD_MB 的分片上传 init 被拒绝", String(r.status));
+
   // uploader 角色可上传
   r = await st.upl.upload({ album: st.A.code, wait: 1 }, [{ data: await sharp({ create: { width: 40, height: 40, channels: 3, background: "#aa5500" } }).png().toBuffer(), filename: "by-uploader.png" }]);
   ok(r.status === 200 && r.data.summary.created === 1, "uploader 角色可上传");

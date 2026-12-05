@@ -12,11 +12,12 @@ import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
 import { downloadToTmp } from "../media/fetch-url";
 import { batchAction, getVisible, listMedia, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
-import { parseUpload } from "../media/upload";
+import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
+import { parseUpload, type UploadedTmp } from "../media/upload";
 import { deleteMediaByIds } from "../albums";
 import { enqueue, idleIds, limiter } from "../queue";
 import { hit } from "../rate";
-import { route } from "../router";
+import { route, type Ctx } from "../router";
 
 /** 媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出 */
 
@@ -80,12 +81,10 @@ route("POST", "/system/regenerate-derived", "media.edit", async () => {
 });
 
 /**
- * 上传(multipart/form-data,文件字段名任意,可多文件)。
- * 参数(query 或表单字段): album | dir | storage | concurrency | duplicate(skip|keep) | note
+ * 把已落到临时文件的上传(普通 multipart 或分片合并结果)入库并生成统一响应。
+ * 参数(query 或表单字段): album | dir | storage | concurrency | duplicate(skip|keep) | note | wait | waitMs
  */
-route("POST", "/media/upload", "upload", async (ctx) => {
-  const { files, fields } = await parseUpload(ctx.req);
-  const param = (k: string) => ctx.q.get(k) ?? fields[k] ?? null;
+async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string) => string | null): Promise<Response> {
   try {
     if (!files.length) throw E.badRequest("请求中没有文件");
     const target = await resolveTarget({ album: param("album"), dir: param("dir"), storage: param("storage") });
@@ -119,6 +118,43 @@ route("POST", "/media/upload", "upload", async (ctx) => {
     await Promise.all(files.map((f) => fs.unlink(f.tmp).catch(() => undefined)));
     throw e;
   }
+}
+
+/**
+ * 上传(multipart/form-data,文件字段名任意,可多文件)。
+ * 参数(query 或表单字段): album | dir | storage | concurrency | duplicate(skip|keep) | note
+ */
+route("POST", "/media/upload", "upload", async (ctx) => {
+  const { files, fields } = await parseUpload(ctx.req);
+  return ingestUploaded(ctx, files, (k) => ctx.q.get(k) ?? fields[k] ?? null);
+});
+
+/* ---------- 大文件分片上传(Cloudflare 橙/黄云 100MB 单请求限制;流程见 media/chunks.ts) ---------- */
+
+/** body: {filename, size(字节), mime?} → {uploadId, chunkSize, total, size} */
+route("POST", "/media/upload/init", "upload", async (ctx) => {
+  const b = await readJson(ctx.req);
+  return initChunked({ owner: ctx.user!.id, filename: b.filename, size: b.size, mime: b.mime });
+});
+
+/** 查询已收到的分片(断点续传) */
+route("GET", "/media/upload/:uploadId", "upload", async (ctx) => chunkStatus(ctx.params.uploadId, ctx.user!.id));
+
+/** 上传一个分片:body 为原始二进制(application/octet-stream),query: index */
+route("PUT", "/media/upload/:uploadId/chunk", "upload", async (ctx) => saveChunk(ctx.params.uploadId, ctx.user!.id, ctx.q.get("index"), ctx.req));
+
+/** 合并并入库;参数(query 或 JSON body)同 POST /media/upload;响应格式与之相同 */
+route("POST", "/media/upload/:uploadId/complete", "upload", async (ctx) => {
+  const b = await readJson(ctx.req);
+  const param = (k: string) => ctx.q.get(k) ?? (b[k] === undefined || b[k] === null ? null : String(b[k]));
+  const file = await assembleChunks(ctx.params.uploadId, ctx.user!.id);
+  return ingestUploaded(ctx, [file], param);
+});
+
+/** 放弃分片上传并清理 */
+route("DELETE", "/media/upload/:uploadId", "upload", async (ctx) => {
+  await abortChunked(ctx.params.uploadId, ctx.user!.id);
+  return { aborted: true };
 });
 
 /**

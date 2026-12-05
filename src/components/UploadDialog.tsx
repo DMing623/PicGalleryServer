@@ -87,6 +87,127 @@ function sendOne(file: File, query: string, onPct: (p: number) => void): Promise
   });
 }
 
+type SendResult = { status: string; id?: string; error?: string };
+
+/** 已创建的分片会话(同一个 File 失败后重试时断点续传,只补传缺失的分片) */
+const chunkSessions = new WeakMap<File, { uploadId: string }>();
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 上传一个分片(PUT 原始二进制),返回 HTTP 状态;status=0 表示网络错误 */
+function putChunk(url: string, blob: Blob, onLoaded: (loaded: number) => void): Promise<{ status: number; error?: string }> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onLoaded(e.loaded);
+    };
+    xhr.onload = () => {
+      let error: string | undefined;
+      if (xhr.status >= 300) {
+        try {
+          error = JSON.parse(xhr.responseText)?.error?.message;
+        } catch {
+          /* 非 JSON 响应(如 CDN 错误页) */
+        }
+      }
+      resolve({ status: xhr.status, error: error ?? (xhr.status >= 300 ? `HTTP ${xhr.status}` : undefined) });
+    };
+    xhr.onerror = () => resolve({ status: 0, error: "网络错误" });
+    xhr.ontimeout = () => resolve({ status: 0, error: "上传超时" });
+    xhr.onabort = () => resolve({ status: 0, error: "已取消" });
+    xhr.send(blob);
+  });
+}
+
+/** 值得重试的失败:网络错误、限流、5xx 与 Cloudflare 的 52x 超时类错误 */
+const retryable = (status: number) => status === 0 || status === 408 || status === 429 || status >= 500;
+
+async function jsonCall<T>(method: string, url: string, body?: unknown): Promise<{ status: number; data?: T; error?: string; details?: T }> {
+  try {
+    const r = await fetch(url, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
+    const j = await r.json().catch(() => null);
+    return { status: r.status, data: j?.data as T, error: j?.error?.message ?? (r.ok ? undefined : `HTTP ${r.status}`), details: j?.error?.details as T | undefined };
+  } catch {
+    return { status: 0, error: "网络错误" };
+  }
+}
+
+/**
+ * 大文件分片上传:init → 逐片 PUT(失败自动退避重试、可续传)→ complete。
+ * 每片都小于 Cloudflare 橙/黄云的单次请求体上限(100MB),服务端按序合并后走与普通上传相同的入库流程。
+ */
+async function sendChunked(file: File, query: string, onPct: (p: number) => void): Promise<SendResult> {
+  let uploadId = chunkSessions.get(file)?.uploadId;
+  let chunkSize = 0;
+  let total = 0;
+  let received = new Set<number>();
+  if (uploadId) {
+    const st = await jsonCall<{ chunkSize: number; total: number; received: number[] }>("GET", `/api/v1/media/upload/${uploadId}`);
+    if (st.data) {
+      chunkSize = st.data.chunkSize;
+      total = st.data.total;
+      received = new Set(st.data.received);
+    } else uploadId = undefined; // 会话已过期/不存在 → 重新开始
+  }
+  if (!uploadId) {
+    const init = await jsonCall<{ uploadId: string; chunkSize: number; total: number }>("POST", "/api/v1/media/upload/init", { filename: file.name, size: file.size, mime: file.type });
+    if (!init.data) return { status: "error", error: init.error ?? "无法创建分片上传" };
+    uploadId = init.data.uploadId;
+    chunkSize = init.data.chunkSize;
+    total = init.data.total;
+    chunkSessions.set(file, { uploadId });
+  }
+
+  const sizeOf = (i: number) => Math.min(chunkSize, file.size - i * chunkSize);
+  let done = 0;
+  for (const i of received) done += sizeOf(i);
+  let lastPct = -1;
+  const report = (loaded: number) => {
+    const pct = Math.min(99, Math.round(((done + loaded) / file.size) * 100));
+    if (pct !== lastPct) {
+      lastPct = pct;
+      onPct(pct);
+    }
+  };
+  report(0);
+  for (let i = 0; i < total; i++) {
+    if (received.has(i)) continue;
+    const blob = file.slice(i * chunkSize, i * chunkSize + sizeOf(i));
+    let lastErr = "";
+    let ok = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) await sleep(Math.min(8000, 1000 * 2 ** (attempt - 1)));
+      const r = await putChunk(`/api/v1/media/upload/${uploadId}/chunk?index=${i}`, blob, report);
+      if (r.status >= 200 && r.status < 300) {
+        ok = true;
+        break;
+      }
+      lastErr = r.error ?? `HTTP ${r.status}`;
+      if (!retryable(r.status)) {
+        if (r.status === 404) chunkSessions.delete(file); // 会话失效,下次从头来
+        return { status: "error", error: `第 ${i + 1}/${total} 片失败:${lastErr}` };
+      }
+    }
+    if (!ok) return { status: "error", error: `第 ${i + 1}/${total} 片多次重试仍失败:${lastErr}(再次点击上传可从断点继续)` };
+    done += blob.size;
+    report(0);
+  }
+
+  onPct(100);
+  const res = await jsonCall<{ results?: Array<{ status: string; id?: string; error?: string }> }>("POST", `/api/v1/media/upload/${uploadId}/complete?${query}`, {});
+  chunkSessions.delete(file);
+  const first = res.data?.results?.[0] ?? res.details?.results?.[0];
+  if (first) return { status: first.status, id: first.id, error: first.error };
+  return { status: "error", error: res.error ?? "合并请求失败" };
+}
+
+/** 按文件大小选择上传方式:超过分片大小 → 分片上传;否则单次 multipart */
+function sendFile(file: File, query: string, chunkBytes: number, onPct: (p: number) => void): Promise<SendResult> {
+  return chunkBytes > 0 && file.size > chunkBytes ? sendChunked(file, query, onPct) : sendOne(file, query, onPct);
+}
+
 export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: string | null; onClose: () => void }) {
   const { me } = useApp();
   const router = useRouter();
@@ -167,6 +288,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   async function start() {
     setRunning(true);
     const q = query();
+    const chunkBytes = (me?.features.uploadChunkMb ?? 0) * 1024 * 1024;
     const queue = jobs.map((_, i) => i).filter((i) => jobs[i].state === "wait" || jobs[i].state === "err");
     let cursor = 0;
     const set = (i: number, patch: Partial<Job>) =>
@@ -181,7 +303,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       while (cursor < queue.length) {
         const i = queue[cursor++];
         set(i, { state: "up", pct: 0 });
-        const r = await sendOne(jobs[i].file, q, (pct) => set(i, { pct }));
+        const r = await sendFile(jobs[i].file, q, chunkBytes, (pct) => set(i, { pct }));
         if (r.status === "created") set(i, { state: "done", pct: 100, id: r.id });
         else if (r.status === "duplicate") set(i, { state: "dup", pct: 100, id: r.id, msg: "已存在,已跳过" });
         else set(i, { state: "err", msg: r.error });

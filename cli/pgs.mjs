@@ -66,6 +66,7 @@ const OPTIONS = {
   "dry-run": { type: "boolean" },
   duplicate: { type: "string" },
   note: { type: "string" },
+  "chunk-mb": { type: "string" },
   version: { type: "boolean", short: "v" },
   help: { type: "boolean", short: "h" },
 };
@@ -131,7 +132,9 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
   // 登录请求自带用户名/密码,不附带 Authorization(避免过期/失效的旧凭据干扰)
   const headers = p === "/auth/login" ? {} : { authorization: AUTH };
   let payload = body;
-  if (body && !(body instanceof FormData)) {
+  if (body instanceof Uint8Array) {
+    headers["content-type"] = "application/octet-stream"; // 分片上传:原始二进制
+  } else if (body && !(body instanceof FormData)) {
     headers["content-type"] = "application/json";
     payload = JSON.stringify(body);
   }
@@ -233,8 +236,29 @@ async function sha256File(file) {
   return h.digest("hex");
 }
 
+/** 大文件分片上传(Cloudflare 橙/黄云等单请求 100MB 限制):init → 逐片 PUT(带重试)→ complete;返回与普通上传相同的 {results:[…]} */
+async function uploadChunked(file, query, chunkMb) {
+  const size = fs.statSync(file).size;
+  const init = await call("POST", "/media/upload/init", { filename: path.basename(file), size });
+  const fh = await fs.promises.open(file, "r");
+  try {
+    for (let i = 0; i < init.total; i++) {
+      const len = Math.min(init.chunkSize, size - i * init.chunkSize);
+      const buf = Buffer.alloc(len);
+      await fh.read(buf, 0, len, i * init.chunkSize);
+      await call("PUT", `/media/upload/${init.uploadId}/chunk?index=${i}`, buf, { retries: 4, timeoutMs: 600_000 });
+    }
+  } catch (e) {
+    await call("DELETE", `/media/upload/${init.uploadId}`).catch(() => undefined);
+    throw e;
+  } finally {
+    await fh.close();
+  }
+  return call("POST", `/media/upload/${init.uploadId}/complete${query}`, {}, { retries: 0, timeoutMs: 900_000 });
+}
+
 async function upload(inputs) {
-  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [-r] [--dry-run]");
+  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
   const { files, skipped } = collect(inputs, !!flags.recursive);
   if (!files.length) throw new Error("没有找到可上传的图片/视频");
   if (skipped.length) console.error(`跳过 ${skipped.length} 个路径:\n  ${skipped.slice(0, 20).join("\n  ")}`);
@@ -265,6 +289,15 @@ async function upload(inputs) {
 
   const conc = Math.max(1, Math.min(32, Number(flags.concurrency) || 4));
   const q = qs({ album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, note: flags.note, concurrency: flags.concurrency });
+  // 分片大小:--chunk-mb 优先,否则取服务端配置(UPLOAD_CHUNK_MB);0 = 不分片
+  let chunkMb = flags["chunk-mb"] !== undefined ? Number(flags["chunk-mb"]) : NaN;
+  if (!Number.isFinite(chunkMb)) {
+    try {
+      chunkMb = Number((await call("GET", "/auth/me")).features?.uploadChunkMb) || 0;
+    } catch {
+      chunkMb = 0;
+    }
+  }
   let idx = 0;
   let ok = 0;
   let dup = 0;
@@ -273,10 +306,15 @@ async function upload(inputs) {
     while (idx < pending.length) {
       const f = pending[idx++];
       try {
-        const fd = new FormData();
-        const blob = await fs.openAsBlob(f);
-        fd.append("file", blob, path.basename(f));
-        const r = await call("POST", `/media/upload${q}`, fd);
+        let r;
+        if (chunkMb > 0 && fs.statSync(f).size > chunkMb * 1048576) {
+          r = await uploadChunked(f, q, chunkMb);
+        } else {
+          const fd = new FormData();
+          const blob = await fs.openAsBlob(f);
+          fd.append("file", blob, path.basename(f));
+          r = await call("POST", `/media/upload${q}`, fd);
+        }
         const x = r.results[0];
         if (x.status === "created") {
           ok++;
@@ -320,7 +358,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   album rm <code> [--delete-media] [--purge]
   album scan <code> [--wait]
   upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发]
-         [--duplicate skip|keep] [--note 文本] [-r] [--dry-run]
+         [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
   import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]

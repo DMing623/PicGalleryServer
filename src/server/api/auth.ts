@@ -37,7 +37,7 @@ route("GET", "/auth/me", "public", async (ctx) => {
     user: ctx.user,
     perms: permsOf(ctx.user),
     site: publicSite(site),
-    features: { s3: s3Available(), thumbConcurrency: config.thumbConcurrency },
+    features: { s3: s3Available(), thumbConcurrency: config.thumbConcurrency, uploadChunkMb: config.uploadChunkMb },
     unread: await unreadCount(ctx.user),
   };
 });

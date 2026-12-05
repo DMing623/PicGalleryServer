@@ -19,7 +19,7 @@ export interface Me {
   user: { id: string; username: string; role: string } | null;
   perms: string[];
   site: SiteInfo;
-  features: { s3: boolean; thumbConcurrency: number };
+  features: { s3: boolean; thumbConcurrency: number; uploadChunkMb?: number };
   /** 未读通知数(铃铛红点) */
   unread: number;
 }
