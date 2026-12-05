@@ -42,7 +42,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
 
   return (
     <div className="mx-auto min-w-0 max-w-5xl px-3">
-      {/* 设置标签栏:顶部常驻(吸附在搜索栏正下方),窄屏横向滑动 */}
+      {/* 设置标签栏:顶部常驻(吸附在搜索栏正下方),窄屏横向滑动。只在 click(完整点按)时切换,手指按在标签上横向滑动不会误触发(与底部工具栏一致) */}
       <div className="subbar subbar-tabs glass" role="tablist" aria-label="设置分类">
         {tabs.map((t) => (
           <button
@@ -51,12 +51,6 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
             aria-selected={active === t.id}
             className="btn !py-1 text-xs"
             style={active === t.id ? { background: "var(--accent)", color: "var(--accent-fg)", borderColor: "transparent" } : undefined}
-            onPointerDown={(e) => {
-              if (e.button === 0 && active !== t.id) {
-                setVisited((prev) => (prev[t.id] ? prev : { ...prev, [t.id]: true }));
-                setTab(t.id);
-              }
-            }}
             onClick={() => {
               setVisited((prev) => (prev[t.id] ? prev : { ...prev, [t.id]: true }));
               setTab(t.id);

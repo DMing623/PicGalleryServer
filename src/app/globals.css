@@ -112,7 +112,7 @@ select.field { appearance: auto; }
 @media (prefers-reduced-motion: reduce) { .crumb::after { animation: none; } .albumbar { animation: none; } }
 .subbar-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .subbar-tabs::-webkit-scrollbar { display: none; }
-.subbar-tabs > .btn { flex: none; white-space: nowrap; }
+.subbar-tabs > .btn { flex: none; white-space: nowrap; touch-action: pan-x; -webkit-tap-highlight-color: transparent; }
 .compact-field { height: 28px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
 
 /* ---------- 通知铃铛 / 通知面板 ---------- */

@@ -884,7 +884,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改挂载目录白名单 / 只读 | `ALLOWED_MOUNT_ROOTS`;`albums.ts#assertMountAllowed`、`pgs_albums.readonly` |
 | 新增主题预设 | `lib/theme.ts#PRESETS`(自动出现在设置页) |
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
-| 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx` |
+| 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx`(标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
