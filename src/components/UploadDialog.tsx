@@ -39,14 +39,35 @@ interface UrlJob {
 const ROW_CLS = "flex items-center gap-2 rounded-lg border border-line/60 px-3 py-1.5";
 const ROW_STYLE = { background: "color-mix(in srgb, var(--surface) 62%, transparent)" };
 
-const FileJobRow = memo(function FileJobRow({ j }: { j: Job }) {
+const FileJobRow = memo(function FileJobRow({ i, j }: { i: number; j: Job }) {
   return (
-    <li className={ROW_CLS} style={ROW_STYLE}>
-      <span className="min-w-0 flex-1 truncate">{j.file.name}</span>
+    <li data-i={i} className={ROW_CLS} style={ROW_STYLE}>
+      <span className="min-w-0 flex-1" title={j.state === "err" ? j.msg : j.file.name}>
+        <span className="block truncate">{j.file.name}</span>
+        {j.state === "err" && j.msg && <span className="block truncate text-[11px] text-red-600">{j.msg}</span>}
+      </span>
       <span className="muted text-xs">{bytes(j.file.size)}</span>
       <span className="w-24 text-right text-xs">
         {j.state === "wait" && "等待"}
         {j.state === "up" && `${j.pct}%`}
+        {j.state === "done" && <span style={{ color: "var(--accent)" }}>✓ 完成</span>}
+        {j.state === "dup" && <span className="muted">已存在</span>}
+        {j.state === "err" && <span className="text-red-600" title={j.msg}>✗ 失败</span>}
+      </span>
+    </li>
+  );
+});
+
+const UrlJobRow = memo(function UrlJobRow({ i, j }: { i: number; j: UrlJob }) {
+  return (
+    <li data-i={i} className={ROW_CLS} style={ROW_STYLE}>
+      <span className="min-w-0 flex-1" title={j.state === "err" && j.msg ? `${j.url}\n${j.msg}` : j.url}>
+        <span className="block truncate">{j.url}</span>
+        {j.state === "err" && j.msg && <span className="block truncate text-[11px] text-red-600">{j.msg}</span>}
+      </span>
+      <span className="w-20 shrink-0 text-right text-xs">
+        {j.state === "wait" && "等待"}
+        {j.state === "up" && "下载中…"}
         {j.state === "done" && <span style={{ color: "var(--accent)" }}>✓ 完成</span>}
         {j.state === "dup" && <span className="muted">已存在</span>}
         {j.state === "err" && <span className="text-red-600" title={j.msg}>✗ 失败</span>}
@@ -208,6 +229,41 @@ function sendFile(file: File, query: string, chunkBytes: number, onPct: (p: numb
   return chunkBytes > 0 && file.size > chunkBytes ? sendChunked(file, query, onPct) : sendOne(file, query, onPct);
 }
 
+/** 上传结果横幅(弹窗顶部浮层,不再塞在历史列表底部) */
+interface Banner {
+  id: number;
+  ok: number;
+  dup: number;
+  fail: number;
+  targetName: string;
+  /** 是否有已入库内容可查看 */
+  canView: boolean;
+}
+
+/** 单个下载批次(直链上传):每批请求一次,便于逐批展示进度 */
+const URL_BATCH = 5;
+/** 单轮最多处理的链接数(与服务端单次请求 ≤50 条的约束一致,超出的留在文本框里下一轮继续) */
+const URL_ROUND_MAX = 50;
+
+/**
+ * 历史列表自动跟随:上传期间把「第一个未完成的行」滚到列表顶部,
+ * 已成功的行自然被推到窗口上方,下一批露出;结束后回到顶部(只剩失败项时从头看)。
+ */
+function useFollowActive(list: React.RefObject<HTMLUListElement | null>, firstActive: number, running: boolean) {
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (!running || firstActive < 0) {
+      el.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const row = el.querySelector<HTMLElement>(`[data-i="${firstActive}"]`);
+    if (row) el.scrollTo({ top: Math.max(0, row.offsetTop - 4), behavior: "smooth" });
+  }, [list, firstActive, running]);
+}
+
+const LIST_CLS = "relative max-h-56 space-y-1 overflow-y-auto overscroll-contain rounded-xl pr-1 text-sm";
+
 export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: string | null; onClose: () => void }) {
   const { me } = useApp();
   const router = useRouter();
@@ -221,8 +277,14 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   const [urlText, setUrlText] = useState("");
   const [urlJobs, setUrlJobs] = useState<UrlJob[]>([]);
   const [running, setRunning] = useState(false);
-  const [finished, setFinished] = useState(false);
+  /** 本地文件已开始过的轮数(>0 且仍有待传项时,按钮显示「继续上传」) */
+  const [round, setRound] = useState(0);
+  const [urlRound, setUrlRound] = useState(0);
+  const [banner, setBanner] = useState<Banner | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const fileList = useRef<HTMLUListElement>(null);
+  const urlList = useRef<HTMLUListElement>(null);
+  const bannerSeq = useRef(0);
 
   useEffect(() => {
     api<{ albums: AlbumLite[] }>("/albums").then((r) => setAlbums(r.albums)).catch(() => undefined);
@@ -235,6 +297,13 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       document.body.style.overflow = prev;
     };
   }, []);
+
+  // 全部成功的横幅 10 秒后自动收起;有失败项的横幅保留到手动关闭或下一轮开始
+  useEffect(() => {
+    if (!banner || banner.fail > 0) return;
+    const t = setTimeout(() => setBanner((b) => (b && b.id === banner.id ? null : b)), 10000);
+    return () => clearTimeout(t);
+  }, [banner]);
 
   const options = useMemo(() => {
     const byParent = new Map<string | null, AlbumLite[]>();
@@ -259,6 +328,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   }, [albums]);
 
   const target = albums.find((a) => a.code === album);
+  const targetName = target?.name ?? "未归类(收件箱)";
   // 只读挂载目录不允许写入,提前禁用上传按钮并给出说明,避免用户上传后才收到 403
   const readOnlyTarget = !!target?.readonly;
   const where = target
@@ -271,10 +341,27 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       ? "对象存储 (S3) · 未归类收件箱"
       : "数据目录 albums/_inbox/ · 未归类收件箱(仅登录用户可见)";
 
+  const urls = urlText
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const firstActiveFile = jobs.findIndex((j) => j.state === "wait" || j.state === "up");
+  const firstActiveUrl = urlJobs.findIndex((j) => j.state === "wait" || j.state === "up");
+  useFollowActive(fileList, mode === "file" ? firstActiveFile : -1, running);
+  useFollowActive(urlList, mode === "url" ? firstActiveUrl : -1, running);
+
+  function announce(ok: number, dup: number, fail: number) {
+    setBanner({ id: ++bannerSeq.current, ok, dup, fail, targetName, canView: ok + dup > 0 });
+  }
+
   function add(list: FileList | File[]) {
+    if (running) return;
     const ok = Array.from(list).filter((f) => /^(image|video)\//.test(f.type) || LOCAL_EXT_RE.test(f.name));
-    setJobs((j) => [...j, ...ok.map((file) => ({ file, state: "wait" as const, pct: 0 }))]);
-    setFinished(false);
+    if (!ok.length) return;
+    // 上一批已完成的成功项不再保留:新一批只与「失败 / 待传」项共存
+    setJobs((j) => [...j.filter((x) => x.state === "wait" || x.state === "err"), ...ok.map((file) => ({ file, state: "wait" as const, pct: 0 }))]);
+    setBanner(null);
   }
 
   function query() {
@@ -287,10 +374,16 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
 
   async function start() {
     setRunning(true);
+    setBanner(null);
+    setRound((r) => r + 1);
     const q = query();
     const chunkBytes = (me?.features.uploadChunkMb ?? 0) * 1024 * 1024;
-    const queue = jobs.map((_, i) => i).filter((i) => jobs[i].state === "wait" || jobs[i].state === "err");
+    const snapshot = jobs;
+    const queue = snapshot.map((_, i) => i).filter((i) => snapshot[i].state === "wait" || snapshot[i].state === "err");
     let cursor = 0;
+    let created = 0;
+    let dups = 0;
+    let failed = 0;
     const set = (i: number, patch: Partial<Job>) =>
       setJobs((js) => {
         const cur = js[i];
@@ -302,73 +395,107 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     const worker = async () => {
       while (cursor < queue.length) {
         const i = queue[cursor++];
-        set(i, { state: "up", pct: 0 });
-        const r = await sendFile(jobs[i].file, q, chunkBytes, (pct) => set(i, { pct }));
-        if (r.status === "created") set(i, { state: "done", pct: 100, id: r.id });
-        else if (r.status === "duplicate") set(i, { state: "dup", pct: 100, id: r.id, msg: "已存在,已跳过" });
-        else set(i, { state: "err", msg: r.error });
+        set(i, { state: "up", pct: 0, msg: undefined });
+        const r = await sendFile(snapshot[i].file, q, chunkBytes, (pct) => set(i, { pct }));
+        if (r.status === "created") {
+          created++;
+          set(i, { state: "done", pct: 100, id: r.id });
+        } else if (r.status === "duplicate") {
+          dups++;
+          set(i, { state: "dup", pct: 100, id: r.id, msg: "已存在,已跳过" });
+        } else {
+          failed++;
+          set(i, { state: "err", msg: r.error });
+        }
       }
     };
     await Promise.all(Array.from({ length: Math.max(1, Math.min(conc, 10)) }, worker));
+    // 有失败项:自动清掉已成功 / 已存在的历史,只剩失败项等待「继续上传」;全部成功则下一次回到「开始上传」
+    if (failed > 0) setJobs((js) => js.filter((j) => j.state === "err"));
+    else setRound(0);
     setRunning(false);
-    setFinished(true);
+    announce(created, dups, failed);
     window.dispatchEvent(new Event("pgs:changed"));
     window.dispatchEvent(new Event("pgs:albums"));
   }
-
-  const urls = urlText
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 
   /** 清空:文件模式清空列表;直链模式同时清空成功/失败记录与文本框里的链接 */
   function clearAll() {
     if (mode === "file") {
       setJobs([]);
+      setRound(0);
     } else {
       setUrlJobs([]);
       setUrlText("");
+      setUrlRound(0);
     }
-    setFinished(false);
+    setBanner(null);
   }
 
   async function startUrls() {
     if (!urls.length) return;
+    const batchUrls = urls.slice(0, URL_ROUND_MAX);
+    const rest = urls.slice(URL_ROUND_MAX);
     setRunning(true);
-    setFinished(false);
-    setUrlJobs(urls.map((url) => ({ url, state: "wait" })));
-    try {
-      const r = await api<{ results: Array<{ filename: string; status: string; id?: string; error?: string }> }>("/media/upload-url", {
-        method: "POST",
-        json: { urls, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep" },
-      });
-      setUrlJobs(
-        urls.map((url, i) => {
-          const res = r.results[i];
-          if (!res) return { url, state: "err", msg: "没有返回结果" };
-          if (res.status === "created") return { url, state: "done", id: res.id };
-          if (res.status === "duplicate") return { url, state: "dup", id: res.id, msg: "已存在,已跳过" };
-          return { url, state: "err", msg: res.error };
-        }),
-      );
-    } catch (e) {
-      // 全部失败时后端返回 422,逐条原因在 error.details.results 里,按顺序还原到每一行
-      const results = (e as ApiErr).details && ((e as ApiErr).details as { results?: Array<{ error?: string }> }).results;
-      setUrlJobs(
-        urls.map((url, i) => ({ url, state: "err" as const, msg: (Array.isArray(results) && results[i]?.error) || (e as Error).message })),
-      );
-    } finally {
-      setRunning(false);
-      setFinished(true);
-      window.dispatchEvent(new Event("pgs:changed"));
-      window.dispatchEvent(new Event("pgs:albums"));
+    setBanner(null);
+    setUrlRound((r) => r + 1);
+    const final: UrlJob[] = batchUrls.map((url) => ({ url, state: "wait" as const }));
+    setUrlJobs(final.slice());
+    let created = 0;
+    let dups = 0;
+    let failed = 0;
+    for (let from = 0; from < batchUrls.length; from += URL_BATCH) {
+      const slice = batchUrls.slice(from, from + URL_BATCH);
+      const to = from + slice.length;
+      for (let i = from; i < to; i++) final[i] = { ...final[i], state: "up" };
+      setUrlJobs(final.slice());
+      let results: Array<{ status?: string; id?: string; error?: string } | undefined> = [];
+      let fallback = "";
+      try {
+        const r = await api<{ results: Array<{ filename: string; status: string; id?: string; error?: string }> }>("/media/upload-url", {
+          method: "POST",
+          json: { urls: slice, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep" },
+        });
+        results = r.results;
+      } catch (e) {
+        // 整批失败时后端返回 422,逐条原因在 error.details.results 里,按顺序还原到每一行
+        const det = (e as ApiErr).details as { results?: Array<{ error?: string }> } | undefined;
+        results = Array.isArray(det?.results) ? det.results : [];
+        fallback = (e as Error).message;
+      }
+      for (let i = from; i < to; i++) {
+        const res = results[i - from];
+        if (res?.status === "created") {
+          created++;
+          final[i] = { url: final[i].url, state: "done", id: res.id };
+        } else if (res?.status === "duplicate") {
+          dups++;
+          final[i] = { url: final[i].url, state: "dup", id: res.id, msg: "已存在,已跳过" };
+        } else {
+          failed++;
+          final[i] = { url: final[i].url, state: "err", msg: res?.error || fallback || "没有返回结果" };
+        }
+      }
+      setUrlJobs(final.slice());
     }
+    // 失败链接回填到文本框(连同本轮未处理的剩余链接),成功项从文本框移除;有失败时历史只保留失败行
+    const failedRows = final.filter((j) => j.state === "err");
+    setUrlText([...failedRows.map((j) => j.url), ...rest].join("\n"));
+    if (failed > 0) setUrlJobs(failedRows);
+    if (failed === 0 && rest.length === 0) setUrlRound(0);
+    setRunning(false);
+    announce(created, dups, failed);
+    window.dispatchEvent(new Event("pgs:changed"));
+    window.dispatchEvent(new Event("pgs:albums"));
   }
 
-  const done = jobs.filter((j) => j.state === "done").length;
   const pendingCount = jobs.filter((j) => j.state === "wait" || j.state === "err").length;
-  const urlDone = urlJobs.filter((j) => j.state === "done").length;
+  const settled = jobs.filter((j) => j.state === "done" || j.state === "dup" || j.state === "err").length;
+  const jobFailed = jobs.filter((j) => j.state === "err").length;
+  const urlSettled = urlJobs.filter((j) => j.state === "done" || j.state === "dup" || j.state === "err").length;
   const urlFailed = urlJobs.filter((j) => j.state === "err").length;
+  const fileContinue = round > 0;
+  const urlContinue = urlRound > 0;
 
   return (
     <div
@@ -387,6 +514,47 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
         style={{ maxHeight: "100%" }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* 结果横幅:浮在弹窗顶部,成功 / 失败数量一目了然 */}
+        {banner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-x-3 top-3 z-20 flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm shadow-lg backdrop-blur-md"
+            style={{
+              animation: "albumbar-in .22s ease-out",
+              background: banner.fail
+                ? "color-mix(in srgb, #f59e0b 30%, var(--surface))"
+                : "color-mix(in srgb, var(--accent) 28%, var(--surface))",
+              border: "1px solid color-mix(in srgb, var(--fg) 12%, transparent)",
+            }}
+          >
+            <span className="shrink-0 text-base">{banner.fail ? "⚠️" : "✅"}</span>
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">
+                成功 {banner.ok} 个{banner.dup ? `,已存在 ${banner.dup} 个` : ""}
+                {banner.fail ? <span className="text-red-600">,失败 {banner.fail} 个</span> : ""}
+              </div>
+              <div className="muted truncate text-xs">
+                {banner.fail ? "已清除成功项,仅保留失败项,可点「继续上传」重试" : "缩略图与元数据会在后台生成"} · 目标「{banner.targetName}」
+              </div>
+            </div>
+            {banner.canView && (
+              <button
+                className="btn btn-primary shrink-0 !py-0.5 text-xs"
+                onClick={() => {
+                  onClose();
+                  router.push(album ? `/albums/${album}` : "/");
+                }}
+              >
+                查看
+              </button>
+            )}
+            <button className="btn shrink-0 !py-0.5 text-xs" onClick={() => setBanner(null)} aria-label="关闭提示">
+              ✕
+            </button>
+          </div>
+        )}
+
         <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
           <h2 className="text-lg font-semibold">上传图片 / 视频</h2>
           <button className="btn ml-auto !py-1 text-xs" onClick={onClose} disabled={running}>
@@ -453,8 +621,8 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
           {mode === "file" ? (
             <>
               <div
-                className="mt-3 cursor-pointer rounded-2xl border-2 border-dashed border-line p-6 text-center text-sm transition hover:border-[var(--accent)]"
-                onClick={() => input.current?.click()}
+                className={`mt-3 rounded-2xl border-2 border-dashed border-line p-5 text-center text-sm transition ${running ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[var(--accent)]"}`}
+                onClick={() => !running && input.current?.click()}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -479,11 +647,22 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               </div>
 
               {jobs.length > 0 && (
-                <ul className="mt-3 space-y-1 text-sm">
-                  {jobs.map((j, i) => (
-                    <FileJobRow key={i} j={j} />
-                  ))}
-                </ul>
+                <>
+                  <div className="muted mt-3 flex items-center gap-2 pb-1 text-xs">
+                    <span>
+                      {running ? "上传中" : "待处理"} {settled}/{jobs.length}
+                    </span>
+                    {jobFailed > 0 && <span className="text-red-600">失败 {jobFailed}</span>}
+                    <div className="h-1 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
+                      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((settled / jobs.length) * 100)}%`, background: "var(--accent)" }} />
+                    </div>
+                  </div>
+                  <ul ref={fileList} className={LIST_CLS}>
+                    {jobs.map((j, i) => (
+                      <FileJobRow key={`${i}-${j.file.name}-${j.file.size}`} i={i} j={j} />
+                    ))}
+                  </ul>
+                </>
               )}
             </>
           ) : (
@@ -496,54 +675,27 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 disabled={running}
               />
               <p className="muted mt-1 text-xs">
-                支持图片与视频直链,可省略 https://;一次最多 50 条。服务器会下载后按上面的相册/存储设置入库。
+                支持图片与视频直链,可省略 https://;一轮最多 {URL_ROUND_MAX} 条(超出部分留在框里下一轮继续)。服务器会下载后按上面的相册/存储设置入库;失败的链接会自动回填到框里,可修改后「继续上传」。
               </p>
               {urlJobs.length > 0 && (
-                <ul className="mt-2 space-y-1 text-sm">
-                  {urlJobs.map((j, i) => (
-                    <li key={i} className={ROW_CLS} style={ROW_STYLE}>
-                      <span className="min-w-0 flex-1 truncate" title={j.url}>{j.url}</span>
-                      <span className="w-20 shrink-0 text-right text-xs">
-                        {j.state === "wait" && "等待"}
-                        {j.state === "up" && "下载中…"}
-                        {j.state === "done" && <span style={{ color: "var(--accent)" }}>✓ 完成</span>}
-                        {j.state === "dup" && <span className="muted">已存在</span>}
-                        {j.state === "err" && <span className="text-red-600" title={j.msg}>✗ 失败</span>}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <div className="muted mt-2 flex items-center gap-2 pb-1 text-xs">
+                    <span>
+                      {running ? "下载中" : "本轮结果"} {urlSettled}/{urlJobs.length}
+                    </span>
+                    {urlFailed > 0 && <span className="text-red-600">失败 {urlFailed}</span>}
+                    <div className="h-1 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
+                      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((urlSettled / urlJobs.length) * 100)}%`, background: "var(--accent)" }} />
+                    </div>
+                  </div>
+                  <ul ref={urlList} className={LIST_CLS}>
+                    {urlJobs.map((j, i) => (
+                      <UrlJobRow key={`${i}-${j.url}`} i={i} j={j} />
+                    ))}
+                  </ul>
+                </>
               )}
             </>
-          )}
-
-          {finished && mode === "file" && jobs.length > 0 && (
-            <div className="mt-3 rounded-xl p-3 text-sm" style={{ background: "color-mix(in srgb, var(--accent) 14%, transparent)" }}>
-              ✅ 已上传 {done} 个文件到「{target?.name ?? "未归类(收件箱)"}」。缩略图与元数据会在后台生成。
-              <button
-                className="btn btn-primary ml-2 !py-0.5 text-xs"
-                onClick={() => {
-                  onClose();
-                  router.push(album ? `/albums/${album}` : "/");
-                }}
-              >
-                查看
-              </button>
-            </div>
-          )}
-          {finished && mode === "url" && urlJobs.length > 0 && (
-            <div className="mt-3 rounded-xl p-3 text-sm" style={{ background: "color-mix(in srgb, var(--accent) 14%, transparent)" }}>
-              ✅ 直链入库完成:成功 {urlDone} 条{urlFailed ? `,失败 ${urlFailed} 条` : ""}。目标「{target?.name ?? "未归类(收件箱)"}」。
-              <button
-                className="btn btn-primary ml-2 !py-0.5 text-xs"
-                onClick={() => {
-                  onClose();
-                  router.push(album ? `/albums/${album}` : "/");
-                }}
-              >
-                查看
-              </button>
-            </div>
           )}
         </div>
 
@@ -562,11 +714,11 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
           </button>
           {mode === "file" ? (
             <button className="btn btn-primary" onClick={start} disabled={running || !pendingCount || readOnlyTarget}>
-              {running ? "上传中…" : `开始上传${pendingCount ? ` (${pendingCount})` : ""}`}
+              {running ? "上传中…" : `${fileContinue ? "继续上传" : "开始上传"}${pendingCount ? ` (${pendingCount})` : ""}`}
             </button>
           ) : (
             <button className="btn btn-primary" onClick={startUrls} disabled={running || !urls.length || readOnlyTarget}>
-              {running ? "下载中…" : `开始入库${urls.length ? ` (${urls.length})` : ""}`}
+              {running ? "下载中…" : `${urlContinue ? "继续上传" : "开始入库"}${urls.length ? ` (${urls.length})` : ""}`}
             </button>
           )}
         </div>

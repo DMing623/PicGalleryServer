@@ -210,7 +210,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │       ├─ index.ts                汇总导入并导出 dispatch
    │       ├─ auth.ts                 /auth/*  /site  /branding/icon  /settings*
    │       ├─ permissions.ts          /permissions(权限矩阵读取/保存/恢复默认,仅 admin)
-   │       ├─ albums.ts               /albums*  /fs/browse
+   │       ├─ albums.ts               /albums*  /fs/browse  /fs/roots
    │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream|stream.mp4)  /system/reprocess  /system/regenerate-derived  /media-timeline
    │       ├─ hd.ts                   /media/:id/hd-token  /media/:id/hd  /security/events  /security/watermark
    │       ├─ blocklist.ts            /blocklist*  (删除黑名单)
@@ -242,7 +242,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、结果去向提示、只读挂载禁用
+       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框)
+       ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
@@ -257,7 +258,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ SettingsView.tsx        设置页标签容器(按权限显示标签,已访问子面板常驻保活;标签栏是吸附在搜索栏下方的常驻工具条,页面不再显示「设置」标题)
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
-           ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框)/BlocklistTab/KeysTab/UsersTab
+           ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择)/BlocklistTab/KeysTab/UsersTab
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
 ```
@@ -412,7 +413,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - 删除挂载相册:只删挂载登记与 `ext` 记录,不动磁盘文件(`purge=true` 才物理删除);若其下挂有 `managed` 受管子相册则安全上移保留。**挂载根相册**(其物理路径之上没有别的挂载相册)只解除登记、不进黑名单;**挂载目录下的子文件夹相册**(DTO `mountSub=true`,判定见 `ancestorMountOf`)被删除时,**整个文件夹作为一条 `kind='folder'` 记录写入删除黑名单**(不逐个列出其中文件),原文件保留,扫描遇到黑名单中的目录直接跳过(不进入、不重建相册)。文件夹优先级高于文件:写入文件夹条目的同一事务里,删除黑名单中位于该文件夹内的文件条目与更深层文件夹条目;之后文件夹内路径不再单独写入黑名单(`deleteMediaByIds` 过滤)。`mountDir` 拒绝挂载位于黑名单文件夹内的目录。
   - 删除受管相册:`media=move` 把文件真正搬到父相册目录(根级则 `_inbox`)并更新 `storage_key`;`media=delete` 连文件删除;子相册(及其子树内全部 `local` 物理目录)上移。
 - 扫描:`scanAlbum(code, recursive)`:读取目录(文件 `stat` 8 路受限并发)→ 子目录自动建嵌套相册(跳过 `.`/`@eaDir`/`#recycle`/`node_modules` 等)→ **跳过删除黑名单中的路径** → 新文件批量插入 `pending` 并入队 → `(size, mtime)` 变化的文件重新入队 → 消失/新增按 `(size, mtime)` 配对识别重命名(只改 `storage_key`,保留 id 与备注)→ 其余消失文件先打 `missing_at` 软删除标记(超过 7 天宽限期才真正清理);**消失的子目录同理按整棵子树处理**:先对子树内全部记录打 `missing_at`(同样受熔断保护),子树内所有记录都已缺失超过 7 天(或子树本无记录)才移除相册子树;目录在宽限期内回来则记录自动恢复。扫描互斥覆盖祖先/子孙:父相册(或子相册)正在扫描时,对子相册(或父相册)发起扫描返回 409→ **熔断**:消失比例超过 `SCAN_PRUNE_MAX_RATIO` 且记录数 ≥ `SCAN_PRUNE_MIN_COUNT` 时中止清理并报错(若根目录不可访问同样中止并保留记录)。状态在 `scanStates`(含 `added/removed/updated/renamed/missing/albumsCreated/error`)。
-- `browseDirs(path)`、`assertMountAllowed(abs)`(async,先 `realpath`;受 `ALLOWED_MOUNT_ROOTS` 约束,留空时只允许数据目录与 `/photos /mnt /media /srv /home /volume1`)、`scanAllMounted()`(`SCAN_INTERVAL_MIN` 定时器调用)。
+- `browseDirs(path)`、`detectMountRoots()`(**自动探测挂载起点**:允许范围内真实存在的根目录 + 读取 `/proc/self/mountinfo` 得到的位于允许范围内的挂载卷,过滤 proc/tmpfs/overlay 等伪文件系统与数据目录内部挂载,附 `fstype` 与 `statfs` 磁盘空间,最多 64 项;非 Linux 或读不到挂载表时只返回根目录)、`assertMountAllowed(abs)`(async,先 `realpath`;受 `ALLOWED_MOUNT_ROOTS` 约束,留空时只允许数据目录与 `/photos /mnt /media /srv /home /volume1`)、`scanAllMounted()`(`SCAN_INTERVAL_MIN` 定时器调用)。
 
 ### 6.7 `storage/index.ts`
 `driverFor(code)` 返回 `StorageDriver{put,open(range),stat,remove,localPath}`;`materialize(code,key)` 返回可读的本地路径(S3 会下载到 tmp,调用方负责 `cleanup()`);`moveFile` 处理跨设备 rename;`isStorageCode`、`s3Available`。
@@ -535,7 +536,7 @@ POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:i
   (wait=1 时用 idleIds 只等本次上传的文件处理完)
 后台: probeMedia(id) 轻量探测 → Scheduler 准入 → processMedia(id) → status=ready
 ```
-上传的文件落在哪:响应 `target` 明确给出相册与存储;前端上传对话框在选择相册时显示"将保存到"的路径,完成后提示"已上传到「相册名」"并提供跳转。未选择相册 → "未归类(收件箱)",登录用户在「全部」与「相册 → 未归类」中可见。全部文件失败时响应为 `ok:false` + HTTP 422。
+上传的文件落在哪:响应 `target` 明确给出相册与存储;前端上传对话框在选择相册时显示"将保存到"的路径,每轮结束后在弹窗顶部以横幅提示"成功 N 个 / 已存在 M 个 / 失败 K 个"并提供跳转(不再追加在历史列表底部)。有失败项时自动清除已成功项、仅保留失败项,第二轮起按钮改为「继续上传」;直链上传(`/media/upload-url`)前端按每批 5 条逐批请求以展示进度,规则相同。未选择相册 → "未归类(收件箱)",登录用户在「全部」与「相册 → 未归类」中可见。全部文件失败时响应为 `ok:false` + HTTP 422。
 
 ### 7.2 派生图(`media/derive.ts#processMedia`)
 
@@ -646,7 +647,8 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | GET `/albums` | public | `parent=<code\|root>` 限定层级;`tree=1` 返回嵌套树(`children`) | `{albums[], unsorted}`(`unsorted` 仅登录用户为数字);只含可见相册 |
 | POST `/albums` | album.manage | `{name, parent?, visibility?(public\|private,默认private), description?, storage?(local\|s3), sortOrder?}` | **创建受管相册**(local 会在 `DATA_DIR/albums/<code>/` 建目录)。201,返回相册详情;代码 `alb_xxxxxxxx` |
 | POST `/albums/mount` | album.mount | `{path(绝对路径), name?, parent?, recursive?=true, visibility?, scan?=true}` | **挂载服务器目录**为相册,默认立即异步扫描,子目录自动生成嵌套子相册;受 `ALLOWED_MOUNT_ROOTS` 约束。201 |
-| GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框使用 |
+| GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框文件树按需懒加载子目录 |
+| GET `/fs/roots` | album.mount | — | `{roots:[{path,kind(root\|volume),label,fstype?,total?,free?}]}`:**自动探测**可挂载的起点目录(允许范围根目录 + 系统挂载卷),挂载对话框文件树的根节点 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
 | GET `/albums/:code/status` | public | — | 相册状态:计数(`media/images/videos/size/mediaTotal/sizeTotal/pending/failed/children`)、`scan` 状态、`descendants` 数 |
 | PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |

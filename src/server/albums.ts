@@ -1505,6 +1505,95 @@ export async function browseDirs(p: string) {
   };
 }
 
+/** 挂载对话框「自动探测」返回的一个起点目录 */
+export interface MountRoot {
+  path: string;
+  /** root=允许挂载的根目录;volume=从系统挂载表探测到的挂载卷(磁盘 / NAS / 容器 bind mount) */
+  kind: "root" | "volume";
+  label: string;
+  fstype?: string;
+  total?: number;
+  free?: number;
+}
+
+/** 不可能存放相册的伪文件系统 / 容器内部挂载 */
+const PSEUDO_FS = new Set([
+  "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2", "mqueue", "securityfs", "debugfs", "tracefs", "configfs",
+  "fusectl", "pstore", "bpf", "autofs", "binfmt_misc", "hugetlbfs", "overlay", "squashfs", "ramfs", "nsfs", "selinuxfs",
+]);
+
+function unescapeMountField(s: string): string {
+  return s.replace(/\\([0-7]{3})/g, (_m, o: string) => String.fromCharCode(parseInt(o, 8)));
+}
+
+/** 读取 /proc/self/mountinfo,返回 [挂载点, 文件系统类型](非 Linux 或读取失败返回空) */
+async function readMountPoints(): Promise<Array<[string, string]>> {
+  const text = await fs.readFile("/proc/self/mountinfo", "utf8").catch(() => "");
+  const out: Array<[string, string]> = [];
+  for (const line of text.split("\n")) {
+    const sep = line.indexOf(" - ");
+    if (sep < 0) continue;
+    const left = line.slice(0, sep).split(" ");
+    const right = line.slice(sep + 3).split(" ");
+    if (left.length < 5 || !right[0]) continue;
+    out.push([unescapeMountField(left[4]), right[0]]);
+  }
+  return out;
+}
+
+async function diskSpace(p: string): Promise<{ total?: number; free?: number }> {
+  try {
+    const st = await Promise.race([
+      fs.statfs(p),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1500)),
+    ]);
+    const total = Number(st.blocks) * Number(st.bsize);
+    return total > 0 ? { total, free: Number(st.bavail) * Number(st.bsize) } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 自动探测可挂载的起点目录(挂载对话框的文件树根节点):
+ *  1. 允许范围内真实存在的根目录(ALLOWED_MOUNT_ROOTS,留空时为默认白名单);
+ *  2. 系统挂载表里位于允许范围内的挂载卷(过滤伪文件系统与数据目录内部挂载),附带文件系统类型与磁盘空间。
+ * 返回的路径都已通过 assertMountAllowed 同款白名单约束,可直接交给 /fs/browse。
+ */
+export async function detectMountRoots(): Promise<{ roots: MountRoot[] }> {
+  const allowedRaw = config.mountRoots.length ? config.mountRoots : [config.dataDir, "/photos", "/mnt", "/media", "/srv", "/home", "/volume1"];
+  const dataReal = await realPath(config.dataDir);
+  const allowed: string[] = [];
+  for (const r of allowedRaw) {
+    const real = await realPath(r);
+    const st = await fs.stat(real).catch(() => null);
+    if (st?.isDirectory() && !allowed.includes(real)) allowed.push(real);
+  }
+  const mountPoints = await readMountPoints();
+  const roots: MountRoot[] = [];
+  const seen = new Set<string>();
+  for (const real of allowed) {
+    seen.add(real);
+    const mp = mountPoints.find(([m]) => m === real);
+    roots.push({
+      path: real,
+      kind: "root",
+      label: real === dataReal ? "数据目录" : path.basename(real) || real,
+      fstype: mp && !PSEUDO_FS.has(mp[1]) ? mp[1] : undefined,
+      ...(await diskSpace(real)),
+    });
+  }
+  for (const [mp, fstype] of mountPoints) {
+    if (seen.has(mp) || PSEUDO_FS.has(fstype)) continue;
+    if (within(mp, dataReal)) continue;
+    if (!allowed.some((r) => within(mp, r))) continue;
+    seen.add(mp);
+    roots.push({ path: mp, kind: "volume", label: path.basename(mp) || mp, fstype, ...(await diskSpace(mp)) });
+    if (roots.length >= 64) break;
+  }
+  return { roots };
+}
+
 /** 周期扫描所有顶层挂载相册 */
 export async function scanAllMounted() {
   const t = await loadTree();

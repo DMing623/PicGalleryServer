@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import {
-  albumDetail, albumStatus, browseDirs, createManaged, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
+  albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
   resolveAlbum, unsortedCount, updateAlbum, visibleIds,
 } from "../albums";
 import { can } from "../auth";
@@ -52,6 +52,9 @@ route("POST", "/albums/mount", "album.mount", async (ctx) => {
 });
 
 route("GET", "/fs/browse", "album.mount", async (ctx) => browseDirs(ctx.q.get("path") ?? "/"));
+
+/** 自动探测可挂载的起点目录与挂载卷(挂载对话框文件树的根节点) */
+route("GET", "/fs/roots", "album.mount", async () => detectMountRoots());
 
 route("GET", "/albums/:code", "public", async (ctx) => albumDetail(ctx.params.code, ctx.user));
 

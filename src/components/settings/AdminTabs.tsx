@@ -8,14 +8,14 @@ import { ACTOR_DEFS, type Actor } from "@/lib/perms";
 import { bytes, dateTime } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "../AlbumActions";
 import { useApp } from "../AppProvider";
+import DirTree from "../DirTree";
 import { useDialog } from "../DialogProvider";
 
 /* ============ 相册管理 + 目录挂载 ============ */
 
 function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose: () => void; onDone: () => void }) {
-  const [path, setPath] = useState("/");
-  const [dirs, setDirs] = useState<string[]>([]);
-  const [parent, setParent] = useState<string | null>(null);
+  const [path, setPath] = useState("");
+  const [locate, setLocate] = useState<{ path: string; tick: number } | null>(null);
   const [name, setName] = useState("");
   const [parentAlbum, setParentAlbum] = useState("");
   const [recursive, setRecursive] = useState(true);
@@ -25,21 +25,16 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
   const [busy, setBusy] = useState(false);
   const [mounted, setMounted] = useState(false);
 
-  const browse = useCallback(async (p: string) => {
-    try {
-      const r = await api<{ path: string; parent: string | null; dirs: string[] }>(`/fs/browse?path=${encodeURIComponent(p)}`);
-      setPath(r.path);
-      setDirs(r.dirs);
-      setParent(r.parent);
-      setErr("");
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }, []);
+  /** 已登记的挂载根目录(树里据此标记「已挂载」并禁止重叠选择) */
+  const mountedPaths = useMemo(() => albums.filter((x) => x.kind === "mounted" && x.rootPath).map((x) => x.rootPath as string), [albums]);
 
-  useEffect(() => {
-    void browse("/");
-  }, [browse]);
+  /** 手动输入路径:选中并让文件树展开到该目录 */
+  function goto() {
+    const p = path.trim();
+    if (!p) return;
+    setErr("");
+    setLocate({ path: p, tick: Date.now() });
+  }
 
   // 弹窗打开期间锁定页面滚动,避免背景跟着滑
   useEffect(() => {
@@ -82,9 +77,10 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
   }, [albums]);
 
   async function mount() {
+    if (!path.trim()) return;
     setBusy(true);
     try {
-      await api("/albums/mount", { method: "POST", json: { path, name: name || undefined, parent: parentAlbum || null, recursive, visibility, readonly } });
+      await api("/albums/mount", { method: "POST", json: { path: path.trim(), name: name || undefined, parent: parentAlbum || null, recursive, visibility, readonly } });
       onDone();
       window.dispatchEvent(new Event("pgs:albums"));
       window.dispatchEvent(new Event("pgs:changed"));
@@ -133,23 +129,15 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
         </div>
         {/* 可滚动内容区:min-h-0 + flex-1 让它在弹窗内独立滚动,而不是撑高整个弹窗 */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5" style={{ WebkitOverflowScrolling: "touch" }}>
-          <div className="flex gap-2">
-            <input className="field" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && browse(path)} placeholder="/data/photos" />
-            <button className="btn shrink-0" onClick={() => browse(path)}>浏览</button>
-          </div>
-          <div className="glass mt-2 max-h-40 min-h-20 overflow-y-auto overscroll-contain rounded-xl p-1 text-sm">
-            {parent && <button className="block w-full rounded-lg px-2 py-1 text-left hover:bg-black/5" onClick={() => browse(parent)}>⬆ 上级目录</button>}
-            {dirs.map((d) => (
-              <button key={d} className="block w-full truncate rounded-lg px-2 py-1 text-left hover:bg-black/5" onClick={() => browse(`${path === "/" ? "" : path}/${d}`)}>
-                📁 {d}
-              </button>
-            ))}
-            {!dirs.length && <p className="muted p-2 text-xs">没有子目录</p>}
+          <DirTree selected={path} mountedPaths={mountedPaths} locate={locate} onSelect={(p) => { setPath(p); setErr(""); }} />
+          <div className="mt-2 flex gap-2">
+            <input className="field" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && goto()} placeholder="已选目录,也可手动输入绝对路径后回车定位,如 /mnt/photos" />
+            <button className="btn shrink-0" onClick={goto} disabled={!path.trim()}>定位</button>
           </div>
           <div className="mt-3 grid gap-3 pb-2 sm:grid-cols-2">
             <label className="text-sm">
               <span className="muted mb-1 block text-xs">相册名称(默认取目录名)</span>
-              <input className="field" value={name} onChange={(e) => setName(e.target.value)} />
+              <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={path.split("/").filter(Boolean).pop() ?? ""} />
             </label>
             <label className="text-sm">
               <span className="muted mb-1 block text-xs">放在哪个相册下(嵌套)</span>
@@ -182,9 +170,9 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
         </div>
         <div className="shrink-0 border-t border-line/60 px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="muted min-w-0 flex-1 truncate text-xs">将挂载:{path}</span>
+            <span className="muted min-w-0 flex-1 truncate text-xs">{path ? `将挂载:${path}` : "请在上方目录树中选择要挂载的目录"}</span>
             <button className="btn shrink-0" onClick={onClose}>取消</button>
-            <button className="btn btn-primary shrink-0" disabled={busy} onClick={mount}>挂载并扫描</button>
+            <button className="btn btn-primary shrink-0" disabled={busy || !path.trim()} onClick={mount}>挂载并扫描</button>
           </div>
         </div>
       </div>

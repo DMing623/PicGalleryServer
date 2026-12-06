@@ -169,6 +169,8 @@ async function sUsers() {
   eq(r.status, 200, "manager 可查看系统状态");
   r = await st.upl.get("/fs/browse?path=/");
   eq(r.status, 403, "uploader 浏览服务器目录 → 403");
+  r = await st.upl.get("/fs/roots");
+  eq(r.status, 403, "uploader 探测服务器目录 → 403");
 
   // 权限矩阵(设置页「权限管理」,仅管理员)
   {
@@ -1350,6 +1352,10 @@ async function sMount() {
   }
   r = await admin.get("/fs/browse?path=" + encodeURIComponent(V));
   ok(r.status === 200 && r.data.dirs.some((d) => (d.name || d) === "2024" || String(d.path || d).endsWith("2024")), "fs/browse 列出子目录", JSON.stringify(r.data).slice(0, 200));
+
+  r = await admin.get("/fs/roots");
+  ok(r.status === 200 && Array.isArray(r.data.roots) && r.data.roots.every((x) => typeof x.path === "string" && (x.kind === "root" || x.kind === "volume")), "fs/roots 自动探测返回根目录列表", JSON.stringify(r.data).slice(0, 200));
+  ok(r.data.roots.some((x) => V === x.path || V.startsWith(x.path + "/")), "fs/roots 覆盖测试挂载目录所在的允许范围", JSON.stringify(r.data.roots.map((x) => x.path)));
 
   // 挂载
   r = await admin.post("/albums/mount", { path: V, name: "挂载-" + tag, visibility: "public" });
