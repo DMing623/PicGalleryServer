@@ -233,14 +233,20 @@ export default function Gallery({ album, active = true }: { album?: string; acti
 
   const params = useMemo(() => ({ album, q, kind, order, limit: 80 }), [album, q, kind, order]);
 
-  /* ---------- 多选 / 移动(仅具体相册内、具备 media.edit 权限时可用) ---------- */
-  const selectable = !!album && can("media.edit");
+  /* ---------- 多选 / 移动 / 删除(仅具体相册内;移动需 media.edit,删除需 media.delete) ---------- */
+  const canMove = can("media.edit");
+  const canDelete = can("media.delete");
+  const selectable = !!album && (canMove || canDelete);
+  /** 挂载相册(dir_ 开头,含自动生成的子目录相册):删除只会进黑名单,不会动服务器文件 */
+  const isMounted = !!album && album.startsWith("dir_");
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [moving, setMoving] = useState(false);
   const itemsRef = useRef<MediaItem[]>([]);
   const selectingRef = useRef(false);
+  /** 删除确认框打开期间,Esc 只关闭确认框,不退出多选 */
+  const confirmingRef = useRef(false);
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
@@ -281,7 +287,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
   useEffect(() => {
     if (!selecting) return;
     const h = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !moving && open === null) exitSelect();
+      if (e.key === "Escape" && !moving && open === null && !confirmingRef.current) exitSelect();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -340,6 +346,84 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       return next;
     });
   }, []);
+
+  /** 弹出删除确认框:返回是否物理删除源文件;取消返回 null */
+  async function askDeleteMode(n: number, canPurge: boolean): Promise<boolean | null> {
+    if (isMounted) {
+      const ok = await dlg.confirm({
+        title: "删除所选文件",
+        message: `即将删除 ${n} 个文件。这些文件位于挂载的服务器目录中:只会加入「删除黑名单」(本项目不再显示、扫描不再入库),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中恢复。`,
+        confirmText: "加入黑名单",
+        danger: true,
+      });
+      return ok ? false : null;
+    }
+    const pick = await dlg.confirmCheck({
+      title: "删除所选文件",
+      message: `即将删除 ${n} 个文件。`,
+      checkLabel: canPurge ? "同时删除服务器上的原文件(彻底删除,不可恢复)" : "同时删除服务器上的原文件(需要管理员权限)",
+      checkHint: "不勾选时:仅把这些文件从本项目排除(加入删除黑名单),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中解除并恢复。",
+      confirmText: "删除",
+      danger: true,
+    });
+    if (!pick) return null;
+    if (pick.checked && !canPurge) void dlg.alert("物理删除源文件需要管理员权限;已按「仅排除」(加入删除黑名单)处理。");
+    return pick.checked && canPurge;
+  }
+
+  /** 批量删除:受管相册可勾选「同时删除服务器文件」(需 media.purge);挂载相册一律只进删除黑名单 */
+  async function deleteSelected() {
+    const ids = [...selected];
+    if (!ids.length || !canDelete) return;
+    const canPurge = can("media.purge") && !isMounted;
+    // 确认框打开期间,Esc 只关闭确认框,不退出多选
+    confirmingRef.current = true;
+    let purge: boolean | null;
+    try {
+      purge = await askDeleteMode(ids.length, canPurge);
+    } finally {
+      // 延后一拍释放,避免关闭确认框的那次 Esc 同时触发退出多选
+      setTimeout(() => {
+        confirmingRef.current = false;
+      }, 0);
+    }
+    if (purge === null) return;
+    setBulkBusy(true);
+    try {
+      const names = new Map(itemsRef.current.map((i) => [i.id, i.filename]));
+      const r = await api<{ affected: number; failed: Array<{ id: string; error: string }> }>("/media/batch", {
+        method: "POST",
+        json: { action: "delete", ids, purge },
+      });
+      // 记录已删除(即使源文件删除失败,记录也已移除);全部从当前列表移除
+      const gone = new Set(ids);
+      setItems((prev) => prev.filter((x) => !gone.has(x.id)));
+      setSelected(new Set());
+      setSelecting(false);
+      window.dispatchEvent(new Event("pgs:albums"));
+      if (r.failed?.length) {
+        void dlg.alert(
+          <div className="space-y-1 text-sm">
+            <p>
+              已删除 {ids.length} 项记录,其中 {r.failed.length} 个源文件未能从服务器删除:
+            </p>
+            <ul className="max-h-48 list-disc space-y-0.5 overflow-y-auto pl-5 text-xs">
+              {r.failed.slice(0, 20).map((f) => (
+                <li key={f.id} className="break-all">
+                  {names.get(f.id) ?? f.id}:{f.error}
+                </li>
+              ))}
+            </ul>
+          </div>,
+          "部分源文件删除失败",
+        );
+      }
+    } catch (e) {
+      void dlg.alert((e as Error).message, "删除失败");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function moveSelected(target: string | null) {
     const ids = [...selected];
@@ -569,7 +653,8 @@ export default function Gallery({ album, active = true }: { album?: string; acti
           onSelectAll={() => void selectAll()}
           onInvert={invertSelect}
           onClear={() => setSelected(new Set())}
-          onMove={() => setMoving(true)}
+          onMove={canMove ? () => setMoving(true) : undefined}
+          onDelete={canDelete ? () => void deleteSelected() : undefined}
         />
       )}
 

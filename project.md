@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.6.0`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.6.1`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -125,7 +125,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/ip-guard.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -187,7 +187,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ types.ts                扩展名→kind/mime、isHeic、safeName、randomId
    │   │   ├─ upload.ts               parseUpload():busboy 流式 multipart → 临时文件 + sha256
    │   │   ├─ chunks.ts               大文件分片上传(应对 Cloudflare 橙/黄云单请求 100MB 限制):initChunked / saveChunk / chunkStatus / assembleChunks / abortChunked,会话落盘 `tmp/chunks-<id>/`
-   │   │   ├─ fetch-url.ts            直链上传:SSRF 校验、重定向、体积/超时限制
+   │   │   ├─ ip-guard.ts             SSRF 用 IP 分类纯函数 `isPrivateAddress`(IPv4 BlockList + IPv6 展开/内嵌 IPv4 还原;无法解析 = 拒绝),有 `scripts/unit/ip-guard.test.mjs`
+│   │   ├─ fetch-url.ts            直链上传:SSRF 校验(IPv6 规范化,还原 ::ffff:/NAT64/6to4 内嵌 IPv4,保留网段 BlockList)、解析后**固定 IP 直连**(防 DNS 重绑定)、重定向、体积/超时限制
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
    │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
    │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP 多帧加权)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
@@ -233,7 +234,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AppProvider.tsx             上下文:me(user/perms/site/features)、can(perm)、reload() + 零延迟客户端路由与滚动记忆(navigateApp/replaceAppUrl/useAppLocation)
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
-       ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动,调用 `POST /media/batch` `action=move`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
+       ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
        ├─ VideoFrameCapture.tsx       视频查看器顶栏「截图」按钮 + 抽帧中蒙版(可取消并清残留)+ 抽帧成功后的相册选择(复用 AlbumPickerDialog);读取 `<video>.currentTime` 并在抽帧期间暂停播放
        ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
@@ -244,7 +245,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、结果去向提示、只读挂载禁用
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用
-       ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动 功能球;再点(✕)退出;Portal 到 body
+       ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
@@ -283,7 +284,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 相册 `visibility` ∈ `public | private`。**有效公开 = 自身及全部祖先都是 public**。
 - 游客(未登录)只能看到有效公开相册及其媒体;未归类媒体对游客不可见;`guestBrowse=false` 时游客什么都看不到。
 - 拥有 `browse.private` 的称号(默认:除游客外的所有登录称号;管理员可在权限管理中收回或授予游客)可以看到全部相册(含私有、未归类)的缩略图/预览图/元数据;其余按游客规则只看有效公开相册。判定入口:`albums.ts#visibleIds` 与 `media/service.ts#canSee`。
-- 不可见资源一律返回 404(不泄露存在性)。
+- 不可见资源一律返回 404(不泄露存在性)。带 `?key=` 访问 `/f/:id` 时,「文件不存在」与「密钥无效/不适用」同样返回 403 `invalid_key`,避免借错误密钥探测存在性;媒体列表项的 `hasNote` 仅登录用户(或开启 `GUEST_NOTE` 时)可见;`includeFailed=1` 需 `media.edit`。
 - 例外:携带**有效下载密钥**访问 `/f/:id` 或 `/media/:id/file|thumb|preview` 时跳过相册可见性(密钥即授权)。
 
 ### 4.3 原文件保护
@@ -298,7 +299,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - **密钥分两种**:管理员**全局密钥**(对所有文件有效,只在创建时显示一次)与详情页为单个文件生成的**单文件临时密钥**(`pgs_download_keys.media_id` 非空,只对该文件有效,可设过期时间最长永久,管理员可随时查看链接)。`serveMedia` 以 `verifyKey(key, countUse, row.id)` 校验,拿单文件密钥访问其它文件 403 `invalid_key`;两者互斥规则见 §6.9。
 
 - 无效/过期的 `?key=` 直接 403 `invalid_key`(不静默降级)。
-- 播放令牌:`GET /media/:id` 返回的 `streamUrl` 内含 `t=<HMAC令牌,6h>`(到期时间对齐到整点时间桶,同一小时内同一视频的 `streamUrl` 完全一致,浏览器 206 稀疏缓存与 `<video>` 不会因重新取详情而失效/重载);`/stream` 额外要求 `Sec-Fetch-Dest: video|audio`(缺失时要求同源 `Referer`)。**这是遏制直接下载的手段,不是 DRM**。
+- 播放令牌:`GET /media/:id` 返回的 `streamUrl` 内含 `t=<HMAC令牌,6h>`(到期时间对齐到整点时间桶,同一小时内同一视频的 `streamUrl` 完全一致,浏览器 206 稀疏缓存与 `<video>` 不会因重新取详情而失效/重载);`/stream` 额外要求 `Sec-Fetch-Dest: video|audio`(缺失时要求同源 `Referer`)。**这是遏制直接下载的手段,不是 DRM**:这些浏览器请求特征(`Sec-Fetch-Dest`/同源 `Referer`)可被脚本伪造,因此**公开相册里的视频,实际上任何能访问页面的人都能取到原片**——「原视频需要密钥/`original` 权限」只对 `/f/:id` 入口与图片严格成立;需要真正保护视频原片时请把相册设为私有。
 - 网页展示用的是预览图(默认 1600px webp),因此"右键另存图片"得到的只是预览图。
 
 ### 4.4 搜索范围
@@ -322,12 +323,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
 | `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
 | `media.purge` | 物理删除源文件(含黑名单彻底删除) | admin | ✗ |
-| `album.manage` | 创建/改/删受管相册、改可见性 | curator | ✗ |
+| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册不能改 `readonly`/可见性/层级(需 `album.mount`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
 | `album.mount` | 挂载目录、目录浏览、扫描、服务器路径导入、详情里看存储路径/哈希、移除挂载相册 | admin | ✗ |
 | `notice.publish` | 发布/编辑/删除站点通知 | manager | ✗ |
 | `status` | 系统状态、安全事件 | manager | ✗ |
 | `keys` | 下载密钥管理 | admin | ✗ |
-| `users` | 用户管理(不能创建/改动/删除 admin 账户,防提权) | admin | ✗ |
+| `users` | 用户管理(只能创建/改动/禁用/删除/重置**严格低于自己称号**的账户,也只能授予严格低于自己的称号;admin 不受限,env 管理员不可动) | admin | ✗ |
 | `settings` | 站点设置(外观/启动页/图标/时区/游客开关) | admin | ✗ |
 | `perms` | 权限管理(**固定只属于 admin**,不可分配) | admin | ✗ |
 
@@ -392,7 +393,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `verifyCredentials(username, password, ip)`:先查 IP 与用户名两个维度的失败限流,再校验;失败路径只跑 1 次 scrypt(时序均衡复用固定哈希);失败同时计入 IP 与用户名。
 - `bumpTokenVersion(userId)`:改密码/管理员重置时调用,使该用户所有旧令牌立即失效。
 - `syncEnvAdmin()`:启动时把 `ADMIN_USER/ADMIN_PASSWORD` 同步到 `source=env` 的账户(改 .env 重启即生效);**改名撞到已有用户名时抛错拒绝启动**,不会删除任何账户。
-- `checkLoginRate / checkUserRate / recordLoginFailure / clearLoginFailures`:IP 维度 10 次/10 分钟、用户名维度 20 次/10 分钟,超限 429。
+- `checkLoginRate / checkUserRate / recordLoginFailure / clearLoginFailures`:IP 维度 10 次/10 分钟、用户名维度 20 次/10 分钟,超限 429。**用户名维度只拦「陌生来源」**:曾用正确密码从同一 IP 登录过的 (用户名, IP) 不受锁定影响(`trustedSources`,进程内存),防止匿名刷错误密码把真实用户/env 管理员锁死;`POST /auth/password` 的旧密码校验共用同一套限流。
 
 ### 6.5 `settings.ts`
 `getSite()`(5 秒内存缓存)、`patchSite(patch)`(校验:主题预设白名单、`#RRGGBB`、启动页 URL 必须 `https://`、时长 800~20000ms)、`setIcon(version,mime)`、`publicSite(s)`(面向游客的子集,含 `iconUrl`)。
@@ -421,7 +422,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.8 `media/*`
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
 - `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
-- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/会话数 ≤200,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
+- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/全局会话数 ≤200 且**单用户 ≤8**,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
 - `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
@@ -627,9 +628,10 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | 方法 路径 | 权限 | 参数 | 返回 / 说明 |
 |---|---|---|---|
 | POST `/auth/login` | public | body `{username,password}` | `{user,perms,token,expiresInSec}`,并 Set-Cookie;失败 401,按 IP 限流 |
-| POST `/auth/logout` | public | — | 清除 Cookie |
+| POST `/auth/logout` | public | — | 清除 Cookie(令牌是无状态 HMAC,单个令牌无法单独吊销) |
+| POST `/auth/logout-all` | user | — | 退出所有设备:递增 `tokenVersion`,该账户已签发的全部令牌(Cookie/Bearer/CLI)立即失效 |
 | GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{s3,thumbConcurrency}}` |
-| POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可) |
+| POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可);旧密码错误 → 400 `wrong_password`,与登录共用失败限流;成功后令牌失效,响应带 `reloginRequired:true` |
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
 | GET `/branding/icon` | public | — | 站点图标(自定义或内置 SVG) |
 | GET `/settings` | settings | — | 完整 `SiteSettings` |
@@ -647,8 +649,8 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框使用 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
 | GET `/albums/:code/status` | public | — | 相册状态:计数(`media/images/videos/size/mediaTotal/sizeTotal/pending/failed/children`)、`scan` 状态、`descendants` 数 |
-| PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400) |
-| DELETE `/albums/:code` | album.manage | `media=move\|delete`(默认 move)、`purge=0\|1` | 挂载相册仅管理员可删,只解除登记(`purge=1` 才删磁盘文件) |
+| PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |
+| DELETE `/albums/:code` | album.manage | `media=move\|delete`(默认 move)、`purge=0\|1` | 挂载相册需 `album.mount`,只解除登记(`purge=1` 才删磁盘文件);**`purge=1`,或受管相册的 `media=delete`(物理删光文件)另需 `media.purge`**(否则 403,请改用 `media=move`);看不见的相册 404 |
 | POST `/albums/:code/scan` | album.mount | `recursive=1`、`wait=0\|1` | 重新扫描挂载相册;`wait=1` 同步返回 `{added,removed,updated,albumsCreated}` |
 
 相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,counts{...},lastScanAt,createdAt}`。
@@ -659,9 +661,9 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 |---|---|---|---|
 | GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`from`/`to`(ISO 时间) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
 | GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 默认置空、`error` 置空 |
-| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
+| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
-| POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}` |
+| POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;**ids 先按调用者可见性过滤**(看不见的静默忽略);`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}`;`delete` 返回 `{affected, purge, failed:[{id,error}]}`(`purge=true` 需 `media.purge`;只读挂载目录里的文件不能物理删除 → 403)。前端相册页垃圾桶即调用它(受管相册可选 purge,挂载相册恒 `purge=false` 进黑名单) |
 | POST `/media/:id/frame` | upload(handler 内另需 original) | `{time(秒,≥0), job(前端生成的 16~40 位 [a-z0-9] token)}` | **视频截图抽帧**:对原视频做原画质无损 PNG 抽帧并暂存,返回 `{token, filename, size, time}`;客户端断开请求(取消)时服务端立即杀 ffmpeg 并清除残留;无 ffmpeg → 400 `ffmpeg_missing`,非视频 400 |
 | POST `/media/frame/:token/save` | upload | `{album?(相册代码,缺省=未归类)}` | 把暂存截图存入相册(走与上传相同的入库流程),返回 `{id, filename, album, link}`;token 不存在/过期/不属于自己 → 404 |
 | DELETE `/media/frame/:token` | upload | — | 取消抽帧或放弃已抽好的截图(杀 ffmpeg + 删残留);幂等,返回 `{cancelled:true}` |
@@ -799,7 +801,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin123456` | 超级管理员;每次启动同步到数据库。**生产环境若仍是占位密码会拒绝启动** |
 | `SESSION_SECRET` | 自动生成 | 令牌签名密钥;留空时生产环境自动生成并持久化到 `DATA_DIR/secret.key`(0600) |
 | `SESSION_DAYS` | 30 | 登录令牌有效天数 |
-| `COOKIE_SECURE` | false | HTTPS 反代后设为 true |
+| `COOKIE_SECURE` | 未设置时:`PUBLIC_BASE_URL` 为 https 则 true,否则 false | HTTPS 反代后建议显式设为 true |
 | `PUBLIC_BASE_URL` | 空 | 生成文件链接用的对外地址(空则取请求头,并受 `ALLOWED_HOSTS` 约束) |
 | `ALLOWED_HOSTS` | 空 | 可用于生成链接/水印的 Host 白名单,逗号分隔 |
 | `TRUST_PROXY` | 0 | 信任几层反代;0 = 只信反代覆盖写入的 `X-Real-IP` |
@@ -890,10 +892,10 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 ## 11. 命令行(`cli/pgs.mjs`)
 
-零依赖,Node ≥ 22。认证:`PGS_URL` + (`PGS_TOKEN` 或 `PGS_USER`/`PGS_PASSWORD`);`pgs login` 会把令牌存到 `~/.config/pgs/credentials.json`(0600)。参数解析用 `util.parseArgs`,未知参数直接报错。
+零依赖,Node ≥ 22。认证:`PGS_URL` + (`PGS_TOKEN` 或 `PGS_USER`/`PGS_PASSWORD`);`pgs login` 会把令牌连同 `url` 存到 `~/.config/pgs/credentials.json`(0600);**未指定 `--url`/`PGS_URL` 时默认使用保存的 url,且已保存的令牌只发往它当初登录的服务器**(地址不一致时不发送并提示;显式 `--token`/`PGS_TOKEN` 不受限)。非幂等请求(POST/PATCH,上传类除外)只在 429 时重试,不对 5xx/超时重试,避免重复创建资源。参数解析用 `util.parseArgs`,未知参数直接报错。
 
 ```
-node cli/pgs.mjs login [--user 名] [--password-stdin] | logout
+node cli/pgs.mjs login [--user 名] [--password-stdin] | logout [--all]   (--all:同时让该账户所有设备令牌失效)
 node cli/pgs.mjs status | status queue [--watch]
 node cli/pgs.mjs album list [--tree] | info <code> | status <code>
 node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage local|s3]
@@ -940,7 +942,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
 | 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx`(标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
-| 改相册内多选/批量移动(小黑球、圆圈选框、目标相册选择) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(逐项搬移,返回 `results[]`) |
+| 改相册内多选/批量移动/批量删除(小黑球、圆圈选框、目标相册选择、垃圾桶) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`、`deleteSelected`/`askDeleteMode`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(move 逐项搬移返回 `results[]`;delete 返回 `{affected,failed[]}`) |
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
@@ -979,7 +981,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)。
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。
-- **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。
+- **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。**「删除」(垃圾桶)**:按相册类型分流——**受管相册**(`alb_`)弹 `confirmCheck`,勾选「同时删除服务器上的原文件」才 `purge=true`(需 `media.purge`,无权限时按仅排除处理并提示);**挂载相册**(`dir_`,含自动生成的子目录相册)只弹普通确认框,一律 `purge=false` → 文件进入删除黑名单、服务器源文件保持原样;成功后从列表移除并退出多选,源文件删除失败的项在弹窗列出;确认框打开期间 `Esc` 只关确认框。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。
 - **视频截图**:`Viewer` 顶栏(详情 ⓘ 按钮左侧)对具备 `upload` + `original` 权限的用户显示相机图标「截图」按钮(`VideoFrameCapture`)。点击 → 暂停视频并取 `currentTime` → 全屏毛玻璃蒙版「截图抽帧进行中…」(`Esc`/取消按钮 = 中止请求 + `DELETE /media/frame/:token`,后端杀 ffmpeg 并删残留;抽帧期间屏蔽查看器快捷键)→ 成功后弹出 `AlbumPickerDialog` 选择保存相册(默认选中视频所在相册,可选「未归类」;取消 = 放弃并清除暂存)→ 保存成功提示文件名;查看器关闭时若有保存则触发 `pgs:changed` 刷新图库(查看器打开期间不刷新,否则列表重置会关掉查看器)。
 - **相册路径荧光下划线**:路径里每个层级名称(含首个「相册」)是 `.crumb` 链接,`::after` 绘制 2px 闪烁荧光下划线,颜色 `--crumb` 按层级在红/橙/黄/绿/青/蓝/紫七色中循环,`/` 分隔符不加下划线;`prefers-reduced-motion` 下停止闪烁。
 - **相册分类显示**:顶层相册列表与相册详情页的子相册都支持「卡片网格 / 列表」两种显示,偏好存 `localStorage["pgs-albums-view"]`(`grid|list`)。

@@ -362,10 +362,17 @@ export async function serveMedia(
   user: AuthUser | null,
 ): Promise<Response> {
   const url = new URL(req.url);
+  if (id.includes("\u0000")) throw E.notFound("文件不存在");
   const [row] = await db.select(FILE_COLS).from(media).where(eq(media.id, id)).limit(1);
-  if (!row || row.missingAt) throw E.notFound("文件不存在");
-
   const key = url.searchParams.get("key");
+  if (!row || row.missingAt) {
+    // 带了密钥时,「不存在」与「密钥不适用」对外表现一致(403),避免借错误密钥探测文件是否存在
+    if (key && !key.includes("\u0000")) {
+      count(`key:${clientIp(req)}`);
+      throw new ApiError(403, "invalid_key", "下载密钥无效、已过期或不适用于该文件");
+    }
+    throw E.notFound("文件不存在");
+  }
   const rangeStart = /^bytes=(\d+)-/.exec(req.headers.get("range") ?? "");
   let keyOk = false;
   if (key) {

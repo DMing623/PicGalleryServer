@@ -36,6 +36,8 @@ interface ChunkMeta {
 const ID_RE = /^[a-f0-9]{24}$/;
 /** 同时存在的分片会话总数上限(防止被刷满磁盘) */
 const MAX_SESSIONS = 200;
+/** 单个用户同时存在的分片会话上限 */
+const MAX_SESSIONS_PER_USER = 8;
 /** 单文件最大分片数 */
 const MAX_CHUNKS = 20000;
 /** 正在拼接的会话:同一会话不允许并发 complete */
@@ -80,8 +82,17 @@ export async function initChunked(input: { owner: string; filename: unknown; siz
   if (total > MAX_CHUNKS) throw E.badRequest(`分片数过多(${total} > ${MAX_CHUNKS}),请调大 UPLOAD_CHUNK_MB`);
 
   await fs.mkdir(dirs.tmp, { recursive: true });
-  const sessions = (await fs.readdir(dirs.tmp).catch(() => [] as string[])).filter((f) => f.startsWith("chunks-")).length;
-  if (sessions >= MAX_SESSIONS) throw E.tooMany("同时进行的分片上传过多,请稍后再试", 30);
+  const dirsList = (await fs.readdir(dirs.tmp).catch(() => [] as string[])).filter((f) => f.startsWith("chunks-"));
+  // 每个用户各自有并发会话配额:单个账户不能占满全站的名额(全局上限只做兜底)
+  let mine = 0;
+  for (let i = 0; i < dirsList.length; i += 50) {
+    const metas = await Promise.all(
+      dirsList.slice(i, i + 50).map((d) => fs.readFile(path.join(dirs.tmp, d, "meta.json"), "utf8").then((t) => (JSON.parse(t) as ChunkMeta).owner, () => null)),
+    );
+    mine += metas.filter((o) => o === input.owner).length;
+  }
+  if (mine >= MAX_SESSIONS_PER_USER) throw E.tooMany(`你同时进行的分片上传过多(上限 ${MAX_SESSIONS_PER_USER} 个),请等待完成或取消未完成的上传`, 30);
+  if (dirsList.length >= MAX_SESSIONS) throw E.tooMany("同时进行的分片上传过多,请稍后再试", 30);
   // 峰值占用 ≈ 文件大小(分片) + 1 个分片(拼接时边拼边删分片)
   const free = await freeBytes();
   if (free !== null && free < size + chunkSize + config.minFreeDiskMb * 1048576) {

@@ -600,7 +600,7 @@ export async function mountDir(input: {
   return code;
 }
 
-export async function updateAlbum(code: string, patch: Record<string, unknown>) {
+export async function updateAlbum(code: string, patch: Record<string, unknown>, opts: { canMount?: boolean } = {}) {
   const t = await loadTree();
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
@@ -610,7 +610,16 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>) 
   if (patch.visibility !== undefined) set.visibility = cleanVisibility(patch.visibility);
   if (patch.sortOrder !== undefined) set.sortOrder = Number(patch.sortOrder) || 0;
   if (patch.readonly !== undefined) set.readonly = !!patch.readonly;
-  if (patch.cover !== undefined) set.coverMediaId = patch.cover ? String(patch.cover) : null;
+  if (patch.cover !== undefined) {
+    if (!patch.cover) set.coverMediaId = null;
+    else {
+      // 封面必须是本相册(或其子孙相册)里真实存在的文件,否则 coverId 会把任意(含私有)媒体 id 暴露给游客
+      const coverId = String(patch.cover);
+      const [m] = coverId.includes("\u0000") ? [] : await db.select({ albumId: media.albumId }).from(media).where(eq(media.id, coverId)).limit(1);
+      if (!m?.albumId || !descendants(t, a.id).includes(m.albumId)) throw E.badRequest("封面必须是该相册内的文件", "cover_invalid");
+      set.coverMediaId = coverId;
+    }
+  }
   if (patch.parent !== undefined) {
     const p = parentOf(t, patch.parent as string | null);
     if (p && descendants(t, a.id).includes(p.id)) throw E.badRequest("不能把相册移动到自己的子相册下");
@@ -623,7 +632,9 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>) 
   await db.update(albums).set(set).where(eq(albums.id, a.id));
   // 可见性变更时,同步子孙(便于“整树公开/私有”);用 cascade=true 触发
   if (patch.visibility !== undefined && patch.cascade === true) {
-    await db.update(albums).set({ visibility: set.visibility! }).where(inArray(albums.id, descendants(t, a.id)));
+    // 没有 album.mount 权限时,级联不触及挂载相册(否则能把宿主机目录内容一并公开)
+    const ids = descendants(t, a.id).filter((id) => opts.canMount !== false || t.byId.get(id)?.kind !== "mounted");
+    if (ids.length) await db.update(albums).set({ visibility: set.visibility! }).where(inArray(albums.id, ids));
   }
   invalidateAlbums();
 }

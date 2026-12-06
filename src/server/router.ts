@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { authenticate, can, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
-import { ApiError, E, fail, ok } from "./http";
+import { ApiError, E, fail, hasNul, ok } from "./http";
 import { ensureReady } from "./ready";
 
 /** 极简路由器:method + 路径模板 + 访问级别。所有 /api/v1 路由在 src/server/api/* 中注册。 */
@@ -97,6 +97,8 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
         if (r.access !== "user" && !can(user, r.access)) throw E.forbidden(`需要权限: ${r.access}`);
       }
       const url = new URL(req.url);
+      for (const [k, v] of url.searchParams) if (hasNul(k) || hasNul(v)) throw E.badRequest("查询参数包含非法字符");
+      for (const v of Object.values(params)) if (hasNul(v)) throw E.badRequest("路径参数包含非法字符");
       const out = await r.handler({ req, url, q: url.searchParams, params, user, ip, requestId });
       if (out instanceof Response) {
         if (!out.headers.has("x-request-id")) out.headers.set("x-request-id", requestId);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import {
   albumDetail, albumStatus, browseDirs, createManaged, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
-  unsortedCount, updateAlbum, visibleIds,
+  resolveAlbum, unsortedCount, updateAlbum, visibleIds,
 } from "../albums";
 import { can } from "../auth";
 import { E, boolParam, readJson } from "../http";
@@ -58,16 +58,29 @@ route("GET", "/albums/:code", "public", async (ctx) => albumDetail(ctx.params.co
 route("GET", "/albums/:code/status", "public", async (ctx) => albumStatus(ctx.params.code, ctx.user));
 
 route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
-  await updateAlbum(ctx.params.code, await readJson(ctx.req));
+  // 对象级校验:看不见的相册视同不存在(404),不能借写接口改它
+  const { album } = await resolveAlbum(ctx.params.code, ctx.user);
+  const patch = await readJson(ctx.req);
+  const mayMount = can(ctx.user, "album.mount");
+  // 挂载相册的 只读 / 可见性 / 层级 / 级联 属于「挂载服务器目录」的安全边界:没有 album.mount 不能改
+  if (album.kind === "mounted" && !mayMount) {
+    for (const k of ["readonly", "visibility", "parent", "cascade"]) {
+      if (patch[k] !== undefined) throw E.forbidden(`修改挂载相册的 ${k} 需要「挂载服务器目录」权限`);
+    }
+  }
+  await updateAlbum(ctx.params.code, patch, { canMount: mayMount });
   return albumDetail(ctx.params.code, ctx.user);
 });
 
 route("DELETE", "/albums/:code", "album.manage", async (ctx) => {
   const mode = ctx.q.get("media") === "delete" ? "delete" : "move";
   const purge = boolParam(ctx.q.get("purge"));
-  const t = await loadTree();
-  const a = t.byCode.get(ctx.params.code);
-  if (a?.kind === "mounted" && !can(ctx.user, "album.mount")) throw E.forbidden("移除挂载相册需要「挂载服务器目录」权限");
+  const { album: a } = await resolveAlbum(ctx.params.code, ctx.user);
+  if (a.kind === "mounted" && !can(ctx.user, "album.mount")) throw E.forbidden("移除挂载相册需要「挂载服务器目录」权限");
+  // 物理删除文件(受管相册 media=delete,或任意 purge=1)必须具备 media.purge,不能借删相册绕过「删除可反悔」
+  if ((purge || (a.kind !== "mounted" && mode === "delete")) && !can(ctx.user, "media.purge")) {
+    throw E.forbidden("物理删除相册内的文件需要 media.purge 权限;请改用「文件移到上级相册」(media=move)");
+  }
   await deleteAlbum(ctx.params.code, { media: mode, purge, user: ctx.user });
   return { deleted: ctx.params.code };
 });

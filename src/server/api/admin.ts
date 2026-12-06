@@ -78,9 +78,18 @@ route("POST", "/media/:id/keys", "keys", async (ctx) => {
 
 const USERNAME = /^[A-Za-z0-9_.-]{3,32}$/;
 
-/** 只有管理员本人能创建/改动/删除管理员账户,防止被授予「用户管理」的其它称号借此提权 */
+/**
+ * 称号高低校验(防垂直越权):非 admin 的操作者(被授予了「用户管理」)只能创建/修改/禁用/删除/重置
+ * **严格低于自己称号**的账户,也只能授予严格低于自己的称号;admin 不受限(环境变量管理员另有保护)。
+ */
 function assertAdminTarget(actor: AuthUser | null, ...roles: (string | undefined)[]) {
-  if (actor?.role !== "admin" && roles.includes("admin")) throw E.forbidden("只有管理员可以操作管理员账户或授予管理员称号");
+  if (actor?.role === "admin") return;
+  const mine = actor ? ROLES.indexOf(actor.role) : -1;
+  for (const r of roles) {
+    if (r === undefined) continue;
+    const idx = ROLES.indexOf(r as (typeof ROLES)[number]);
+    if (idx < 0 || idx >= mine) throw E.forbidden("只能操作或授予严格低于自己称号的账户");
+  }
 }
 
 const userDto = (u: typeof users.$inferSelect) => ({
@@ -100,7 +109,8 @@ route("POST", "/users", "users", async (ctx) => {
   assertAdminTarget(ctx.user, role);
   const password = str(b.password, "password");
   validatePasswordStrength(password);
-  const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
+  // 用户名大小写不敏感地唯一:避免 admin / ADMIN 并存造成冒充
+  const [dup] = await db.select({ id: users.id }).from(users).where(sql`lower(${users.username}) = ${username.toLowerCase()}`).limit(1);
   if (dup) throw E.conflict("用户名已存在");
   const [row] = await db.insert(users).values({ id: randomUUID(), username, passwordHash: await hashPassword(password), role, source: "api" }).returning();
   return json({ ok: true, data: userDto(row) }, { status: 201 });

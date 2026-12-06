@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import {
-  bumpTokenVersion, can, clearCookie, hashPassword, invalidateUserCache, issueSession, permsOf,
+  bumpTokenVersion, can, checkLoginRate, checkUserRate, clearCookie, clearLoginFailures, recordLoginFailure, hashPassword, invalidateUserCache, issueSession, permsOf,
   sessionCookie, validatePasswordStrength, verifyCredentials, verifyPassword,
 } from "../auth";
 import { config, dirs } from "../config";
@@ -19,6 +19,11 @@ import { s3Available } from "../storage";
 
 /** 认证、站点公开配置、品牌图标、站点设置 */
 
+/** 对外只输出白名单字段(不含 tokenVersion 等内部字段) */
+function userView(u: { id: string; username: string; role: string } | null) {
+  return u ? { id: u.id, username: u.username, role: u.role } : null;
+}
+
 route("POST", "/auth/login", "public", async (ctx) => {
   const body = await readJson(ctx.req);
   // 限流在 verifyCredentials 内部完成(IP + 用户名双维度),Basic 认证走同一条路径
@@ -26,15 +31,21 @@ route("POST", "/auth/login", "public", async (ctx) => {
   if (!user) throw E.unauthorized("用户名或密码错误");
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   const { token, maxAge } = issueSession(user.id, user.tokenVersion);
-  return ok({ user, perms: permsOf(user), token, expiresInSec: maxAge }, { headers: { "set-cookie": sessionCookie(token, maxAge) } });
+  return ok({ user: userView(user), perms: permsOf(user), token, expiresInSec: maxAge }, { headers: { "set-cookie": sessionCookie(token, maxAge) } });
 });
 
 route("POST", "/auth/logout", "public", () => ok(null, { headers: { "set-cookie": clearCookie() } }));
 
+/** 退出所有设备:使该账户已签发的全部令牌(Cookie / Bearer / CLI)立即失效 */
+route("POST", "/auth/logout-all", "user", async (ctx) => {
+  await bumpTokenVersion(ctx.user!.id);
+  return ok({ revoked: true }, { headers: { "set-cookie": clearCookie() } });
+});
+
 route("GET", "/auth/me", "public", async (ctx) => {
   const site = await getSite();
   return {
-    user: ctx.user,
+    user: userView(ctx.user),
     perms: permsOf(ctx.user),
     site: publicSite(site),
     features: { s3: s3Available(), thumbConcurrency: config.thumbConcurrency, uploadChunkMb: config.uploadChunkMb },
@@ -46,13 +57,20 @@ route("POST", "/auth/password", "user", async (ctx) => {
   const body = await readJson(ctx.req);
   const [row] = await db.select().from(users).where(eq(users.id, ctx.user!.id)).limit(1);
   if (row.source === "env") throw E.badRequest("环境变量管理员的密码由 ADMIN_PASSWORD 控制,请修改 .env 后重启");
-  if (!(await verifyPassword(str(body.oldPassword, "oldPassword"), row.passwordHash))) throw E.forbidden("原密码错误");
+  // 旧密码校验与登录共用失败限流,防止持有被盗会话的人在线爆破当前密码
+  checkLoginRate(ctx.ip);
+  checkUserRate(row.username);
+  if (!(await verifyPassword(str(body.oldPassword, "oldPassword"), row.passwordHash))) {
+    recordLoginFailure(ctx.ip, row.username);
+    throw E.badRequest("原密码错误", "wrong_password");
+  }
+  clearLoginFailures(ctx.ip, row.username);
   const np = str(body.newPassword, "newPassword");
   validatePasswordStrength(np);
   await db.update(users).set({ passwordHash: await hashPassword(np) }).where(eq(users.id, row.id));
   // 改密码后让所有旧令牌失效(issue §1.4)
   await bumpTokenVersion(row.id);
-  return { changed: true };
+  return { changed: true, reloginRequired: true };
 });
 
 /* ---------- 站点配置 / 图标 ---------- */

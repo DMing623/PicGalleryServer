@@ -107,6 +107,8 @@ html[data-pgs-selecting] .scrolltop { opacity: 0; pointer-events: none; }
 .selball-btn:active { transform: scale(.9); }
 .selball-btn:disabled { opacity: .4; cursor: not-allowed; }
 .selball-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+.selball-btn.danger { background: #b3261e; color: #fff; border-color: transparent; }
+.selball-btn.danger:hover { background: #8c1d18; }
 .selball-main { position: absolute; right: 0; bottom: 0; z-index: 2; }
 .selball.open .selball-main { background: #000; box-shadow: 0 0 0 2px var(--accent), 0 3px 12px rgba(0,0,0,.4); }
 .selball-badge { position: absolute; top: -6px; left: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 10px; line-height: 18px; text-align: center; font-weight: 600; }

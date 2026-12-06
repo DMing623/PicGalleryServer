@@ -21,11 +21,11 @@ const listCols = {
 };
 type ListRow = Pick<Row, keyof typeof listCols>;
 
-export function mediaDto(r: ListRow, albumCode: string | null) {
+export function mediaDto(r: ListRow, albumCode: string | null, showNote = true) {
   return {
     id: r.id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, width: r.width, height: r.height,
     duration: r.duration, takenAt: r.takenAt, sortAt: r.sortAt, status: r.status, color: r.color,
-    album: albumCode, hasNote: !!r.note,
+    album: albumCode, hasNote: showNote && !!r.note,
     thumbUrl: `/api/v1/media/${r.id}/thumb`, previewUrl: `/api/v1/media/${r.id}/preview`,
   };
 }
@@ -34,11 +34,24 @@ const enc = (ts: Date, id: string) => Buffer.from(JSON.stringify([ts.toISOString
 function dec(c: string): [string, string] {
   try {
     const v = JSON.parse(Buffer.from(c, "base64url").toString("utf8"));
-    if (Array.isArray(v) && typeof v[0] === "string" && typeof v[1] === "string" && !Number.isNaN(Date.parse(v[0]))) return [v[0], v[1]];
+    if (Array.isArray(v) && typeof v[0] === "string" && typeof v[1] === "string" && !v[1].includes("\u0000") && v[1].length <= 64) {
+      const iso = safeIso(v[0]);
+      if (iso) return [iso, v[1]];
+    }
   } catch {
     /* fallthrough */
   }
   throw E.badRequest("cursor 无效");
+}
+
+/** 只接受 1900~2999 年内的合法时间,其余(含超范围年份)视为未提供,避免数据库抛 22008 */
+function safeIso(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const ms = Date.parse(v);
+  if (Number.isNaN(ms)) return null;
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  return y >= 1900 && y <= 2999 ? d.toISOString() : null;
 }
 
 export interface ListOptions {
@@ -77,8 +90,10 @@ export async function listMedia(o: ListOptions) {
   }
 
   if (o.kind === "image" || o.kind === "video") conds.push(eq(media.kind, o.kind));
-  if (o.from && !Number.isNaN(Date.parse(o.from))) conds.push(sql`${media.sortAt} >= ${new Date(o.from).toISOString()}`);
-  if (o.to && !Number.isNaN(Date.parse(o.to))) conds.push(sql`${media.sortAt} <= ${new Date(o.to).toISOString()}`);
+  const from = safeIso(o.from);
+  const to = safeIso(o.to);
+  if (from) conds.push(sql`${media.sortAt} >= ${from}`);
+  if (to) conds.push(sql`${media.sortAt} <= ${to}`);
   // 软删除(扫描时暂时消失)的记录不参与列表与搜索
   conds.push(sql`${media.missingAt} IS NULL`);
   // 处理失败的记录(损坏/伪造文件)默认不展示:没有缩略图、也打不开,
@@ -113,7 +128,7 @@ export async function listMedia(o: ListOptions) {
   const page = more ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
-    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null)),
+    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, !!o.user || config.guestNote)),
     nextCursor: more && last ? enc(last.sortAt, last.id) : null,
   };
 }
@@ -199,7 +214,7 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   const privileged = can(user, "album.mount");
   const isGuest = !user;
   return {
-    ...mediaDto(row, album?.code ?? null),
+    ...mediaDto(row, album?.code ?? null, !!user || config.guestNote),
     // 备注默认只对登录用户可见;错误信息可能含服务器路径,同样只给登录用户(issue §11.4)
     note: isGuest && !config.guestNote ? null : row.note,
     error: isGuest ? null : row.error,
@@ -230,9 +245,9 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   };
 }
 
-export async function updateMedia(id: string, patch: Record<string, unknown>) {
-  const [row] = await db.select().from(media).where(eq(media.id, id)).limit(1);
-  if (!row) throw E.notFound("文件不存在");
+export async function updateMedia(id: string, patch: Record<string, unknown>, user: AuthUser | null) {
+  // 不可见即不存在:先校验对象级可见性,再写库(否则无 browse.private 的编辑者能改看不见的私有文件)
+  const row = await getVisible(id, user);
   const set: Partial<typeof media.$inferInsert> = {};
   if (patch.note !== undefined) {
     if (typeof patch.note !== "string") throw E.badRequest("note 必须是字符串");
@@ -264,7 +279,8 @@ export async function updateMedia(id: string, patch: Record<string, unknown>) {
     else {
       const t = await loadTree();
       const a = t.byCode.get(String(patch.album));
-      if (!a) throw E.badRequest("目标相册不存在", "album_not_found");
+      const { allowed } = await visibleIds(user);
+      if (!a || (allowed && !allowed.has(a.id))) throw E.badRequest("目标相册不存在", "album_not_found");
       if (a.readonly) throw E.forbidden("目标相册是只读挂载目录,不能移入文件");
       set.albumId = a.id;
     }
@@ -294,9 +310,28 @@ export async function updateMedia(id: string, patch: Record<string, unknown>) {
   invalidateAlbums();
 }
 
+/** 只保留当前用户看得见的媒体 id(具备 browse.private 时仅过滤掉不存在的) */
+async function filterVisibleIds(ids: string[], user: AuthUser | null): Promise<string[]> {
+  const out: string[] = [];
+  const priv = can(user, "browse.private");
+  const allowed = priv ? null : (await visibleIds(null)).allowed;
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = await db.select({ id: media.id, albumId: media.albumId }).from(media).where(inArray(media.id, ids.slice(i, i + 500)));
+    for (const r of rows) if (priv || (r.albumId && allowed?.has(r.albumId))) out.push(r.id);
+  }
+  return out;
+}
+
 export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown }, user: AuthUser) {
   if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 2000) throw E.badRequest("ids 必须是 1~2000 个 id 的数组");
-  const ids = body.ids.map(String);
+  const requested = [...new Set(body.ids.map(String))];
+  // 对象级可见性:看不见的文件视同不存在(静默忽略,不泄露存在性)
+  const ids = await filterVisibleIds(requested, user);
+  if (!ids.length) {
+    if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
+    if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+    return { affected: 0 };
+  }
   switch (body.action) {
     case "delete": {
       if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
@@ -310,7 +345,8 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       let albumId: string | null = null;
       if (body.album) {
         const a = t.byCode.get(String(body.album));
-        if (!a) throw E.badRequest("目标相册不存在", "album_not_found");
+        const { allowed } = await visibleIds(user);
+        if (!a || (allowed && !allowed.has(a.id))) throw E.badRequest("目标相册不存在", "album_not_found");
         if (a.readonly) throw E.forbidden("目标相册是只读挂载目录,不能移入文件");
         albumId = a.id;
       }

@@ -86,9 +86,8 @@ if (flags.version) {
   process.exit(0);
 }
 
-const BASE = (flags.url ?? process.env.PGS_URL ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
-const USER = flags.user ?? process.env.PGS_USER ?? "admin";
 const CRED_FILE = path.join(process.env.HOME ?? ".", ".config", "pgs", "credentials.json");
+const trimUrl = (u) => String(u).replace(/\/+$/, "");
 
 function readCredFile() {
   try {
@@ -98,6 +97,11 @@ function readCredFile() {
     return null;
   }
 }
+
+// 服务器地址:--url / PGS_URL > 登录时保存的 url > 默认本机。
+const SAVED = readCredFile();
+const BASE = trimUrl(flags.url ?? process.env.PGS_URL ?? SAVED?.url ?? "http://127.0.0.1:3000");
+const USER = flags.user ?? process.env.PGS_USER ?? "admin";
 
 function readPassword() {
   if (flags["password-stdin"]) {
@@ -114,12 +118,21 @@ function readPassword() {
 
 // `pgs login` 必须用密码换新令牌:忽略本地已保存/环境里的旧令牌(否则已登录过就永远报"缺少密码",也无法切换账号/服务器)
 const IS_LOGIN = pos[0] === "login";
-const TOKEN = IS_LOGIN ? "" : (flags.token ?? process.env.PGS_TOKEN ?? readCredFile()?.token ?? "");
+// 已保存的令牌只发给它当初登录的那个服务器:BASE 与保存的 url 不一致时绝不发送(防止令牌被误发/钓鱼地址截获)。
+// 显式的 --token / PGS_TOKEN 视为用户明确意图,不受此限制。
+const savedUsable = !!SAVED && !!SAVED.url && trimUrl(SAVED.url) === BASE;
+if (!IS_LOGIN && SAVED && !flags.token && !process.env.PGS_TOKEN && !savedUsable) {
+  console.error(`警告:已保存的令牌属于 ${SAVED.url ?? "未知服务器"},与当前服务器 ${BASE} 不同,未发送;请先 \`pgs login --url ${BASE}\`。`);
+}
+const TOKEN = IS_LOGIN ? "" : (flags.token ?? process.env.PGS_TOKEN ?? (savedUsable ? SAVED.token : "") ?? "");
 const PASS = TOKEN ? "" : readPassword();
 
 if (!TOKEN && !PASS && !["login", "help", "version", undefined].includes(pos[0])) {
   console.error("缺少凭据:请先 `pgs login`,或设置 PGS_PASSWORD / 使用 --password-stdin");
   process.exit(2);
+}
+if (TOKEN && /^http:\/\//i.test(BASE) && !/^http:\/\/(127\.|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(BASE)) {
+  console.error("警告:正在用 http:// 明文连接远程服务器,令牌将以明文发送。建议改用 HTTPS。");
 }
 if (!TOKEN && PASS && /^http:\/\//i.test(BASE) && !/^http:\/\/(127\.|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(BASE)) {
   console.error("警告:正在用 http:// 明文连接远程服务器,密码将以明文发送。建议改用 HTTPS。");
@@ -138,6 +151,10 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
     headers["content-type"] = "application/json";
     payload = JSON.stringify(body);
   }
+  // 非幂等请求(创建相册/用户/密钥…)超时但服务端已成功时重试会产生重复资源:只在 429(服务端明确未处理)时重试;
+  // 上传相关 POST 有按哈希去重,仍允许重试。
+  const idempotent = !["POST", "PATCH"].includes(method) || p.startsWith("/media/upload");
+  const retryable5xx = idempotent;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -154,7 +171,7 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
       if (!j.ok) {
         const e = new Error(j.error?.message ?? `HTTP ${res.status}`);
         e.status = res.status;
-        if ((res.status === 429 || res.status >= 500) && attempt < retries) {
+        if ((res.status === 429 || (retryable5xx && res.status >= 500)) && attempt < retries) {
           lastErr = e;
           await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
           continue;
@@ -164,7 +181,7 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
       return j.data;
     } catch (e) {
       lastErr = e;
-      const retryable = !e.status || e.status === 429 || e.status >= 500;
+      const retryable = e.status ? e.status === 429 || (retryable5xx && e.status >= 500) : retryable5xx;
       if (!retryable || attempt >= retries) throw e;
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
     }
@@ -347,7 +364,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
       pgs login 会把令牌保存到 ~/.config/pgs/credentials.json(权限 0600)
 
   login [--user 用户名] [--password-stdin]      登录并保存令牌
-  logout                                       删除本地保存的令牌
+  logout [--all]                               删除本地保存的令牌;--all 同时让该账户所有设备的令牌失效
   status                                       系统状态(队列/空间/工具)
   status queue [--watch]                       队列状态(可 2 秒刷新)
   album list [--tree] [--parent 代码]          相册列表 / 树
@@ -400,6 +417,7 @@ async function main() {
       return;
     }
     case "logout":
+      if (flags.all) await call("POST", "/auth/logout-all", {});
       fs.rmSync(CRED_FILE, { force: true });
       return console.log("已删除本地保存的令牌");
     case "status":
@@ -437,9 +455,9 @@ async function main() {
           );
         }
         case "restore":
-          return out(await call("POST", `/blocklist/${a1}/restore`));
+          return out(await call("POST", `/blocklist/${encodeURIComponent(a1)}/restore`));
         case "purge":
-          return out(await call("DELETE", `/blocklist/${a1}`));
+          return out(await call("DELETE", `/blocklist/${encodeURIComponent(a1)}`));
         case "prune":
           return out(await call("POST", "/blocklist/prune"));
         default:
@@ -464,9 +482,9 @@ async function main() {
           );
         }
         case "info":
-          return out(await call("GET", `/albums/${a1}`));
+          return out(await call("GET", `/albums/${encodeURIComponent(a1)}`));
         case "status":
-          return out(await call("GET", `/albums/${a1}/status`));
+          return out(await call("GET", `/albums/${encodeURIComponent(a1)}/status`));
         case "create":
           return out(await call("POST", "/albums", { name: a1, parent: flags.parent, storage: flags.storage, visibility: flags.public ? "public" : "private" }));
         case "mount":
@@ -480,12 +498,12 @@ async function main() {
           if (flags.readonly !== undefined) patch.readonly = flags.readonly;
           if (flags["no-readonly"]) patch.readonly = false;
           if (flags.parent) patch.parent = flags.parent === "root" ? null : flags.parent;
-          return out(await call("PATCH", `/albums/${a1}`, patch));
+          return out(await call("PATCH", `/albums/${encodeURIComponent(a1)}`, patch));
         }
         case "rm":
-          return out(await call("DELETE", `/albums/${a1}${qs({ media: flags["delete-media"] ? "delete" : "move", purge: flags.purge ? 1 : 0 })}`));
+          return out(await call("DELETE", `/albums/${encodeURIComponent(a1)}${qs({ media: flags["delete-media"] ? "delete" : "move", purge: flags.purge ? 1 : 0 })}`));
         case "scan":
-          return out(await call("POST", `/albums/${a1}/scan${qs({ wait: flags.wait ? 1 : 0 })}`));
+          return out(await call("POST", `/albums/${encodeURIComponent(a1)}/scan${qs({ wait: flags.wait ? 1 : 0 })}`));
         default:
           throw new Error("未知 album 子命令");
       }
@@ -505,22 +523,22 @@ async function main() {
           return table(rows.map((i) => ({ id: i.id, kind: i.kind, filename: i.filename, album: i.album ?? "", status: i.status })), ["id", "kind", "filename", "album", "status"]);
         }
         case "get": {
-          const d = await call("GET", `/media/${a1}`);
+          const d = await call("GET", `/media/${encodeURIComponent(a1)}`);
           if (flags.links) return out(d.links);
           return out(d);
         }
         case "note":
-          return out(await call("PATCH", `/media/${a1}`, { note: more.join(" ") }));
+          return out(await call("PATCH", `/media/${encodeURIComponent(a1)}`, { note: more.join(" ") }));
         case "rename":
-          return out(await call("PATCH", `/media/${a1}`, { filename: more.join(" ") }));
+          return out(await call("PATCH", `/media/${encodeURIComponent(a1)}`, { filename: more.join(" ") }));
         case "retention": {
           const v = more[0];
           if (v === undefined) throw new Error("用法: media retention <id> default|forever|<天数>");
           const days = v === "default" ? null : v === "forever" ? 0 : Number(v);
-          return out(await call("PATCH", `/media/${a1}`, { compatRetentionDays: days }));
+          return out(await call("PATCH", `/media/${encodeURIComponent(a1)}`, { compatRetentionDays: days }));
         }
         case "rm":
-          return out(await call("DELETE", `/media/${a1}${qs({ purge: flags.purge ? 1 : 0 })}`));
+          return out(await call("DELETE", `/media/${encodeURIComponent(a1)}${qs({ purge: flags.purge ? 1 : 0 })}`));
         case "move":
           return out(await call("POST", "/media/batch", { action: "move", ids: a1.split(","), album: flags.album === "none" ? null : flags.album }));
         case "reprocess":
@@ -547,7 +565,7 @@ async function main() {
         case "files": {
           if (!a1) throw new Error("用法: key files <媒体id>");
           return table(
-            (await call("GET", `/media/${a1}/keys`)).keys.map((k) => ({ id: k.id, key: k.key, label: k.label, expiresAt: k.expiresAt ?? "never", uses: k.useCount })),
+            (await call("GET", `/media/${encodeURIComponent(a1)}/keys`)).keys.map((k) => ({ id: k.id, key: k.key, label: k.label, expiresAt: k.expiresAt ?? "never", uses: k.useCount })),
             ["id", "key", "label", "expiresAt", "uses"],
           );
         }
@@ -555,13 +573,13 @@ async function main() {
           if (!a1) throw new Error("用法: key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]");
           const ttl = flags.ttl ?? "24h";
           return out(
-            await call("POST", `/media/${a1}/keys`, {
+            await call("POST", `/media/${encodeURIComponent(a1)}/keys`, {
               label: flags.label, expires: ttl === "never" ? "never" : ttl === "24h" ? "24h" : "custom", ttlHours: /^\d+$/.test(ttl) ? Number(ttl) : undefined,
             }),
           );
         }
         case "rm":
-          return out(flags.key ? await call("DELETE", `/keys${qs({ key: flags.key })}`) : await call("DELETE", `/keys/${a1}`));
+          return out(flags.key ? await call("DELETE", `/keys${qs({ key: flags.key })}`) : await call("DELETE", `/keys/${encodeURIComponent(a1)}`));
         default:
           throw new Error("未知 key 子命令");
       }

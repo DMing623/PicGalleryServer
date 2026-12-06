@@ -3,12 +3,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import { lookup } from "node:dns/promises";
+import http, { type IncomingMessage } from "node:http";
+import https from "node:https";
 import net from "node:net";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dirs, config } from "../config";
 import { E } from "../http";
+import { isPrivateAddress } from "./ip-guard";
 import { detectKind } from "./types";
 import type { UploadedTmp } from "./upload";
 
@@ -44,40 +46,51 @@ export function normalizeUrl(raw: string): string {
   return u.toString();
 }
 
-function isPrivateAddress(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const p = ip.split(".").map(Number);
-    if (p[0] === 10 || p[0] === 127 || p[0] === 0) return true;
-    if (p[0] === 169 && p[1] === 254) return true; // link-local
-    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
-    if (p[0] === 192 && p[1] === 168) return true;
-    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true; // CGNAT
-    if (p[0] >= 224) return true; // 组播 / 保留
-    return false;
-  }
-  const v6 = ip.toLowerCase();
-  if (v6 === "::1" || v6 === "::") return true;
-  if (v6.startsWith("fe80") || v6.startsWith("fc") || v6.startsWith("fd")) return true;
-  if (v6.startsWith("::ffff:")) return isPrivateAddress(v6.slice(7));
-  return false;
-}
-
-async function assertPublicHost(u: URL): Promise<void> {
+/**
+ * 解析主机名并只保留公网地址;返回应当直连的那个 IP(调用方用它建立连接,避免「校验一次、连接再解析一次」的 DNS 重绑定)。
+ * 混合记录(同时含内网与公网)只会使用公网地址,绝不会连到内网地址。
+ */
+async function resolvePublicHost(u: URL): Promise<{ address: string; family: 4 | 6 }> {
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (net.isIP(host)) {
     if (isPrivateAddress(host)) throw E.badRequest("不允许访问内网地址");
-    return;
+    return { address: host, family: net.isIPv6(host) ? 6 : 4 };
   }
-  let addrs: Array<{ address: string }>;
+  let addrs: Array<{ address: string; family: number }>;
   try {
     addrs = await lookup(host, { all: true });
   } catch {
     throw E.badRequest(`无法解析域名:${host}`);
   }
   if (!addrs.length) throw E.badRequest(`无法解析域名:${host}`);
-  // 只有「全部解析结果都是内网地址」时才拒绝:
-  // 某些代理/双栈环境会同时返回 ULA(fc00::/7)与公网 IPv4,一刀切会把正常域名误杀。
-  if (addrs.every((a) => isPrivateAddress(a.address))) throw E.badRequest("不允许访问内网地址");
+  const pub = addrs.filter((a) => !isPrivateAddress(a.address));
+  if (!pub.length) throw E.badRequest("不允许访问内网地址");
+  const pick = pub.find((a) => a.family === 4) ?? pub[0];
+  return { address: pick.address, family: pick.family === 6 ? 6 : 4 };
+}
+
+/** 用已校验的 IP 直连发起 GET(Host / SNI 仍使用原域名),不跟随重定向 */
+function pinnedGet(url: URL, pin: { address: string; family: 4 | 6 }, signal: AbortSignal): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const mod = url.protocol === "https:" ? https : http;
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    const req = mod.request(
+      url,
+      {
+        method: "GET",
+        signal,
+        headers: { "user-agent": "PicGalleryServer/1.6 (+direct-link-import)", accept: "image/*,video/*,*/*;q=0.8" },
+        servername: net.isIP(host) ? undefined : host,
+        lookup: (_h, opts, cb) => {
+          if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address: pin.address, family: pin.family }]);
+          else cb(null, pin.address, pin.family);
+        },
+      },
+      resolve,
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 /** 从 URL / Content-Disposition 推断文件名 */
@@ -122,48 +135,65 @@ const EXT_BY_MIME: Record<string, string> = {
 /** 下载远端文件到临时目录,返回与 multipart 上传一致的结构 */
 export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
   let url = normalizeUrl(rawUrl);
-  let res: Response | null = null;
-
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const u = new URL(url);
-    await assertPublicHost(u);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-    try {
-      res = await fetch(url, {
-        redirect: "manual",
-        signal: ctrl.signal,
-        headers: { "user-agent": "PicGalleryServer/1.4 (+direct-link-import)", accept: "image/*,video/*,*/*;q=0.8" },
-      });
-    } catch (e) {
-      throw E.badRequest(`下载失败:${(e as Error).message}`);
-    } finally {
-      clearTimeout(timer);
+  let res: IncomingMessage | null = null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const u = new URL(url);
+      const pin = await resolvePublicHost(u);
+      try {
+        res = await pinnedGet(u, pin, ctrl.signal);
+      } catch (e) {
+        throw E.badRequest(`下载失败:${(e as Error).message}`);
+      }
+      const status = res.statusCode ?? 0;
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const loc = res.headers.location;
+        res.resume();
+        if (!loc) throw E.badRequest("重定向缺少 Location");
+        url = new URL(loc, url).toString();
+        res = null;
+        continue;
+      }
+      break;
     }
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const loc = res.headers.get("location");
-      if (!loc) throw E.badRequest("重定向缺少 Location");
-      url = new URL(loc, url).toString();
-      continue;
-    }
-    break;
+  } catch (e) {
+    clearTimeout(timer);
+    res?.destroy();
+    throw e;
   }
-  if (!res) throw E.badRequest("下载失败");
-  if (!res.ok) throw E.badRequest(`远端返回 HTTP ${res.status}`);
-  if (!res.body) throw E.badRequest("远端响应为空");
+  clearTimeout(timer);
+  if (!res) throw E.badRequest("重定向次数过多");
+  const status = res.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    res.destroy();
+    throw E.badRequest(`远端返回 HTTP ${status}`);
+  }
+  const hdr = (k: string): string | null => {
+    const v = res!.headers[k];
+    return Array.isArray(v) ? v[0] : v ?? null;
+  };
 
-  const ctype = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  let name = guessName(new URL(url), res.headers.get("content-disposition"));
+  const ctype = (hdr("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  let name = guessName(new URL(url), hdr("content-disposition"));
   if (path.extname(name) === ".bin" && EXT_BY_MIME[ctype]) name = name.replace(/\.bin$/, EXT_BY_MIME[ctype]);
   const kind = detectKind(name);
-  if (!kind) throw E.badRequest(`不是受支持的图片/视频:${name}`);
+  if (!kind) {
+    res.destroy();
+    throw E.badRequest(`不是受支持的图片/视频:${name}`);
+  }
   if (ctype && !ctype.startsWith("image/") && !ctype.startsWith("video/") && ctype !== "application/octet-stream" && ctype !== "binary/octet-stream") {
+    res.destroy();
     throw E.badRequest(`远端内容类型不是图片/视频(${ctype})`);
   }
 
   const limitBytes = config.maxUploadMb > 0 ? config.maxUploadMb * 1024 * 1024 : Infinity;
-  const declared = Number(res.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > limitBytes) throw E.payloadTooLarge("远端文件超过 MAX_UPLOAD_MB 限制");
+  const declared = Number(hdr("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > limitBytes) {
+    res.destroy();
+    throw E.payloadTooLarge("远端文件超过 MAX_UPLOAD_MB 限制");
+  }
 
   await fs.mkdir(dirs.tmp, { recursive: true });
   const tmp = path.join(dirs.tmp, `url-${randomBytes(8).toString("hex")}`);
@@ -171,7 +201,7 @@ export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
   let size = 0;
   let truncated = false;
 
-  const body = Readable.fromWeb(res.body as unknown as import("node:stream/web").ReadableStream);
+  const body = res;
   const counter = new (await import("node:stream")).Transform({
     transform(chunk: Buffer, _enc, cb) {
       size += chunk.length;

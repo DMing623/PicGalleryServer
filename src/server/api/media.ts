@@ -37,14 +37,14 @@ route("GET", "/media", "public", async (ctx) => {
     from: ctx.q.get("from"),
     to: ctx.q.get("to"),
     // 仅管理员/管理者可显式查看失败记录(用于排查);普通浏览默认过滤掉
-    includeFailed: boolParam(ctx.q.get("includeFailed"), false) && !!ctx.user,
+    includeFailed: boolParam(ctx.q.get("includeFailed"), false) && can(ctx.user, "media.edit"),
   });
 });
 
 route("GET", "/media/:id", "public", async (ctx) => mediaDetail(ctx.params.id, ctx.user, ctx.req));
 
 route("PATCH", "/media/:id", "media.edit", async (ctx) => {
-  await updateMedia(ctx.params.id, await readJson(ctx.req));
+  await updateMedia(ctx.params.id, await readJson(ctx.req), ctx.user);
   return mediaDetail(ctx.params.id, ctx.user, ctx.req);
 });
 

@@ -36,12 +36,32 @@ export function ok(data: unknown = null, init: ResponseInit = {}): Response {
   return json({ ok: true, data }, init);
 }
 
+function pgCode(err: unknown): string | null {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 4; e = e.cause as typeof e, i++) {
+    if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) return e.code;
+  }
+  return null;
+}
+
+/** 字符串是否含 NUL 字节(PostgreSQL 的 text 不接受,会触发 500) */
+export function hasNul(v: string): boolean {
+  return v.includes("\u0000");
+}
+
 export function fail(err: unknown, requestId?: string): Response {
   const rid = requestId ? { "x-request-id": requestId } : undefined;
   if (err instanceof ApiError) {
     return json(
       { ok: false, error: { code: err.code, message: err.message, requestId } },
       { status: err.status, headers: { ...(err.headers ?? {}), ...(rid ?? {}) } },
+    );
+  }
+  // 输入类数据库错误(NUL 字节、非法时间/数值/文本表示)属于客户端问题,返回 400 而不是 500
+  const pg = pgCode(err);
+  if (pg && ["22021", "22P05", "22007", "22008", "22P02", "22003", "22001"].includes(pg)) {
+    return json(
+      { ok: false, error: { code: "bad_request", message: "请求参数包含非法字符或超出范围", requestId } },
+      { status: 400, headers: rid },
     );
   }
   console.error("[api] unhandled error", requestId ?? "", err);
@@ -67,7 +87,11 @@ export async function readJson<T = Record<string, unknown>>(req: Request): Promi
   }
   try {
     if (!text.trim()) return {} as T;
-    const v = JSON.parse(text);
+    // reviver 拒绝任何含 NUL 字符的键或字符串值(用 \\u0000 转义也能构造),统一返回 400
+    const v = JSON.parse(text, (k, val) => {
+      if (hasNul(k) || (typeof val === "string" && hasNul(val))) throw new Error("nul");
+      return val;
+    });
     if (v === null || typeof v !== "object") throw new Error("not object");
     return v as T;
   } catch {

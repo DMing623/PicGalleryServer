@@ -222,11 +222,17 @@ export async function authenticate(req: Request, ip = "local"): Promise<AuthUser
  */
 export async function verifyCredentials(username: string, password: string, ip = "local"): Promise<AuthUser | null> {
   checkLoginRate(ip);
-  checkUserRate(username);
 
   const ck = createHash("sha256").update(`${username}\u0000${password}`).digest("hex");
   const hit = basicCache.get(ck);
   if (hit && Date.now() - hit.at < 60_000) return loadUser(hit.id);
+  // 账户维度限流只拦「陌生来源」:曾用正确密码从该 IP 登录过的来源不受影响,
+  // 否则匿名攻击者只要刷错误密码就能把真正的用户(含 env 管理员)锁在门外。
+  try {
+    checkUserRate(username);
+  } catch (e) {
+    if (!isTrustedSource(username, ip)) throw e;
+  }
 
   const [row] = await db.select().from(users).where(eq(users.username, username)).limit(1);
   if (!row || row.disabled) {
@@ -239,6 +245,7 @@ export async function verifyCredentials(username: string, password: string, ip =
     return null;
   }
   clearLoginFailures(ip, username);
+  markTrustedSource(username, ip);
   lruSet(basicCache, ck, { id: row.id, at: Date.now() }, BASIC_CACHE_MAX);
   return loadUser(row.id);
 }
@@ -309,6 +316,20 @@ function bump(map: Map<string, { n: number; first: number }>, key: string, max: 
     f.n += 1;
     if (f.n > max * 4) f.first = Date.now(); // 长期攻击时滚动窗口,避免条目永不过期
   }
+}
+
+/** 曾成功登录过的 (用户名, IP) 组合;仅用于在账户被刷失败计数时放行真实用户(进程内存,重启清空) */
+const trustedSources = new Map<string, number>();
+const TRUSTED_TTL_MS = 30 * 86_400_000;
+function trustKey(username: string, ip: string) {
+  return `${username.toLowerCase()}\u0000${ip}`;
+}
+function markTrustedSource(username: string, ip: string) {
+  lruSet(trustedSources, trustKey(username, ip), Date.now(), 5000);
+}
+function isTrustedSource(username: string, ip: string): boolean {
+  const at = trustedSources.get(trustKey(username, ip));
+  return !!at && Date.now() - at < TRUSTED_TTL_MS;
 }
 
 export function checkLoginRate(ip: string) {

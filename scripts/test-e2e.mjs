@@ -1317,10 +1317,12 @@ async function sMount() {
     fs.mkdirSync(path.dirname(path.join(H, rel)), { recursive: true, mode: 0o777 });
     fs.copyFileSync(src, path.join(H, rel));
   };
-  cp(nasaImgs[0], "r1.jpg");
+  // 离线/无 NASA 素材时回退到内置样本,保证挂载章节不因素材缺失而整体中断
+  const mountBase = nasaImgs[0] ?? S("exif-known.jpg");
+  cp(mountBase, "r1.jpg");
   cp(S("ai-a1111.png"), "r2.png");
   cp(S("fmt.webp"), "2024/y1.webp");
-  cp(nasaImgs[1] || nasaImgs[0], "2024/trip/t1.jpg");
+  cp(nasaImgs[1] || mountBase, "2024/trip/t1.jpg");
   if (tinyVideo) cp(tinyVideo, "2024/trip/t2.mp4");
   fs.mkdirSync(path.join(H, "empty"), { recursive: true, mode: 0o777 });
   fs.writeFileSync(path.join(H, "notes.txt"), "ignore me");
@@ -1398,7 +1400,9 @@ async function sMount() {
   r = await admin.get(`/f/${r1.id}`);
   ok(r.status === 200 && sha(r.buf) === sha(fs.readFileSync(path.join(H, "r1.jpg"))), "ext 原文件 admin 可取且字节一致");
   r = await admin.get(`/albums/${M.code}/status`);
-  ok(r.data.mediaTotal >= 5 || r.data.counts?.mediaTotal >= 5, "挂载相册 mediaTotal 含子孙", JSON.stringify(r.data).slice(0, 200));
+  // 期望数量随素材动态调整:没有视频(无 ffmpeg/离线)时少一个文件
+  const wantTotal = 4 + (tinyVideo ? 1 : 0);
+  ok(r.data.mediaTotal >= wantTotal || r.data.counts?.mediaTotal >= wantTotal, "挂载相册 mediaTotal 含子孙", JSON.stringify(r.data).slice(0, 200));
 
   // 只读
   r = await admin.upload({ album: M.code }, [{ path: S("dup-source.jpg") }]);
@@ -1410,7 +1414,7 @@ async function sMount() {
   if (DATA === "" || true) ok(fs.existsSync(path.join(H, "r1.jpg")), "只读相册源文件仍在");
 
   // 扫描:新增 / 改名 / 修改 / 删除
-  cp(nasaImgs[2] || nasaImgs[0], "added-by-scan.jpg");
+  cp(nasaImgs[2] || mountBase, "added-by-scan.jpg");
   r = await admin.post(`/albums/${M.code}/scan?wait=1`);
   ok(r.status === 200 && r.data.added === 1, "scan?wait=1 发现新增文件 added=1", r.buf.toString().slice(0, 200));
   r = await admin.post(`/albums/${M.code}/scan?wait=1`);
@@ -1694,6 +1698,10 @@ async function sUrlUpload() {
     "http://10.0.0.1/x.jpg",
     "http://192.168.1.1/x.jpg",
     "http://[::1]/x.jpg",
+    "http://[::ffff:127.0.0.1]:3000/x.jpg",
+    "http://[::ffff:7f00:1]/x.jpg",
+    "http://[0:0:0:0:0:ffff:7f00:1]/x.jpg",
+    "http://[64:ff9b::7f00:1]/x.jpg",
     "http://2130706433/x.jpg",
     "http://0x7f000001/x.jpg",
     "file:///etc/passwd",

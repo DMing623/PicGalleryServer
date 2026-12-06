@@ -127,7 +127,8 @@ export const config = {
   sessionSecret: secret.secret,
   sessionSecretSource: secret.source,
   sessionDays: int("SESSION_DAYS", 30, 1, 365),
-  cookieSecure: flag("COOKIE_SECURE", false),
+  // 未显式设置时:PUBLIC_BASE_URL 是 https 就默认给会话 Cookie 加 Secure
+  cookieSecure: flag("COOKIE_SECURE", /^https:\/\//i.test(process.env.PUBLIC_BASE_URL?.trim() ?? "")),
   dataDir,
   /** 缩略图/预览图(图片)生成并发数 */
   thumbConcurrency: int("THUMB_CONCURRENCY", Math.min(4, cpu), 1, 128),
