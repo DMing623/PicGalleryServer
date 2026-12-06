@@ -7,6 +7,7 @@ import { useApp } from "../AppProvider";
 import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AppearanceTab from "./AppearanceTab";
 import NoticeTab from "./NoticeTab";
+import PermissionsTab from "./PermissionsTab";
 import SystemTab from "./SystemTab";
 
 export default function SettingsView({ active: pageActive = true }: { active?: boolean }) {
@@ -17,7 +18,8 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     { id: "notices", label: "通知发布", ok: can("notice.publish") },
     { id: "blocklist", label: "删除黑名单", ok: can("media.delete") },
     { id: "keys", label: "原文件下载密钥", ok: can("keys") },
-    { id: "users", label: "用户与权限", ok: can("users") },
+    { id: "users", label: "用户管理", ok: can("users") },
+    { id: "perms", label: "权限管理", ok: can("perms") },
     { id: "system", label: "系统状态", ok: can("status") },
   ].filter((t) => t.ok);
   const [tab, setTab] = useState<string>("");
@@ -89,6 +91,11 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
         {(active === "users" || visited.users) && (
           <div hidden={active !== "users"} className="min-w-0">
             <UsersTab />
+          </div>
+        )}
+        {(active === "perms" || visited.perms) && (
+          <div hidden={active !== "perms"} className="min-w-0">
+            <PermissionsTab />
           </div>
         )}
         {(active === "system" || visited.system) && (

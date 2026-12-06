@@ -7,5 +7,6 @@ import "./hd";
 import "./admin";
 import "./blocklist";
 import "./notices";
+import "./permissions";
 
 export { dispatch } from "../router";

@@ -143,7 +143,7 @@ async function sUsers() {
   r = await admin.post("/users", { username: "okname2_" + sfx, password: "password-xx", role: "superuser" });
   eq(r.status, 400, "非法角色 → 400");
   r = await admin.get("/users");
-  ok(r.data.users.some((u) => u.username === st.names.manager) && r.data.roles.length === 4, "GET /users 列表与 4 种角色");
+  ok(r.data.users.some((u) => u.username === st.names.manager) && r.data.roles.length === 6, "GET /users 列表与 6 种称号");
 
   st.mgr = await admin.login(st.names.manager, "password-" + st.names.manager);
   st.upl = await admin.login(st.names.uploader, "password-" + st.names.uploader);
@@ -169,6 +169,63 @@ async function sUsers() {
   eq(r.status, 200, "manager 可查看系统状态");
   r = await st.upl.get("/fs/browse?path=/");
   eq(r.status, 403, "uploader 浏览服务器目录 → 403");
+
+  // 权限矩阵(设置页「权限管理」,仅管理员)
+  {
+    const ALL = ["viewer", "uploader", "editor", "curator", "manager", "admin"];
+    r = await admin.get("/permissions");
+    ok(r.status === 200 && r.data.matrix.upload.includes("uploader") && !r.data.matrix.upload.includes("viewer") && r.data.customized === false, "GET /permissions 返回默认矩阵");
+    r = await st.mgr.get("/permissions");
+    eq(r.status, 403, "manager 读取权限矩阵 → 403(固定只属于 admin)");
+    r = await guest.get("/permissions", { auth: "none" });
+    eq(r.status, 401, "游客读取权限矩阵 → 401");
+    const edn = "edt_" + sfx;
+    await mk(edn, "editor");
+    const ed = await admin.login(edn, "password-" + edn);
+    r = await ed.post("/albums", { name: "nope" });
+    eq(r.status, 403, "editor(默认)创建相册 → 403");
+    r = await ed.post("/media/exists", { hashes: [] });
+    ok(r.status !== 403, "editor 默认具备上传权限(接口不返回 403)", String(r.status));
+    r = await admin.put("/permissions", { matrix: { bogus: ["viewer"] } });
+    eq(r.status, 400, "未知功能 → 400");
+    r = await admin.put("/permissions", { matrix: { upload: ["visitor"] } });
+    eq(r.status, 400, "游客不能拥有上传 → 400");
+    r = await admin.put("/permissions", { matrix: { perms: ["viewer"] } });
+    eq(r.status, 400, "权限管理不能分配给 viewer → 400");
+    r = await admin.put("/permissions", { matrix: { upload: ["nobody"] } });
+    eq(r.status, 400, "未知称号 → 400");
+
+    // 授予 viewer 上传权限 → 立即生效
+    r = await admin.put("/permissions", { matrix: { upload: ALL } });
+    ok(r.status === 200 && r.data.customized === true && r.data.matrix.upload.includes("viewer"), "保存矩阵(viewer 获得上传)");
+    r = await st.vwr.get("/auth/me");
+    ok(r.data.perms.includes("upload"), "viewer 的 perms 立即包含 upload");
+    r = await st.vwr.post("/media/exists", { hashes: [] });
+    ok(r.status !== 403, "viewer 调用上传类接口不再 403", String(r.status));
+
+    // 游客被授予「浏览私有相册」
+    r = await admin.put("/permissions", { matrix: { "browse.private": ["visitor", ...ALL] } });
+    eq(r.status, 200, "游客可被授予浏览私有相册");
+    r = await guest.get("/auth/me", { auth: "none" });
+    ok(r.data.perms.includes("browse.private"), "游客 perms 含 browse.private");
+
+    // 被授予「用户管理」的 manager 不能创建管理员(防提权)
+    r = await admin.put("/permissions", { matrix: { users: ["manager", "admin"] } });
+    eq(r.status, 200, "manager 获得用户管理");
+    r = await st.mgr.post("/users", { username: "esc_" + sfx, password: "password-esc", role: "admin" });
+    eq(r.status, 403, "manager 创建 admin → 403(防提权)");
+    r = await st.mgr.post("/users", { username: "esc2_" + sfx, password: "password-esc", role: "viewer" });
+    eq(r.status, 201, "manager 可创建普通称号用户");
+    if (r.data?.id) await admin.del(`/users/${r.data.id}`);
+
+    // 恢复默认
+    r = await admin.del("/permissions");
+    ok(r.status === 200 && r.data.customized === false && !r.data.matrix.upload.includes("viewer"), "恢复默认权限");
+    r = await st.vwr.post("/media/exists", { hashes: [] });
+    eq(r.status, 403, "恢复默认后 viewer 再次被拒绝");
+    r = await st.mgr.get("/users");
+    eq(r.status, 403, "恢复默认后 manager 再次无法管理用户");
+  }
 
   // 保护 env 管理员
   const me = (await admin.get("/users")).data.users.find((u) => u.username === ADMIN);

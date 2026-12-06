@@ -63,7 +63,7 @@ export async function listMedia(o: ListOptions) {
   const conds: SQL[] = [];
 
   if (o.album === "_unsorted") {
-    if (!o.user) throw E.notFound("相册不存在");
+    if (!can(o.user, "browse.private")) throw E.notFound("相册不存在");
     conds.push(sql`${media.albumId} IS NULL`);
   } else if (o.album) {
     // 相册内搜索/浏览:范围严格限定在该相册(及可选的子相册)
@@ -127,7 +127,7 @@ export async function getVisible(id: string, user: AuthUser | null): Promise<Row
 }
 
 export async function canSee(albumId: string | null, user: AuthUser | null): Promise<boolean> {
-  if (user) return true;
+  if (can(user, "browse.private")) return true;
   if (!albumId) return false;
   const { allowed } = await visibleIds(null);
   return !!allowed?.has(albumId);

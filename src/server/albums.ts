@@ -139,7 +139,8 @@ export function breadcrumbs(t: Tree, a: AlbumRow): Array<{ code: string; name: s
 /** 当前访问者可见的相册 id 集合;null 表示不受限(含未归类媒体) */
 export async function visibleIds(user: AuthUser | null): Promise<{ t: Tree; allowed: Set<string> | null }> {
   const t = await loadTree();
-  if (user) return { t, allowed: null };
+  // 能浏览私有相册的称号(含被授权的游客)看到全部;其余按「游客」规则只看公开相册
+  if (can(user, "browse.private")) return { t, allowed: null };
   const site = await getSite();
   if (!site.guestBrowse) return { t, allowed: EMPTY_SET };
   return { t, allowed: t.publicIds };

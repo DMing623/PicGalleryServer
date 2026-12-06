@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { media } from "@/db/schema";
-import { can, signToken, verifyToken, type AuthUser } from "../auth";
+import { signToken, verifyToken, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
 import { ApiError, E } from "../http";
 import { AdmissionAbortError, AdmissionTimeoutError } from "../admission";
@@ -87,7 +87,6 @@ async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row 
   if (row.missingAt) return null;
   // 游客:仅公开相册;登录用户:需具备浏览权限
   if (!(await canSee(row.albumId, user))) return null;
-  if (user && !can(user, "browse.private") && !(await canSee(row.albumId, null))) return null;
   return row;
 }
 

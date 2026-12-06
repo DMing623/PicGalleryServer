@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.5.9`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.6.0`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -52,7 +52,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
 - **高清预览(HD)**:查看器放大时按需生成 1280~3840 宽的 WebP(默认上限 2560),**服务端把文字水印合成进像素**,短期令牌 + 独立限流 + 异常批量访问封禁,与原图下载完全分离(§7.6)。
 - 管理员备注(只存数据库,不写入原文件)。
-- 多用户、四级角色;完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
+- 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
 
 ## 2. 技术栈与运行形态
@@ -95,6 +95,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsFrames` | `server/media/frame.ts` | 视频截图任务表 `jobs`(token → 所属用户、`tmp/frame-<token>.png` 路径、ffmpeg 子进程句柄、阶段 running/ready、30 分钟过期定时器)与取消墓碑 `tombs`(取消请求先于任务登记到达时使用) | 重启后任务丢失(`tmp/` 启动时全清);多实例会找不到彼此的 token |
 | `__pgsPlayback` | `server/media/playback.ts` | stream 请求总数、媒体元素请求数、缺 Range 次数与最近时间、告警限频时间戳 | 重启清零;仅观测,不影响响应 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
+| `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
@@ -154,6 +155,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
    │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
+   │   ├─ perms.ts                    称号 `Actor/Role`、功能 `Perm` 的静态定义:`ACTOR_DEFS`(称号简介)、`PERM_DEFS`(功能简介/详情/默认最低称号/是否允许游客/是否仅管理员)、`GROUP_DEFS`、`lockReason`、`defaultMatrix`;服务端与「权限管理」页共用
    │   └─ meta-labels.ts              元数据字段中文标签表(决定 UI 显示哪些字段)
    ├─ server/                         **全部服务端逻辑**(详见 §6)
    │   ├─ config.ts                   环境变量解析入口,导出 config、dirs 与 ensureWritableFontCache()(含 config.media.*、config.hd.*)
@@ -165,7 +167,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ rate.ts                     通用内存限流(匿名搜索、无效密钥校验):hit / count / overLimit
    │   ├─ http.ts                     ApiError / E 工厂 / json / ok / fail / readJson(带体积上限) / str / intParam / boolParam
    │   ├─ router.ts                   迷你路由器:route(method, pattern, access, handler)、dispatch()、clientIp()
-   │   ├─ auth.ts                     角色权限矩阵、密码哈希、令牌(会话/播放/HD 共用 signToken)、请求鉴权、env 管理员同步、登录限流
+   │   ├─ auth.ts                     `can()/permsOf()`(按权限矩阵判定)、密码哈希、令牌(会话/播放/HD 共用 signToken)、请求鉴权、env 管理员同步、登录限流
+   │   ├─ permissions.ts              权限矩阵运行时:内存常驻(`__pgsPerms`)+ 读写 `pgs_settings.permissions`;`permsFor/actorCan/currentMatrix/normalizeMatrix/savePermissions/resetPermissions/loadPermissions`
    │   ├─ settings.ts                 站点设置(单 JSON,key="site")读写与校验、publicSite()、isValidTimezone()
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
    │   ├─ albums.ts                   相册树缓存、可见性、统计、创建/挂载/改/删、目录扫描、文件搬迁(1100+ 行,最大的单文件)
@@ -205,6 +208,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   └─ api/                        路由注册模块(导入即注册)
    │       ├─ index.ts                汇总导入并导出 dispatch
    │       ├─ auth.ts                 /auth/*  /site  /branding/icon  /settings*
+   │       ├─ permissions.ts          /permissions(权限矩阵读取/保存/恢复默认,仅 admin)
    │       ├─ albums.ts               /albums*  /fs/browse
    │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream|stream.mp4)  /system/reprocess  /system/regenerate-derived  /media-timeline
    │       ├─ hd.ts                   /media/:id/hd-token  /media/:id/hd  /security/events  /security/watermark
@@ -253,6 +257,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框)/BlocklistTab/KeysTab/UsersTab
+           ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
 ```
 
@@ -277,13 +282,13 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 - 相册 `visibility` ∈ `public | private`。**有效公开 = 自身及全部祖先都是 public**。
 - 游客(未登录)只能看到有效公开相册及其媒体;未归类媒体对游客不可见;`guestBrowse=false` 时游客什么都看不到。
-- 任何登录用户(任意角色)可以看到全部相册(含私有、未归类)的缩略图/预览图/元数据。
+- 拥有 `browse.private` 的称号(默认:除游客外的所有登录称号;管理员可在权限管理中收回或授予游客)可以看到全部相册(含私有、未归类)的缩略图/预览图/元数据;其余按游客规则只看有效公开相册。判定入口:`albums.ts#visibleIds` 与 `media/service.ts#canSee`。
 - 不可见资源一律返回 404(不泄露存在性)。
 - 例外:携带**有效下载密钥**访问 `/f/:id` 或 `/media/:id/file|thumb|preview` 时跳过相册可见性(密钥即授权)。
 
 ### 4.3 原文件保护
 
-| 访问 | 无密钥游客 | 有效 `?key=` | 登录且具备 `original`(admin/manager) | 其它登录角色 |
+| 访问 | 无密钥游客 | 有效 `?key=` | 具备 `original` 的称号(默认 manager、admin) | 其它登录称号 |
 |---|---|---|---|---|
 | `/f/:id`(图片) | 预览图(webp) | 原文件 | 原文件 | 预览图 |
 | `/f/:id`(视频) | 封面图 | 原视频(支持 Range) | 原视频 | 封面图 |
@@ -304,26 +309,39 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册,并显示"当前相册/全局"标签。
 - 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**管理员备注不进 `search_text`**:登录用户搜索时额外匹配 `note` 列,游客无法通过搜索探测备注。
 
-### 4.5 角色与权限矩阵
+### 4.5 称号与权限矩阵
 
-权限字符串(`Perm`)定义在 `server/auth.ts`,路由注册时指定所需权限。
+**模型**:7 个「称号」(`Actor`)排成由低到高的阶梯:`visitor`(游客,未登录) → `viewer` 浏览者 → `uploader` 上传者 → `editor` 编辑者 → `curator` 策展人 → `manager` 管理者 → `admin` 管理员。账户的 `pgs_users.role` 取后 6 个之一。
+每个「功能」(`Perm`)有一个**默认最低称号**,管理员可在设置页「权限管理」逐项勾选哪些称号拥有该功能(问卷式多选:功能 = 题目,称号 = 选项)。静态定义(名称、简介、默认值、锁定规则)集中在 `lib/perms.ts`,运行时矩阵在 `server/permissions.ts`,`auth.ts#can(user, perm)` 按「用户称号(未登录=visitor)」查矩阵。路由注册时的 `access` 仍写功能名,无需改路由。
 
-| 权限 | admin | manager | uploader | viewer | 游客 |
-|---|:-:|:-:|:-:|:-:|:-:|
-| `browse.private` 浏览私有相册 | ✓ | ✓ | ✓ | ✓ | ✗ |
-| `upload` 上传 | ✓ | ✓ | ✓ | ✗ | ✗ |
-| `media.edit` 备注/移动/重处理 | ✓ | ✓ | ✗ | ✗ | ✗ |
-| `media.delete` 删除文件(默认只排除,进黑名单) | ✓ | ✓ | ✗ | ✗ | ✗ |
-| `media.purge` 物理删除源文件 | ✓ | ✗ | ✗ | ✗ | ✗ |
-| `album.manage` 创建/改/删受管相册、改可见性 | ✓ | ✓ | ✗ | ✗ | ✗ |
-| `album.mount` 挂载绝对路径、目录浏览、扫描、服务器路径导入 | ✓ | ✗ | ✗ | ✗ | ✗ |
-| `original` 免密钥取原文件 | ✓ | ✓ | ✗ | ✗ | ✗ |
-| `status` 查看系统状态 | ✓ | ✓ | ✗ | ✗ | ✗ |
-| `keys` 下载密钥管理 | ✓ | ✗ | ✗ | ✗ | ✗ |
-| `users` 用户管理 | ✓ | ✗ | ✗ | ✗ | ✗ |
-| `settings` 站点设置 | ✓ | ✗ | ✗ | ✗ | ✗ |
+| 功能 `Perm` | 作用范围 | 默认最低称号 | 允许游客 |
+|---|---|:-:|:-:|
+| `browse.private` | 浏览私有相册 / 未归类收件箱 | viewer | ✓ |
+| `original` | 免密钥取原文件(含视频原画质截图) | manager | ✓ |
+| `upload` | 上传(网页/CLI/链接/分片)、视频截图入库 | uploader | ✗ |
+| `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
+| `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
+| `media.purge` | 物理删除源文件(含黑名单彻底删除) | admin | ✗ |
+| `album.manage` | 创建/改/删受管相册、改可见性 | curator | ✗ |
+| `album.mount` | 挂载目录、目录浏览、扫描、服务器路径导入、详情里看存储路径/哈希、移除挂载相册 | admin | ✗ |
+| `notice.publish` | 发布/编辑/删除站点通知 | manager | ✗ |
+| `status` | 系统状态、安全事件 | manager | ✗ |
+| `keys` | 下载密钥管理 | admin | ✗ |
+| `users` | 用户管理(不能创建/改动/删除 admin 账户,防提权) | admin | ✗ |
+| `settings` | 站点设置(外观/启动页/图标/时区/游客开关) | admin | ✗ |
+| `perms` | 权限管理(**固定只属于 admin**,不可分配) | admin | ✗ |
 
-`admin` 角色 = 最高权限,与环境变量管理员等价。环境变量管理员(`source=env`)不可被删除/禁用/降权,其密码仅能通过 `ADMIN_PASSWORD` 修改。
+**默认矩阵与 v1.5.x 的四角色完全兼容**:原 `manager` 的权限集合(browse.private/upload/media.edit/media.delete/album.manage/original/status/notice.publish)不变,`uploader`、`viewer` 不变;新增的 `editor`、`curator` 位于 uploader 与 manager 之间。
+
+**不变量**(`permissions.ts#normalizeMatrix` 强制,前端对应圆圈为锁定态):
+- `admin` 恒拥有全部功能,不可取消(避免把自己锁在外面);
+- `adminOnly` 功能(`perms`)只属于 admin;
+- 游客只能被授予 `visitorAllowed` 的功能(`browse.private`、`original`),涉及账户身份的功能一律拒绝;
+- 保存时遇到未知功能/称号、非法组合 → 400,不做静默纠错;读取库内旧数据时则静默丢弃非法项。
+
+**存储**:`pgs_settings` 的 `key="permissions"`,`value={overrides:{<perm>:Actor[]}}`,只存与默认值不同的功能,因此日后新增功能时未自定义的部分自动沿用默认值;全部与默认一致时删除该行。矩阵常驻内存(`globalThis.__pgsPerms`),启动时 `ready.ts` 加载,保存立即生效(单实例,见 §2.1);客户端通过 `/auth/me` 的 `perms` 得到当前称号的有效功能列表。
+
+`admin` 称号与环境变量管理员等价。环境变量管理员(`source=env`)不可被删除/禁用/降权,其密码仅能通过 `ADMIN_PASSWORD` 修改。
 
 ## 5. 数据模型(`src/db/schema.ts`)
 
@@ -339,7 +357,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。目前只有 `key="site"`,内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone`。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有两个 key:`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone`。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -367,7 +385,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - **新增接口只需在 `server/api/*.ts` 里 `route(...)`**,新文件要在 `api/index.ts` 里 import。
 
 ### 6.4 `auth.ts`
-- `can(user, perm)`、`permsOf(user)`、`ROLES`、`isRole`。权限新增 `media.purge`(物理删除源文件,仅 admin)。
+- `can(user, perm)`、`permsOf(user)`(均按 `permissions.ts` 的矩阵判定,`user=null` 视为游客)、`ROLES`、`isRole`(定义在 `lib/perms.ts`,此处转出)。
 - `hashPassword / verifyPassword`(scrypt)、`validatePasswordStrength`(≥8 位)。
 - `signToken/verifyToken`(`base64url(payload).hmac`)、`issueSession(userId, tokenVersion)`、`sessionCookie/clearCookie`、`issueStreamToken/verifyStreamToken`。
 - `authenticate(req, ip)`:依次尝试 `Authorization: Bearer <token>` → `Authorization: Basic base64(user:pass)` → Cookie `pgs_session`;返回 `AuthUser|null`。令牌带 `v`(token_version),与数据库不一致即视为失效。Basic 成功结果缓存 60 秒(上限 1000 条 LRU),用户对象缓存 15 秒(上限 2000 条)。
@@ -689,10 +707,18 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/users` | users | — | `{users[], roles[]}` |
-| POST `/users` | users | `{username(3-32 位 [A-Za-z0-9_.-]), password(≥8), role: admin\|manager\|uploader\|viewer}` | 创建,201 |
-| PATCH `/users/:id` | users | `{role?, disabled?, password?}` | env 管理员不可改角色/禁用/密码;不能禁用/删除自己,也不能修改自己的角色 |
+| GET `/users` | users | — | `{users[], roles[]}`(roles 由低到高) |
+| POST `/users` | users | `{username(3-32 位 [A-Za-z0-9_.-]), password(≥8), role: viewer\|uploader\|editor\|curator\|manager\|admin}` | 创建,201;创建 admin 需调用者本身是 admin,否则 403 |
+| PATCH `/users/:id` | users | `{role?, disabled?, password?}` | env 管理员不可改角色/禁用/密码;不能禁用/删除自己,也不能修改自己的角色;目标或新称号是 admin 时调用者必须是 admin(防提权) |
 | DELETE `/users/:id` | users | — | env 管理员与自己不可删 |
+
+### 8.6.1 权限管理(`server/api/permissions.ts`,仅 admin;模型见 §4.5)
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/permissions` | perms | — | `{matrix, defaults, customized}`;`matrix` 为 功能 → 拥有它的称号数组(含 `visitor`) |
+| PUT `/permissions` | perms | `{matrix:{<perm>:Actor[]}}`(缺省的功能沿用默认值) | 保存并立即生效;admin 自动补齐,未知功能/称号或非法组合(游客拥有登录类功能、把 `perms` 给非 admin)返回 400;写安全日志 `permissions_updated` |
+| DELETE `/permissions` | perms | — | 恢复默认并返回新矩阵;写安全日志 `permissions_reset` |
 
 ### 8.7 系统
 
@@ -891,7 +917,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 想做什么 | 改哪里 |
 |---|---|
 | 新增 REST 接口 | `server/api/<模块>.ts` 里 `route(...)`;业务逻辑放 `server/*.ts`;更新 §8 与 CLI |
-| 新增权限 / 角色 | `server/auth.ts` 的 `Perm`、`ROLE_PERMS`;路由里用新权限;UI 用 `useApp().can()` |
+| 新增功能权限 | `lib/perms.ts` 的 `Perm` 与 `PERM_DEFS`(名称/简介/默认最低称号/是否允许游客,「权限管理」页自动出现该选项);路由 `access` 或 `can()` 里使用;UI 用 `useApp().can()`;同步 §4.5 表格 |
+| 新增 / 调整称号 | `lib/perms.ts` 的 `Role`、`ROLES`、`ACTORS`、`ACTOR_DEFS`(顺序即阶梯)与各 `PERM_DEFS.min`;`pgs_users.role` 是纯文本无需迁移;同步 §4.5 与 `cli/pgs.mjs` 帮助 |
+| 改权限管理页 / 矩阵规则 | 页面 `components/settings/PermissionsTab.tsx`;校验与不变量 `server/permissions.ts#normalizeMatrix`、`lib/perms.ts#lockReason`;接口 `server/api/permissions.ts` |
 | 新增存储后端 | `server/storage/index.ts` 增加驱动与 `StorageCode`;`ingest.ts#resolveTarget` 增加选择逻辑 |
 | 调整派生图尺寸/质量 | 环境变量 `THUMB_WIDTH/PREVIEW_WIDTH`;质量在 `media/derive.ts#makeDerived` |
 | 增加元数据字段 | `media/metadata.ts`(提取)+ `lib/meta-labels.ts`(显示);搜索文本在 `buildSearchText` |

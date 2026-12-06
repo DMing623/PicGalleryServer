@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
+import { ACTOR_DEFS, type Actor } from "@/lib/perms";
 import { bytes, dateTime } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "../AlbumActions";
 import { useApp } from "../AppProvider";
@@ -475,18 +476,16 @@ export function KeysTab() {
 
 interface UserRow { id: string; username: string; role: string; disabled: boolean; source: string; createdAt: string; lastLoginAt: string | null }
 
-const ROLE_DESC: Record<string, string> = {
-  admin: "最高权限(等同环境变量管理员)",
-  manager: "管理相册/文件/备注,可直接下载原文件,不可改设置与用户",
-  uploader: "可上传、可浏览私有相册缩略图,不可下载原文件",
-  viewer: "只读,可浏览私有相册缩略图,不可下载原文件",
-};
+/** 称号显示名:「浏览者(viewer)」 */
+const roleName = (r: string) => (ACTOR_DEFS[r as Actor] ? `${ACTOR_DEFS[r as Actor].label}(${r})` : r);
 
 export function UsersTab() {
   const dlg = useDialog();
   const { me } = useApp();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [roles, setRoles] = useState<string[]>([]);
+  // 只有管理员能创建/授予管理员称号(服务端同样校验)
+  const assignable = me?.user?.role === "admin" ? roles : roles.filter((r) => r !== "admin");
   const [f, setF] = useState({ username: "", password: "", role: "viewer" });
   const [err, setErr] = useState("");
 
@@ -510,10 +509,11 @@ export function UsersTab() {
         <div className="grid gap-3 sm:grid-cols-4">
           <input className="field" placeholder="用户名" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
           <input className="field" type="password" placeholder="密码(至少 8 位)" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
-          <select className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{roles.map((r) => <option key={r} value={r}>{r}</option>)}</select>
+          <select className="field" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{assignable.map((r) => <option key={r} value={r}>{roleName(r)}</option>)}</select>
           <button className="btn btn-primary" onClick={() => act(async () => { await api("/users", { method: "POST", json: f }); setF({ username: "", password: "", role: "viewer" }); })}>添加</button>
         </div>
-        <ul className="muted mt-3 space-y-0.5 text-xs">{Object.entries(ROLE_DESC).map(([k, v]) => <li key={k}><b>{k}</b>:{v}</li>)}</ul>
+        <ul className="muted mt-3 space-y-0.5 text-xs">{roles.map((k) => <li key={k}><b>{ACTOR_DEFS[k as Actor]?.label ?? k}</b>:{ACTOR_DEFS[k as Actor]?.brief ?? ""}</li>)}</ul>
+        <p className="muted mt-2 text-xs">每个称号具体拥有哪些功能,由管理员在「权限管理」中勾选。</p>
         {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       </section>
       <section className="glass rounded-2xl p-5">
@@ -525,16 +525,16 @@ export function UsersTab() {
                 <tr key={u.id} className="border-t border-line/40">
                   <td className="py-1.5">{u.username} {u.disabled && <span className="chip">已禁用</span>}</td>
                   <td>
-                    {u.source === "env" || u.id === me?.user?.id ? <span className="chip">{u.role}</span> : (
+                    {u.source === "env" || u.id === me?.user?.id || (u.role === "admin" && me?.user?.role !== "admin") ? <span className="chip">{roleName(u.role)}</span> : (
                       <select className="field !w-auto !py-0.5" value={u.role} onChange={(e) => act(() => api(`/users/${u.id}`, { method: "PATCH", json: { role: e.target.value } }))}>
-                        {roles.map((r) => <option key={r} value={r}>{r}</option>)}
+                        {assignable.map((r) => <option key={r} value={r}>{roleName(r)}</option>)}
                       </select>
                     )}
                   </td>
                   <td>{u.source === "env" ? "环境变量" : "接口创建"}</td>
                   <td>{u.lastLoginAt ? dateTime(u.lastLoginAt) : "—"}</td>
                   <td className="space-x-1 text-right">
-                    {u.source !== "env" && (
+                    {u.source !== "env" && !(u.role === "admin" && me?.user?.role !== "admin") && (
                       <>
                         <button className="btn !py-0.5 text-xs" onClick={async () => { const p = await dlg.prompt({ title: `重置 ${u.username} 的密码`, label: "新密码(至少 8 位)", password: true, confirmText: "重置", validate: (v) => (v.length < 8 ? "密码至少 8 位" : v.length > 200 ? "密码过长" : null) }); if (p) void act(() => api(`/users/${u.id}`, { method: "PATCH", json: { password: p } })); }}>重置密码</button>
                         {u.id !== me?.user?.id && (

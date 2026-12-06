@@ -367,7 +367,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥
   key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]   为单个文件生成临时密钥(只对该文件有效) | key files <媒体id>   查看该文件的单文件密钥(含明文)
-  user list | user add <用户名> --pw 密码 [--role admin|manager|uploader|viewer]
+  user list | user add <用户名> --pw 密码 [--role viewer|uploader|editor|curator|manager|admin]
   user set <用户名> [--role r] [--pw 新密码] [--disable|--enable] | user rm <用户名>
   settings get | settings set '<JSON补丁>' | settings icon <文件> | settings icon-reset
   reprocess                                    重新处理失败/待处理文件

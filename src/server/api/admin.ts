@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, dbKind, pingDb, rawQuery } from "@/db";
 import { users } from "@/db/schema";
-import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength } from "../auth";
+import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
 import { config } from "../config";
 import { E, json, readJson, str, intParam } from "../http";
 import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
@@ -78,6 +78,11 @@ route("POST", "/media/:id/keys", "keys", async (ctx) => {
 
 const USERNAME = /^[A-Za-z0-9_.-]{3,32}$/;
 
+/** 只有管理员本人能创建/改动/删除管理员账户,防止被授予「用户管理」的其它称号借此提权 */
+function assertAdminTarget(actor: AuthUser | null, ...roles: (string | undefined)[]) {
+  if (actor?.role !== "admin" && roles.includes("admin")) throw E.forbidden("只有管理员可以操作管理员账户或授予管理员称号");
+}
+
 const userDto = (u: typeof users.$inferSelect) => ({
   id: u.id, username: u.username, role: u.role, disabled: u.disabled, source: u.source, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
 });
@@ -92,6 +97,7 @@ route("POST", "/users", "users", async (ctx) => {
   if (!USERNAME.test(username)) throw E.badRequest("用户名只能含字母数字 _ . -,长度 3~32");
   const role = b.role ?? "viewer";
   if (!isRole(role)) throw E.badRequest(`role 只能是 ${ROLES.join(" | ")}`);
+  assertAdminTarget(ctx.user, role);
   const password = str(b.password, "password");
   validatePasswordStrength(password);
   const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
@@ -104,6 +110,7 @@ route("PATCH", "/users/:id", "users", async (ctx) => {
   const b = await readJson(ctx.req);
   const [row] = await db.select().from(users).where(eq(users.id, ctx.params.id)).limit(1);
   if (!row) throw E.notFound("用户不存在");
+  assertAdminTarget(ctx.user, row.role, typeof b.role === "string" ? b.role : undefined);
   const set: Partial<typeof users.$inferInsert> = {};
   if (b.role !== undefined) {
     if (!isRole(b.role)) throw E.badRequest("role 无效");
@@ -134,6 +141,7 @@ route("PATCH", "/users/:id", "users", async (ctx) => {
 route("DELETE", "/users/:id", "users", async (ctx) => {
   const [row] = await db.select().from(users).where(eq(users.id, ctx.params.id)).limit(1);
   if (!row) throw E.notFound("用户不存在");
+  assertAdminTarget(ctx.user, row.role);
   if (row.source === "env" || row.id === ctx.user!.id) throw E.badRequest("不能删除该账户");
   await db.delete(users).where(eq(users.id, row.id));
   invalidateUserCache();

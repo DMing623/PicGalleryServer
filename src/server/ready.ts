@@ -7,6 +7,7 @@ import { runBootstrap } from "@/db/bootstrap";
 import { media } from "@/db/schema";
 import { scanAllMounted } from "./albums";
 import { syncEnvAdmin } from "./auth";
+import { loadPermissions } from "./permissions";
 import { config, dirs } from "./config";
 import { BLOCKLIST_PRUNE_INTERVAL_MS, pruneMissingBlocked } from "./blocklist";
 import { purgeExpiredKeys } from "./keys";
@@ -50,6 +51,7 @@ async function init() {
   assertSecureConfig();
   startMetrics();
   await runBootstrap();
+  await loadPermissions();
   await Promise.all(Object.values(dirs).map((d) => fs.mkdir(d, { recursive: true })));
   await syncEnvAdmin();
   // 先清理上次进程遗留的临时文件,再启动队列:启动即恢复的任务会立刻在 tmp/ 里创建私有副本,

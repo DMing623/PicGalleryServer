@@ -13,7 +13,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-/** 账户。role: admin | manager | uploader | viewer */
+/** 账户。role: admin | manager | curator | editor | uploader | viewer(权限矩阵见 lib/perms.ts) */
 export const users = pgTable("pgs_users", {
   id: text("id").primaryKey(),
   username: text("username").notNull().unique(),

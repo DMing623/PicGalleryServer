@@ -4,39 +4,14 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { config } from "./config";
+import { isRole, ROLES, type Perm, type Role } from "@/lib/perms";
 import { E } from "./http";
+import { actorCan, permsFor } from "./permissions";
 
 /** 账户、角色权限、密码哈希、会话令牌。 */
 
-export type Role = "admin" | "manager" | "uploader" | "viewer";
-export const ROLES: Role[] = ["admin", "manager", "uploader", "viewer"];
-
-export type Perm =
-  | "browse.private" // 浏览私有相册(缩略图/预览)
-  | "upload"
-  | "media.edit" // 备注、移动、重处理
-  | "media.delete"
-  | "media.purge" // 物理删除源文件(仅 admin)
-  | "album.manage" // 创建/改名/改可见性/删除受管相册
-  | "album.mount" // 挂载绝对路径、浏览服务器目录
-  | "original" // 无需密钥直接取原文件
-  | "keys"
-  | "users"
-  | "settings"
-  | "status"
-  | "notice.publish"; // 发布站点通知(管理者及以上)
-
-const ROLE_PERMS: Record<Role, Perm[]> = {
-  admin: [
-    "browse.private", "upload", "media.edit", "media.delete", "media.purge", "album.manage", "album.mount",
-    "original", "keys", "users", "settings", "status", "notice.publish",
-  ],
-  manager: [
-    "browse.private", "upload", "media.edit", "media.delete", "album.manage", "original", "status", "notice.publish",
-  ],
-  uploader: ["browse.private", "upload"],
-  viewer: ["browse.private"],
-};
+export { ROLES, isRole };
+export type { Perm, Role };
 
 export interface AuthUser {
   id: string;
@@ -46,16 +21,16 @@ export interface AuthUser {
   tokenVersion: number;
 }
 
+/**
+ * 功能权限判定。权限矩阵可由管理员在设置页「权限管理」调整(见 permissions.ts);
+ * 未登录(user=null)按「游客」称号判定,游客默认没有任何登录类功能。
+ */
 export function can(user: AuthUser | null, perm: Perm): boolean {
-  return !!user && ROLE_PERMS[user.role]?.includes(perm) === true;
+  return actorCan(user ? user.role : "visitor", perm);
 }
 
 export function permsOf(user: AuthUser | null): Perm[] {
-  return user ? ROLE_PERMS[user.role] ?? [] : [];
-}
-
-export function isRole(v: unknown): v is Role {
-  return typeof v === "string" && (ROLES as string[]).includes(v);
+  return permsFor(user ? user.role : "visitor");
 }
 
 /* ---------- 密码 ---------- */

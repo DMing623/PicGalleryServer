@@ -3,6 +3,7 @@ import {
   albumDetail, albumStatus, browseDirs, createManaged, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
   unsortedCount, updateAlbum, visibleIds,
 } from "../albums";
+import { can } from "../auth";
 import { E, boolParam, readJson } from "../http";
 import { route } from "../router";
 
@@ -23,7 +24,7 @@ route("GET", "/albums", "public", async (ctx) => {
     return { albums: roots };
   }
   const { allowed } = await visibleIds(ctx.user);
-  return { albums: list, unsorted: ctx.user && !allowed ? await unsortedCount() : null };
+  return { albums: list, unsorted: !allowed ? await unsortedCount() : null };
 });
 
 route("POST", "/albums", "album.manage", async (ctx) => {
@@ -66,7 +67,7 @@ route("DELETE", "/albums/:code", "album.manage", async (ctx) => {
   const purge = boolParam(ctx.q.get("purge"));
   const t = await loadTree();
   const a = t.byCode.get(ctx.params.code);
-  if (a?.kind === "mounted" && ctx.user?.role !== "admin") throw E.forbidden("只有管理员可以移除挂载相册");
+  if (a?.kind === "mounted" && !can(ctx.user, "album.mount")) throw E.forbidden("移除挂载相册需要「挂载服务器目录」权限");
   await deleteAlbum(ctx.params.code, { media: mode, purge, user: ctx.user });
   return { deleted: ctx.params.code };
 });
