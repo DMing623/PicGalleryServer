@@ -92,6 +92,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
 | `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
 | `__pgsVideoCompat` | `server/media/compat.ts` | 兼容播放派生缓存索引、进行中/排队任务 `jobs`(含 ffmpeg 子进程句柄与进度)、失败退避表 `failed`、统计 | 重启后索引按目录重扫重建;进行中的转码随进程丢失(临时文件下次启动清理),需客户端重新触发;多实例会重复转码 |
+| `__pgsFrames` | `server/media/frame.ts` | 视频截图任务表 `jobs`(token → 所属用户、`tmp/frame-<token>.png` 路径、ffmpeg 子进程句柄、阶段 running/ready、30 分钟过期定时器)与取消墓碑 `tombs`(取消请求先于任务登记到达时使用) | 重启后任务丢失(`tmp/` 启动时全清);多实例会找不到彼此的 token |
 | `__pgsPlayback` | `server/media/playback.ts` | stream 请求总数、媒体元素请求数、缺 Range 次数与最近时间、告警限频时间戳 | 重启清零;仅观测,不影响响应 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
@@ -195,6 +196,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ moovpatch.ts            moov 原地无损规范化纯函数(ctts v1 负偏移 → v0 + edts/elst、移除 cslg/iods,输出与输入等长,可单测)
    │   │   ├─ faststart.ts            MP4 Fast Start 派生缓存(DATA_DIR/cache/video/):FFmpeg 无损重封装(-c copy -movflags +faststart)、并发合并、重试与回退;非标容器(Twitter-vork muxer)的 patched 模式
    │   │   ├─ compat.ts               视频兼容播放(浏览器解不了的视频:MKV/HEVC 10-bit/DivX/AC-3 等):后台 FFmpeg 无损 remux 或 H.264 转码为 MP4 派生缓存(cache/video/…compat-<kind>.mp4)、进度/状态查询、describePlayback() 生成详情里的 playback 方案
+   │   │   ├─ frame.ts                视频截图(原画质无损 PNG 抽帧):extractFrame(前端传真实时间点 → ffmpeg 对原视频抽帧 → `tmp/frame-<token>.png` 暂存)/ saveFrame(选定相册后走 ingestOne 入库)/ cancelFrame(杀 ffmpeg + 清残留);文件名 `文件名_抽帧截图_时间点_截图时间.png`
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
    │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
@@ -229,6 +231,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动,调用 `POST /media/batch` `action=move`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
+       ├─ VideoFrameCapture.tsx       视频查看器顶栏「截图」按钮 + 抽帧中蒙版(可取消并清残留)+ 抽帧成功后的相册选择(复用 AlbumPickerDialog);读取 `<video>.currentTime` 并在抽帧期间暂停播放
        ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
@@ -401,6 +404,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
 - `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
 - `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/会话数 ≤200,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
+- `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
   - `ingestOne(file, target, {user,note,duplicate})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名 → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
@@ -640,6 +644,9 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
 | POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}` |
+| POST `/media/:id/frame` | upload(handler 内另需 original) | `{time(秒,≥0), job(前端生成的 16~40 位 [a-z0-9] token)}` | **视频截图抽帧**:对原视频做原画质无损 PNG 抽帧并暂存,返回 `{token, filename, size, time}`;客户端断开请求(取消)时服务端立即杀 ffmpeg 并清除残留;无 ffmpeg → 400 `ffmpeg_missing`,非视频 400 |
+| POST `/media/frame/:token/save` | upload | `{album?(相册代码,缺省=未归类)}` | 把暂存截图存入相册(走与上传相同的入库流程),返回 `{id, filename, album, link}`;token 不存在/过期/不属于自己 → 404 |
+| DELETE `/media/frame/:token` | upload | — | 取消抽帧或放弃已抽好的截图(杀 ffmpeg + 删残留);幂等,返回 `{cancelled:true}` |
 | GET `/media/:id/playback` | public(与详情同样的可见性) | `variant=remux\|h264`(必填)、`prepare=1`(不存在时启动后台任务) | **视频兼容播放状态**(MKV/HEVC 10-bit 等浏览器无法直接解码的视频,见 §6.10):`{variant,status:idle\|queued\|running\|ready\|failed\|disabled,progress(0..1),error,url}`,`ready` 时 `url` 为可直接播放的 `stream.mp4?…&v=<variant>` 地址;`disabled` = 无 ffmpeg 或 `VIDEO_TRANSCODE=false` |
 | POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据 |
 | POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending` |
@@ -906,6 +913,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx`(标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改相册内多选/批量移动(小黑球、圆圈选框、目标相册选择) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(逐项搬移,返回 `results[]`) |
+| 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
 | 改大文件分片上传(分片大小/重试/续传/清理) | 服务端 `media/chunks.ts` + `api/media.ts#/media/upload/*` + `UPLOAD_CHUNK_MB`(`config.ts`);浏览器端 `components/UploadDialog.tsx#sendChunked`(阈值来自 `/auth/me` 的 `features.uploadChunkMb`);CLI `cli/pgs.mjs#uploadChunked`;临时目录清理 `ready.ts#cleanTmp` |
@@ -944,6 +952,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。
 - **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。
+- **视频截图**:`Viewer` 顶栏(详情 ⓘ 按钮左侧)对具备 `upload` + `original` 权限的用户显示相机图标「截图」按钮(`VideoFrameCapture`)。点击 → 暂停视频并取 `currentTime` → 全屏毛玻璃蒙版「截图抽帧进行中…」(`Esc`/取消按钮 = 中止请求 + `DELETE /media/frame/:token`,后端杀 ffmpeg 并删残留;抽帧期间屏蔽查看器快捷键)→ 成功后弹出 `AlbumPickerDialog` 选择保存相册(默认选中视频所在相册,可选「未归类」;取消 = 放弃并清除暂存)→ 保存成功提示文件名;查看器关闭时若有保存则触发 `pgs:changed` 刷新图库(查看器打开期间不刷新,否则列表重置会关掉查看器)。
 - **相册路径荧光下划线**:路径里每个层级名称(含首个「相册」)是 `.crumb` 链接,`::after` 绘制 2px 闪烁荧光下划线,颜色 `--crumb` 按层级在红/橙/黄/绿/青/蓝/紫七色中循环,`/` 分隔符不加下划线;`prefers-reduced-motion` 下停止闪烁。
 - **相册分类显示**:顶层相册列表与相册详情页的子相册都支持「卡片网格 / 列表」两种显示,偏好存 `localStorage["pgs-albums-view"]`(`grid|list`)。
 - 高清图查看:`Viewer.tsx` 在 HD 就绪前只显示转圈加载态,不先渲染无水印预览图;HD 响应本身已在服务端合成水印(`x-pgs-wm: 1`),客户端在生成 Blob URL 后先完成 `img.decode()` 异步预解码再挂载舞台,缩放/平移手势期间直接更新 DOM `transform`(`translate3d + scale`)避免逐帧触发 React 重渲染。

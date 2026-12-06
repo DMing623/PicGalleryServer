@@ -10,6 +10,7 @@ import FileKeyPanel from "./FileKeyPanel";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
 import { useHd } from "./useHd";
+import VideoFrameCapture from "./VideoFrameCapture";
 import { useVideoPlayback, variantLabel, type PlaybackInfo } from "./useVideoPlayback";
 
 interface CompatRetention {
@@ -425,6 +426,14 @@ export default function Viewer({
   const [busy, setBusy] = useState(false);
   const [full, setFull] = useState(false);
   const hd = useHd(items, index);
+  /** 视频截图已保存:关闭查看器时通知图库刷新(查看器打开期间刷新会重置列表并关掉查看器) */
+  const frameSaved = useRef(false);
+  useEffect(
+    () => () => {
+      if (frameSaved.current) window.dispatchEvent(new Event("pgs:changed"));
+    },
+    [],
+  );
 
   // 视频播放控制器:按浏览器能力选择 原文件 / 无损转封装 / H.264 转码,并在无画面时自动降级(见 useVideoPlayback.ts)
   const vp = useVideoPlayback(cur.id, d?.streamUrl, d?.playback);
@@ -731,6 +740,17 @@ export default function Viewer({
               <button className={circle} onClick={next} disabled={index >= items.length - 1} aria-label="下一张">›</button>
               {typeof document !== "undefined" && document.fullscreenEnabled && (
                 <button className={circle} onClick={toggleFull} aria-label="全屏">{full ? "⤡" : "⛶"}</button>
+              )}
+              {isVideo && can("original") && can("upload") && (
+                <VideoFrameCapture
+                  mediaId={cur.id}
+                  videoRef={videoRef}
+                  defaultAlbum={d?.breadcrumbs.length ? d.breadcrumbs[d.breadcrumbs.length - 1].code : null}
+                  buttonClass={circle}
+                  onSaved={() => {
+                    frameSaved.current = true;
+                  }}
+                />
               )}
               <button className={`${circle} ${panel ? "!bg-white !text-black" : ""}`} onClick={() => setPanel((p) => !p)} aria-label="图片详情" title="图片详情 (I)">ⓘ</button>
             </div>

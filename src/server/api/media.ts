@@ -11,6 +11,7 @@ import { driverFor } from "../storage";
 import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
 import { downloadToTmp } from "../media/fetch-url";
+import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
 import { batchAction, getVisible, listMedia, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
@@ -62,6 +63,50 @@ route("POST", "/media/batch", "user", async (ctx) => {
   const need = body.action === "delete" ? "media.delete" : "media.edit";
   if (!can(ctx.user, need)) throw E.forbidden(`需要权限: ${need}`);
   return batchAction(body, ctx.user!);
+});
+
+/**
+ * 视频截图(原画质无损 PNG 抽帧,见 media/frame.ts):
+ *  POST   /media/:id/frame             {time(秒), job(前端生成的 token)} → 抽帧并暂存,返回 {token, filename, size, time}
+ *  POST   /media/frame/:token/save     {album?} → 把暂存截图存入相册(与普通上传同一入库流程)
+ *  DELETE /media/frame/:token          取消抽帧 / 放弃暂存截图(杀 ffmpeg 并清除残留)
+ * 抽取的是**原视频**的原画质画面,等同于获取原文件,因此除 upload 外还需要 original 权限。
+ */
+route("POST", "/media/:id/frame", "upload", async (ctx) => {
+  if (!can(ctx.user, "original")) throw E.forbidden("视频截图是对原视频抽帧,需要 original 权限");
+  const row = await getVisible(ctx.params.id, ctx.user);
+  const b = await readJson(ctx.req);
+  const time = Number(b.time);
+  if (!isFrameToken(b.job)) throw E.badRequest("job 必须是 16~40 位小写字母或数字");
+  const token = b.job;
+  // 客户端断开(用户点了取消/关闭页面)时立即终止抽帧并清除残留
+  const user = ctx.user!;
+  const onAbort = () => {
+    try {
+      cancelFrame(token, user);
+    } catch {
+      /* 任务已不属于该用户或正在保存 */
+    }
+  };
+  ctx.req.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await extractFrame(row, user, { token, time });
+  } finally {
+    ctx.req.signal.removeEventListener("abort", onAbort);
+  }
+});
+
+route("POST", "/media/frame/:token/save", "upload", async (ctx) => {
+  if (!isFrameToken(ctx.params.token)) throw E.badRequest("截图标识无效");
+  const b = await readJson(ctx.req);
+  const album = typeof b.album === "string" && b.album ? b.album : null;
+  const r = await saveFrame(ctx.params.token, ctx.user!, album);
+  return { id: r.id, filename: r.filename, album: r.album ?? album, link: r.link };
+});
+
+route("DELETE", "/media/frame/:token", "upload", async (ctx) => {
+  if (!isFrameToken(ctx.params.token)) throw E.badRequest("截图标识无效");
+  return cancelFrame(ctx.params.token, ctx.user!);
 });
 
 route("POST", "/media/:id/reprocess", "media.edit", async (ctx) => {
