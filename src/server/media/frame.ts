@@ -208,7 +208,7 @@ export async function extractFrame(
       }
     });
     if (job.cancelled) throw new Error("cancelled");
-    const st = await fs.stat(job.out).catch(() => null);
+    const st = await fs.stat(/* turbopackIgnore: true */ job.out).catch(() => null);
     if (!st || st.size === 0) throw new Error("没有抽到画面(时间点可能超出视频范围)");
     const site = await getSite().catch(() => null);
     job.filename = frameFilename(row.filename, sec, new Date(), site?.timezone ?? config.defaultTimezone);
@@ -231,7 +231,7 @@ export async function extractFrame(
 
 async function sha256File(file: string): Promise<string> {
   const h = createHash("sha256");
-  for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
+  for await (const chunk of createReadStream(/* turbopackIgnore: true */ file)) h.update(chunk as Buffer);
   return h.digest("hex");
 }
 
