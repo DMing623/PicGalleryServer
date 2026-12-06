@@ -98,6 +98,27 @@ select.field { appearance: auto; }
 .scrolltop { position: fixed; z-index: 39; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 19px; color: var(--fg); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; opacity: 0; transform: translateY(10px) scale(.9); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
 .scrolltop.show { opacity: 1; transform: none; pointer-events: auto; }
 .scrolltop:active { transform: scale(.92); }
+/* 相册详情右下角常驻「小黑球」:多选 / 移动。与回到顶部按钮同列,球本身常驻,功能球点击后向上「分裂」展开 */
+html[data-pgs-ball] .scrolltop { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px + 38px + 10px); }
+html[data-pgs-selecting] .scrolltop { opacity: 0; pointer-events: none; }
+.selball { position: fixed; z-index: 41; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; }
+.selball-btn { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #111; color: #fff; border: 1px solid rgba(255,255,255,.22); box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .12s ease, background .12s ease, opacity .15s ease; }
+.selball-btn:hover { background: #000; }
+.selball-btn:active { transform: scale(.9); }
+.selball-btn:disabled { opacity: .4; cursor: not-allowed; }
+.selball-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+.selball-main { position: absolute; right: 0; bottom: 0; z-index: 2; }
+.selball.open .selball-main { background: #000; box-shadow: 0 0 0 2px var(--accent), 0 3px 12px rgba(0,0,0,.4); }
+.selball-badge { position: absolute; top: -6px; left: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--accent-fg); font-size: 10px; line-height: 18px; text-align: center; font-weight: 600; }
+.selball-item { position: absolute; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px; z-index: 1; opacity: 0; pointer-events: none; transform: translateY(0) scale(.3); transform-origin: 100% 100%; transition: transform .26s cubic-bezier(.34,1.56,.64,1), opacity .18s ease; transition-delay: 0ms; }
+.selball.open .selball-item { opacity: 1; pointer-events: auto; transform: translateY(calc(var(--i) * -46px)) scale(1); transition-delay: calc((var(--i) - 1) * 45ms); }
+.selball-label { padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font-size: 12px; white-space: nowrap; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; }
+/* 多选模式下的瀑布流瓦片:左上角圆圈选框,选中显示对勾 */
+.mtile .selmark { position: absolute; z-index: 2; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; background: rgba(0,0,0,.28); box-shadow: 0 1px 4px rgba(0,0,0,.5); color: transparent; transition: background .12s ease, transform .12s ease, color .12s ease; pointer-events: none; }
+.mtile.checked .selmark { background: var(--accent); color: var(--accent-fg); border-color: #fff; transform: scale(1.05); }
+.mtile.checked img { filter: brightness(.72); }
+.mtile.checked { outline: 3px solid var(--accent); outline-offset: -3px; }
+@media (prefers-reduced-motion: reduce) { .selball-item, .selball-btn, .mtile .selmark { transition: none; } }
 .subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }
 /* 相册详情:滚出视野后常驻在搜索栏下方的精简相册条(仅路径 + 标题行,无操作按钮) */
 .albumbar { position: fixed; z-index: 35; left: 1mm; right: 1mm; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; flex-direction: column; gap: 1px; padding: 5px 10px 6px; border-radius: 14px; animation: albumbar-in .18s ease-out; }

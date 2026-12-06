@@ -4,7 +4,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
+import AlbumPickerDialog from "./AlbumPickerDialog";
 import { useApp, useAppLocation } from "./AppProvider";
+import { useDialog } from "./DialogProvider";
+import SelectionBall from "./SelectionBall";
 import Viewer from "./Viewer";
 
 export interface MediaItem {
@@ -70,21 +73,34 @@ const MasonryTile = memo(function MasonryTile({
   it,
   idx,
   ar,
+  selecting,
+  checked,
   onSelect,
 }: {
   it: MediaItem;
   idx: number;
   ar: number;
+  /** 多选模式:显示左上角圆圈选框,点击改为勾选 */
+  selecting: boolean;
+  checked: boolean;
   onSelect: (idx: number) => void;
 }) {
   return (
     <button
       onClick={() => onSelect(idx)}
-      className="mtile"
+      className={`mtile ${checked ? "checked" : ""}`}
       style={{ aspectRatio: String(ar), background: it.color ?? "var(--border)" }}
       title={it.filename}
       aria-label={it.filename}
+      aria-pressed={selecting ? checked : undefined}
     >
+      {selecting && (
+        <span className="selmark" aria-hidden>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M5 12.5l4.5 4.5L19 7.5" />
+          </svg>
+        </span>
+      )}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         key={it.status}
@@ -189,7 +205,8 @@ export default function Gallery({ album, active = true }: { album?: string; acti
   const q = sp.get("q") ?? "";
   const kind = sp.get("kind") ?? "";
   const order: "asc" | "desc" = sp.get("order") === "asc" ? "asc" : "desc";
-  const { loading: appLoading, me } = useApp();
+  const { loading: appLoading, me, can } = useApp();
+  const dlg = useDialog();
   const [items, setItems] = useState<MediaItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,7 +232,60 @@ export default function Gallery({ album, active = true }: { album?: string; acti
   }, [active]);
 
   const params = useMemo(() => ({ album, q, kind, order, limit: 80 }), [album, q, kind, order]);
-  const handleSelect = useCallback((idx: number) => setOpen(idx), []);
+
+  /* ---------- 多选 / 移动(仅具体相册内、具备 media.edit 权限时可用) ---------- */
+  const selectable = !!album && can("media.edit");
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const itemsRef = useRef<MediaItem[]>([]);
+  const selectingRef = useRef(false);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+  useEffect(() => {
+    selectingRef.current = selecting;
+  }, [selecting]);
+
+  const toggleId = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleSelect = useCallback(
+    (idx: number) => {
+      if (selectingRef.current) {
+        const it = itemsRef.current[idx];
+        if (it) toggleId(it.id);
+        return;
+      }
+      setOpen(idx);
+    },
+    [toggleId],
+  );
+
+  const exitSelect = useCallback(() => {
+    setSelecting(false);
+    setSelected(new Set());
+  }, []);
+
+  // 离开相册 / 切换视图 / 无权限时退出多选;Esc 退出
+  useEffect(() => {
+    if (!selectable || !active) exitSelect();
+  }, [selectable, active, exitSelect]);
+  useEffect(() => {
+    if (!selecting) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !moving && open === null) exitSelect();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [selecting, moving, open, exitSelect]);
 
   const fetchPage = useCallback(
     async (reset: boolean) => {
@@ -241,6 +311,70 @@ export default function Gallery({ album, active = true }: { album?: string; acti
     },
     [params],
   );
+
+  /** 全选:先把剩余分页全部加载(上限 2000 项,与批量接口一致),再选中全部 */
+  const selectAll = useCallback(async () => {
+    const CAP = 2000;
+    setBulkBusy(true);
+    try {
+      for (let guard = 0; guard < 60 && cursorRef.current && itemsRef.current.length < CAP; guard++) {
+        if (busy.current) {
+          await new Promise((r) => setTimeout(r, 120));
+          continue;
+        }
+        await fetchPage(false);
+        await new Promise((r) => setTimeout(r, 40)); // 等 React 提交 items,itemsRef 才会更新
+      }
+      const all = itemsRef.current.slice(0, CAP);
+      setSelected(new Set(all.map((i) => i.id)));
+      if (cursorRef.current || itemsRef.current.length > CAP) void dlg.alert(`单次最多选择 ${CAP} 项,已选中前 ${CAP} 项;其余文件请分批操作。`);
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [fetchPage, dlg]);
+
+  const invertSelect = useCallback(() => {
+    setSelected((prev) => {
+      const next = new Set<string>();
+      for (const it of itemsRef.current) if (!prev.has(it.id)) next.add(it.id);
+      return next;
+    });
+  }, []);
+
+  async function moveSelected(target: string | null) {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const r = await api<{ affected: number; results: Array<{ id: string; ok: boolean; error?: string }> }>("/media/batch", {
+      method: "POST",
+      json: { action: "move", ids, album: target },
+    });
+    const okIds = new Set(r.results.filter((x) => x.ok).map((x) => x.id));
+    const failed = r.results.filter((x) => !x.ok);
+    // 已移走的文件从当前相册的列表中移除(它们现在属于别的相册)
+    setItems((prev) => prev.filter((x) => !okIds.has(x.id)));
+    setSelected(new Set(failed.map((x) => x.id)));
+    setMoving(false);
+    if (!failed.length) setSelecting(false);
+    window.dispatchEvent(new Event("pgs:albums"));
+    if (failed.length) {
+      const names = new Map(itemsRef.current.map((i) => [i.id, i.filename]));
+      void dlg.alert(
+        <div className="space-y-1 text-sm">
+          <p>
+            已移动 {okIds.size} 项,{failed.length} 项失败(失败项保持选中,可重试):
+          </p>
+          <ul className="max-h-48 list-disc space-y-0.5 overflow-y-auto pl-5 text-xs">
+            {failed.slice(0, 20).map((f) => (
+              <li key={f.id} className="break-all">
+                {names.get(f.id) ?? f.id}:{f.error ?? "未知错误"}
+              </li>
+            ))}
+          </ul>
+        </div>,
+        "部分文件移动失败",
+      );
+    }
+  }
 
   useEffect(() => {
     if (appLoading) return;
@@ -407,7 +541,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
             {segs.map((seg) => {
               if (seg.kind === "gap") return <div key={seg.key} aria-hidden style={{ height: seg.h, flex: "none" }} />;
               const { it, idx, ar } = seg.t;
-              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} onSelect={handleSelect} />;
+              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} selecting={selecting} checked={selecting && selected.has(it.id)} onSelect={handleSelect} />;
             })}
           </div>
         ))}
@@ -424,6 +558,32 @@ export default function Gallery({ album, active = true }: { album?: string; acti
             {q ? (album ? "搜索范围仅限当前相册(不含子相册)" : "已在全部可见相册中搜索") : me?.user ? "点击底部「上传」添加图片或视频" : "游客仅可浏览管理员开放的相册,可登录后查看更多"}
           </p>
         </div>
+      )}
+
+      {selectable && active && (
+        <SelectionBall
+          selecting={selecting}
+          count={selected.size}
+          busy={bulkBusy}
+          onToggle={() => (selecting ? exitSelect() : setSelecting(true))}
+          onSelectAll={() => void selectAll()}
+          onInvert={invertSelect}
+          onClear={() => setSelected(new Set())}
+          onMove={() => setMoving(true)}
+        />
+      )}
+
+      {moving && (
+        <AlbumPickerDialog
+          title={`移动 ${selected.size} 个文件`}
+          description="选择目标相册:受管相册的文件会同步移动到目标相册在服务器上的目录;挂载相册(非只读)的文件会真正移动到对应目录。只读相册不可选。"
+          disabledCode={album && album !== "_unsorted" ? album : null}
+          rootLabel={album === "_unsorted" ? null : "未归类 (收件箱)"}
+          confirmLabel="确定移动"
+          busyLabel="移动中…"
+          onConfirm={moveSelected}
+          onClose={() => setMoving(false)}
+        />
       )}
 
       {open !== null && items[open] && (
