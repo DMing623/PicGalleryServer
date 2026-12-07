@@ -1,0 +1,194 @@
+"use client";
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { api } from "@/lib/api";
+import { bytes } from "@/lib/format";
+import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
+import { navigateApp, useApp } from "./AppProvider";
+
+interface BannerDto {
+  id: string;
+  kind: "success" | "error" | "info";
+  title: string;
+  body: string;
+  link: string | null;
+  createdAt: string;
+}
+
+/**
+ * 全局任务中心(挂在 Shell):
+ *  1. 全局横幅:解压完成 / 后台打包完成等通知,存数据库,**只有点「确认」才消失**,刷新页面、退出再登录都还在;
+ *  2. 后台任务托盘:进行中的解压 / 打包(含已点「后台执行」的),显示进度,可取消;任务完成时静默刷新相册与图库。
+ */
+export default function TaskCenter() {
+  const { me } = useApp();
+  const uid = me?.user?.id ?? null;
+  const [items, setItems] = useState<BannerDto[]>([]);
+  const [jobs, setJobs] = useState<JobDto[]>([]);
+  const [open, setOpen] = useState(false);
+  const [acking, setAcking] = useState(false);
+  const handled = useRef<Set<string> | null>(null);
+  const hadBanner = useRef(0);
+
+  const loadBanners = useCallback(async () => {
+    try {
+      const r = await api<{ items: BannerDto[] }>("/banners");
+      setItems(r.items);
+    } catch {
+      /* 网络抖动 */
+    }
+  }, []);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const r = await api<{ items: JobDto[] }>("/jobs");
+      setJobs(r.items);
+      // 首次加载:已结束的任务只记录不刷新;之后从「进行中」变成「完成」的解压任务 → 静默刷新
+      if (!handled.current) handled.current = new Set(r.items.filter((j) => !jobActive(j)).map((j) => j.id));
+      let refresh = false;
+      for (const j of r.items) {
+        if (!jobActive(j) && !handled.current.has(j.id)) {
+          handled.current.add(j.id);
+          if (j.kind === "extract" && j.status === "done") refresh = true;
+        }
+      }
+      if (refresh) {
+        window.dispatchEvent(new Event("pgs:changed"));
+        window.dispatchEvent(new Event("pgs:albums"));
+      }
+    } catch {
+      /* 网络抖动 */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!uid) {
+      setItems([]);
+      setJobs([]);
+      handled.current = null;
+      return;
+    }
+    void loadBanners();
+    void loadJobs();
+    const onEvt = () => {
+      void loadBanners();
+      void loadJobs();
+    };
+    const onVis = () => document.visibilityState === "visible" && onEvt();
+    window.addEventListener("pgs:jobs", onEvt);
+    window.addEventListener("focus", onEvt);
+    document.addEventListener("visibilitychange", onVis);
+    const t = setInterval(() => document.visibilityState === "visible" && void loadBanners(), 20_000);
+    return () => {
+      window.removeEventListener("pgs:jobs", onEvt);
+      window.removeEventListener("focus", onEvt);
+      document.removeEventListener("visibilitychange", onVis);
+      clearInterval(t);
+    };
+  }, [uid, loadBanners, loadJobs]);
+
+  const active = jobs.filter(jobActive);
+  const anyActive = active.length > 0;
+  useEffect(() => {
+    if (!uid) return;
+    const t = setInterval(() => document.visibilityState === "visible" && void loadJobs(), anyActive ? 2000 : 15_000);
+    return () => clearInterval(t);
+  }, [uid, anyActive, loadJobs]);
+
+  // 出现新横幅时立即刷新任务列表(横幅意味着有任务刚结束)
+  useEffect(() => {
+    if (items.length > hadBanner.current) void loadJobs();
+    hadBanner.current = items.length;
+  }, [items.length, loadJobs]);
+
+  if (!uid || typeof document === "undefined") return null;
+  const b = items[items.length - 1] ?? null; // 最早的一条优先(列表按时间倒序)
+  const first = items.length ? items[items.length - 1] : null;
+
+  async function ack(id: string) {
+    setAcking(true);
+    try {
+      await api(`/banners/${id}/ack`, { method: "POST" });
+      setItems((l) => l.filter((x) => x.id !== id));
+    } catch {
+      /* 失败则保留,用户可再次点击 */
+    } finally {
+      setAcking(false);
+    }
+  }
+
+  const colors = { success: "color-mix(in srgb, #16a34a 34%, var(--surface))", error: "color-mix(in srgb, #f59e0b 38%, var(--surface))", info: "color-mix(in srgb, var(--accent) 30%, var(--surface))" };
+  const node = (
+    <>
+      {first && b && (
+        <div className="fixed inset-x-0 top-0 z-[300] flex justify-center px-3" style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 8px)" }} role="alertdialog" aria-live="assertive" aria-label="全局通知">
+          <div className="glass-strong fade-in w-full max-w-xl rounded-2xl p-4 shadow-2xl" style={{ background: colors[b.kind], border: "1px solid color-mix(in srgb, var(--fg) 18%, transparent)", backdropFilter: "blur(16px)" }}>
+            <div className="flex items-start gap-3">
+              <span className="text-xl">{b.kind === "success" ? "✅" : b.kind === "error" ? "⚠️" : "ℹ️"}</span>
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold">{b.title}</div>
+                {b.body && <p className="mt-1 whitespace-pre-line break-words text-sm">{b.body}</p>}
+                {items.length > 1 && <p className="muted mt-1 text-xs">还有 {items.length - 1} 条待确认通知</p>}
+              </div>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              {b.link && (
+                <button
+                  className="btn !py-1 text-xs"
+                  onClick={() => {
+                    navigateApp(b.link!);
+                  }}
+                >
+                  查看
+                </button>
+              )}
+              <button className="btn btn-primary !py-1 text-xs" disabled={acking} onClick={() => void ack(b.id)}>
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {anyActive && (
+        <div className="fixed left-3 z-[110]" style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 66px)" }}>
+          {open && (
+            <div className="glass-strong fade-in mb-2 w-[min(22rem,calc(100vw-1.5rem))] space-y-2 rounded-2xl p-3 text-sm shadow-2xl">
+              {active.map((j) => {
+                const f = jobFraction(j);
+                return (
+                  <div key={j.id} className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? "📦 解压" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="muted text-xs">{j.status === "queued" ? "排队" : `${Math.round(f * 100)}%`}</span>
+                      <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void api(`/jobs/${j.id}`, { method: "DELETE" }).then(loadJobs).catch(() => undefined)}>
+                        ✕
+                      </button>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
+                      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round(f * 100)}%`, background: "var(--accent)" }} />
+                    </div>
+                    <div className="muted truncate text-[11px]" title={j.stage}>
+                      {j.progress.doneFiles}/{j.progress.totalFiles} · {bytes(j.progress.doneBytes)}/{bytes(j.progress.totalBytes)} · {j.stage}
+                    </div>
+                  </div>
+                );
+              })}
+              {active.some((j) => j.kind === "pack") && (
+                <button className="btn !py-0.5 text-xs" onClick={() => navigateApp("/settings")}>
+                  到「设置 → 分享」查看
+                </button>
+              )}
+            </div>
+          )}
+          <button className="btn glass shadow-lg" onClick={() => setOpen((v) => !v)} aria-expanded={open} title="后台任务">
+            <span className="inline-block animate-pulse">⏳</span> 后台任务 {active.length} 项 · {Math.round((active.reduce((n, j) => n + jobFraction(j), 0) / active.length) * 100)}%
+          </button>
+        </div>
+      )}
+    </>
+  );
+  return createPortal(node, document.body);
+}

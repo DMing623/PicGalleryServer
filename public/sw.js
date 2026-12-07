@@ -25,7 +25,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/f/")) return; // 一律走网络,不缓存
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/f/") || url.pathname.startsWith("/s/")) return; // 一律走网络,不缓存
 
   if (req.mode === "navigate") {
     event.respondWith(fetch(req).catch(() => caches.match(OFFLINE_URL)));

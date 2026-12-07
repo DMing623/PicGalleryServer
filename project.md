@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.6.2`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.6.3`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -97,6 +97,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
+| `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
 | `__pgsDb` / `__pgsPool` / `__pgsSqlite` | `db/index.ts`、`db/bootstrap.ts` | drizzle 实例、pg 连接池、SQLite 句柄 | — |
@@ -124,7 +125,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ public/                            robots.txt(Disallow: /)、sw.js(Service Worker,仅缓存静态外壳,绝不缓存 /api/ 与 /f/)、offline.html
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
-│    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
+│    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/ip-guard.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
@@ -141,17 +142,21 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ branding/icon                  自定义站点图标
 │   ├─ logs/security.log(.1)          HD 安全事件(JSON Lines,>5MB 轮转一次)
 │   ├─ tmp/                           上传/导入/私有副本/BMP 转换/视频抽帧临时文件(启动时全清,之后每小时清 6h 前遗留)
+│   ├─ jobs/<jobId>/                  压缩包上传会话:data.part(预分配稀疏文件,分片按偏移写入)+ ok/<序号> 完成标记 → 到齐后改名 archive.zip;**启动时不清理**,24 小时未续传由清扫器删除;解压全部成功后删除
+│   ├─ shares/<jobId>.zip             打包分享产物(stored ZIP,只打包不压缩),按过期时间自动清除(`.part` 为打包中的临时文件)
 │   ├─ secret.key                     自动生成的会话签名密钥(0600)
 │   └─ pgs.sqlite                     SQLite 模式的数据文件(DB_DRIVER=sqlite)
 └─ src/
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(8 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(10 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
+   │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
+   │   ├─ zipscan.ts                  浏览器端读取 ZIP 中央目录(上传前提示嵌套文件夹)
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
    │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
@@ -177,6 +182,14 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
    │   ├─ files.ts                    serveMedia():thumb/preview/file/stream 的授权与输出(Range/ETag;无效密钥限流走 clientIp)
    │   ├─ queue.ts                    进程内任务队列:解码前轻量探测(probeLimiter)→ Scheduler 准入 → 重试 3 次指数退避(退避期间登记 `retryTimers`,`idle`/`idleIds` 视为未完成;媒体删除时 `cancelRetry`) + limiter()
+   │   ├─ archive/                    压缩包上传解压与打包分享(§6.16):
+   │   │   ├─ jobs.ts                 任务表读写、进程内实时进度 `__pgsJobs`、串行泳道 inLane、密码加密保存 sealSecret、全局横幅 addBanner、任务日志 logs/jobs.log、jobDto
+   │   │   ├─ session.ts              压缩包分片上传会话:initArchive(指纹续传)/saveArchiveChunk/completeArchive/cancelUpload/sweepStaleUploads
+   │   │   ├─ extract.ts              解压入库:zip.js 读目录 → 流式解到 tmp(边写边算 SHA-256)→ ingestOne;自动建子相册(受管/挂载)
+   │   │   ├─ pack.ts                 打包分享:planPack(相册层级命名)/createPack/runPack/setShareExpiry/expireShare/deletePack/findShareByToken
+   │   │   ├─ zipwrite.ts             自写 stored ZIP 写入器(单遍写、回填 CRC、自动 Zip64、可选 WinZip AES-256)
+   │   │   └─ maintenance.ts          重启恢复未完成任务 + 每分钟清扫(过期分享、24h 残留、孤儿文件、陈旧记录)
+   │   ├─ api/jobs.ts                 /jobs/* /shares/* /banners/* 路由(§8.12)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / s3,materialize()
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
@@ -243,6 +256,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
        ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框)
+       ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
+       ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
+       ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
+       ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘,任务完成后静默刷新相册
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用
@@ -260,6 +277,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择)/BlocklistTab/KeysTab/UsersTab
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认
+           ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
 ```
 
@@ -320,6 +338,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 |---|---|:-:|:-:|
 | `browse.private` | 浏览私有相册 / 未归类收件箱 | viewer | ✓ |
 | `original` | 免密钥取原文件(含视频原画质截图) | manager | ✓ |
+| `share` | 相册/多选文件「压缩包」打包、设置页「分享」(进度、直链、有效期、删除);直链免登录开放,只会打包该用户可见的内容 | manager | ✗ |
 | `upload` | 上传(网页/CLI/链接/分片)、视频截图入库 | uploader | ✗ |
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
 | `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
@@ -364,6 +383,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
 **pgs_notice_reads**(通知已读):`user_id` + `notice_id` 复合主键 `read_at`;索引 `user_id`。存在即已读,「一键已读」= 批量插入缺失行。游客没有账户,服务端对游客不下发站点通知(`GET /notices` 返回空列表,前端也没有 localStorage 已读逻辑)。未读数用 `NOT EXISTS` 统计(不受孤儿已读行影响),`POST /notices/:id/read` 对不存在的通知返回 404。
+
+**pgs_jobs**(后台任务,`kind=extract|pack`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
+
+**pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
 
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
@@ -523,6 +546,15 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `rate.ts`:`hit(key, perMinute, message?)`、`count(key)`、`overLimit(key, perMinute)`;1 分钟滑动窗口,最多 20000 个键。
 - `notices.ts`:`listNotices(user)`、`unreadCount`、`createNotice`、`updateNotice`、`deleteNotice`、`markAllRead`、`markRead`;表见 §5。
 
+### 6.16 `archive/*`(压缩包上传解压 · 打包分享 · 横幅)
+- `session.ts`:`initArchive(user, {filename(.zip), size, lastModified, album, storage, autoSub, duplicate})`:按 `sha256(用户+文件名+大小+修改时间)` 指纹查找 **24 小时内** 未完成的同一压缩包 → 命中返回已收分片 `received[]`(`resumed:true`),否则新建 `DATA_DIR/jobs/<jobId>/`(`data.part` 稀疏预分配 + `ok/<序号>` 标记);单用户未完成 ≤4、全站 ≤40;分片大小 = `UPLOAD_CHUNK_MB`(0 时用 50MB);体积受 `ARCHIVE_MAX_MB`、磁盘受 `MIN_FREE_DISK_MB` 约束。`saveArchiveChunk` 按偏移流式写入并严格校验长度,可并行/乱序/幂等;`completeArchive` 校验分片齐全后 rename 为 `archive.zip`,记录加密后的密码并转 `queued`。
+- `extract.ts#runExtract`(泳道 `extract`,一次一个包):zip.js 读中央目录(文件名按 UTF-8 标志 / 合法 UTF-8 / GB18030 解码)→ 过滤(目录、`__MACOSX`、点号开头、`Thumbs.db`、不支持类型、空文件计入 `skipped`)→ 加密包先 `checkPasswordOnly` 校验密码 → 逐个条目流式解到 `tmp/ex-*`(边写边算 SHA-256)→ `ingestOne`(**同名不同内容自动改名不覆盖,仅内容哈希相同才跳过**;`duplicate=keep` 时不跳过)。`autoSub=true` 时压缩包内文件夹逐层映射为同名子相册:受管相册 `createManaged`(同名已存在则复用),挂载相册则 `resolveTarget({dir})` 在服务器目录下建同名文件夹并建挂载子相册(UI 中链接显示);`false` 时全部放入当前相册。全部成功 → 删除压缩包、横幅 success;有失败 → 保留压缩包 24 小时(`retryExtract` 可重试,重试强制按哈希跳过已入库项)、横幅 error。
+- `pack.ts`:`planPack` 按相册树展开(只含调用者可见的相册与文件,`includeSub=false` 仅本相册),**zip 内路径用相册显示名**(同级重名自动加 (2),非法字符替换为 `_`),不出现服务器目录/ID;选中文件打包放在压缩包根。`createPack` 校验磁盘后入泳道 `pack`,`runPack` 用 `zipwrite.ts` 写 `shares/<id>.zip.part` → rename,生成 24 字节随机 `token`,过期时间 `expireHours`(null=永久,最长 87600 小时)。`setShareExpiry` 从现在起重新计时;`expireShare` 删除文件、令牌置空、状态 `expired`、`cleared_at` 记录并写 `logs/jobs.log`(记录保留供设置页查看)。
+- `zipwrite.ts`:**不压缩**(stored),1MB 读缓冲;CRC32 用 `zlib.crc32`,单遍写后回填本地头 CRC(不用 data descriptor,兼容性最好);自动 Zip64(单文件/偏移 ≥4GB、条目 >65535);密码 = WinZip AES-256(AE-2,PBKDF2-SHA1 1000 次 + 小端计数器 CTR + HMAC-SHA1 截断 10 字节)。
+- `maintenance.ts`:启动 `recoverJobs`;每分钟 `sweepJobs`:24h 未续传的上传残留 → 删分片与记录;过期分享 → `expireShare`;保留满 24h 的失败压缩包 → 删除;孤儿目录/文件(>1h 无记录)→ 删除;陈旧记录与已确认横幅(30 天)→ 清理。
+- 密码只以 AES-256-GCM(密钥由 `SESSION_SECRET` 派生)加密存于 `params.pw`,任何接口都不返回;DTO 仅暴露 `hasPassword`。
+- 下载直链 `app/s/[token]/[[...name]]/route.ts`:免登录,HEAD/单段 Range,`attachment`,无效令牌按 IP 限流(`KEY_RATE_PER_MIN`),访问到期链接时惰性清除;仅 `start=0` 的请求计入下载次数。
+
 ## 7. 关键流程
 
 ### 7.1 上传 / 入库
@@ -612,6 +644,24 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 - **缓存的是处理结果,不是访问权限**:无论命中基图还是游客水印成品缓存,每次请求都先完整执行令牌、限流、可见性与 `missingAt` 校验;登录用户因含动态标识 `U-XXXXXX` 不读写游客成品缓存。
 - 失效:`processMedia` 开头、`removeDerived`、文件被删/不存在、`versionOf` 变化(大小/mtime/hash 任一改变)、水印配置或 `host` 变化(`wmFingerprint` 改变自动 miss)。
 - 运维接口:`GET /security/events`(最近事件)、`GET /security/watermark?code=U-XXXXXX`(由水印反查用户,需 `users` 权限)、`/status` 里的 `hd` 块(命中/未命中/合并/淘汰/过期/失效/转换次数 + 缓存文件数与字节)。
+
+### 7.7 压缩包上传 → 解压入库
+```
+前端 UploadDialog「压缩包」模式(useArchiveUpload)
+  勾选「压缩包有密码」→ PasswordDialog;浏览器先读 ZIP 中央目录(zipscan.ts)提示嵌套文件夹,可勾选「自动创建同名子相册」
+  POST /jobs/archive/init → PUT /jobs/archive/:id/chunk × N(3 路并行;断网/429/5xx 无限退避自动重连;上传期间 beforeunload 拦截关闭)
+  POST /jobs/archive/:id/complete {password} → 任务转 queued → 泳道 extract 解压(进度 /jobs/:id 每秒轮询;可「后台执行」)
+全部成功:压缩包删除 + 全局横幅(需确认)+ pgs:changed/pgs:albums 静默刷新 + 缩略图自动生成
+中途离开:残留保留 24 小时,同一压缩包再次 init 续传剩余分片,否则清扫器清除
+```
+
+### 7.8 打包分享
+```
+POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack → 任务 queued → 泳道 pack → zipwrite → shares/<id>.zip
+  GET /shares(设置页「分享」被观察时 1s/6s 轮询)→ 进度、来源详情、直链 /s/<token>/<文件名> 明文可反复复制
+  PATCH /shares/:id {expireHours} 改有效期;到期 → expireShare 删文件,记录保留为「已过期 · 已自动清除」
+  点「后台执行」→ params.background=true,完成时发全局横幅
+```
 
 ## 8. REST API(`/api/v1`)
 
@@ -786,6 +836,28 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/security/events` | status | `limit`(≤300,默认 100) | `{events[]}`:内存中最近的安全事件(`hd_denied / hd_rate_limited / hd_scan_detected / hd_blocked / hd_abuse_blocked`),落盘在 `DATA_DIR/logs/security.log` |
 | GET `/security/watermark` | users | `code=U-XXXXXX` | `{matches:[{id,username,role}]}`:由水印里的动态标识反查用户(遍历全部用户计算 HMAC) |
 
+### 8.12 压缩包 / 打包分享 / 横幅(定义在 `server/api/jobs.ts`,流程见 §6.16 / §7.7 / §7.8)
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| POST `/jobs/archive/init` | upload | `{filename(.zip), size, lastModified?, album?, storage?, autoSub?, duplicate?}` | 创建或续传压缩包上传:返回 `{jobId, chunkSize, total, size, received[], resumed}`;目标只读/不可见 → 403/404,`autoSub` 需 `album.manage` |
+| GET `/jobs/archive/:id` | upload | — | 已收分片(断点续传) |
+| PUT `/jobs/archive/:id/chunk` | upload | query `index`;body 原始二进制 | 上传一个分片(并行/乱序/幂等,长度须等于应有大小) |
+| POST `/jobs/archive/:id/complete` | upload | `{password?, album?, autoSub?, duplicate?}` | 分片齐全后入队解压;缺片 409 `chunks_missing` |
+| GET `/jobs` | user | — | 我的进行中任务 + 最近 5 分钟内结束的任务(全局托盘用) |
+| GET `/jobs/:id` | user | — | 任务详情与实时进度(所有者或管理员) |
+| POST `/jobs/:id/background` | user | — | 标记「后台执行」 |
+| POST `/jobs/:id/retry` | user | — | 重试解压(压缩包仍保留时) |
+| DELETE `/jobs/:id` | user | — | 取消上传 / 中止解压 / 删除记录与残留 / 删除打包 |
+| POST `/jobs/pack` | share | `{ids[]\|album, includeSub?, password?, expireHours?(缺省 24;null=永久)}` | 创建打包任务 |
+| GET `/shares` | share | `all=0`(管理员默认看全部) | 分享列表(含实时进度、来源详情、直链) |
+| PATCH `/shares/:id` | share | `{expireHours}` | 修改有效期(从现在起算;null=永久) |
+| DELETE `/shares/:id` | share | — | 删除压缩包与记录 |
+| GET `/banners` | user | — | 我的未确认横幅 |
+| POST `/banners/:id/ack` | user | — | 确认(之后才消失) |
+
+直链:`GET /s/<token>/<文件名>.zip`(公开,免登录,支持 HEAD / Range)。
+
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP 在高清预览中保留多帧动画,GIF 仅取首帧;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
@@ -821,6 +893,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `EXIF_READ_BYTES` | 1048576 | EXIF 只读文件头字节数(读不到再放大到 8MB) |
 | `MAX_UPLOAD_MB` | 2048 | 单文件上限,0=不限(分片上传按整文件大小校验) |
 | `UPLOAD_CHUNK_MB` | 50 | 大文件分片上传的分片大小(MB,0~512):大于该值的文件由网页端/CLI 自动分片上传,每片单独一个请求,应对 Cloudflare 橙/黄云(免费版单请求体 ≤100MB)——站点套 CDN 时必须保持 <100;0=关闭分片 |
+| `ARCHIVE_MAX_MB` | 20480 | 压缩包上传(「压缩包」模式)的体积上限(MB),0 = 不限;压缩包恒走分片上传,解压出的单个文件仍受 `MAX_UPLOAD_MB` 限制 |
 | `MIN_FREE_DISK_MB` | 1024 | 上传前要求的最小剩余磁盘,0=不检查 |
 | `CORRUPT_AUTO_PURGE_HOURS` | 5 | 疑似损坏文件在停止上传满该小时数后自动清理(排除 `[LIMIT]`/`[INTERRUPTED]`),0=关闭 |
 | `JSON_BODY_MAX_KB` | 1024 | JSON 请求体上限 |
@@ -881,6 +954,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 非标容器(需 moov 规范化)处理 | ≤128MB 优先 FFmpeg 重封装(失败回退 patched),>128MB 只做 moov 原地规范化(patched,零拷贝);moov >32MB 不处理;修补后 moov 内存缓冲总预算 64MB | `media/faststart.ts` | — |
 | 在线播放开放式 Range 窗口 | 起播 `max(4MiB, moovEnd+512KiB)`(moovEnd 未知 16MiB);Seek 4MiB;文件读取流水位 64KB | `media/mp4.ts`、`files.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
+| 压缩包/打包常量 | 断点续传保留 24 小时;同时未完成上传 单用户 ≤4/全站 ≤40;解压/打包各一条串行泳道;进度 2 秒节流落库;清扫周期 1 分钟;打包有效期最长 87600 小时(10 年)或永久;单次打包 ≤200000 文件;压缩包条目 ≤100000;直链令牌 24 字节随机 | `archive/*` | — |
 | 直链下载 | 超时 120s、最多 5 次重定向 | `media/fetch-url.ts` | — |
 | 镜像环境 | `HOME=/home/node`、`XDG_CACHE_HOME=/tmp/.cache`(入口脚本与 `config.ts` 自动回退到 `$DATA_DIR/cache` 或 `/tmp/.cache-<uid>`)、`UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | 非 root 字体缓存、libuv 线程池与内存碎片 |
 
@@ -948,6 +1022,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
+| 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
+| 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
+| 改全局横幅 / 后台任务托盘 | `components/TaskCenter.tsx` + `archive/jobs.ts#addBanner`;横幅存库(`pgs_banners`),仅 `POST /banners/:id/ack` 才消失 |
 | 改大文件分片上传(分片大小/重试/续传/清理) | 服务端 `media/chunks.ts` + `api/media.ts#/media/upload/*` + `UPLOAD_CHUNK_MB`(`config.ts`);浏览器端 `components/UploadDialog.tsx#sendChunked`(阈值来自 `/auth/me` 的 `features.uploadChunkMb`);CLI `cli/pgs.mjs#uploadChunked`;临时目录清理 `ready.ts#cleanTmp` |
 | 改删除行为 / 黑名单(含文件夹条目) / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab`、`components/AlbumActions.tsx`(删除确认文案)、`server/albums.ts#deleteAlbum` |
 | 改水印浓淡 | `.env` 的 `HD_WM_OPACITY`(默认 8);合成逻辑在 `server/hd/watermark.ts` |

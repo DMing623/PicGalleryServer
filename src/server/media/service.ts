@@ -311,7 +311,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>, us
 }
 
 /** 只保留当前用户看得见的媒体 id(具备 browse.private 时仅过滤掉不存在的) */
-async function filterVisibleIds(ids: string[], user: AuthUser | null): Promise<string[]> {
+export async function filterVisibleIds(ids: string[], user: AuthUser | null): Promise<string[]> {
   const out: string[] = [];
   const priv = can(user, "browse.private");
   const allowed = priv ? null : (await visibleIds(null)).allowed;

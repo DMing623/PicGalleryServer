@@ -30,6 +30,7 @@ export const ACTOR_DEFS: Record<Actor, { label: string; brief: string }> = {
 export type Perm =
   | "browse.private"
   | "original"
+  | "share"
   | "upload"
   | "media.edit"
   | "media.delete"
@@ -91,6 +92,15 @@ export const PERM_DEFS: PermDef[] = [
     min: "manager",
     visitorAllowed: true,
     risk: "授予游客等于原文件保护失效",
+  },
+  {
+    id: "share",
+    group: "browse",
+    label: "打包分享",
+    summary: "把相册或所选文件打包成压缩包,生成可设过期时间的直链",
+    detail: "包含:相册/多选文件的「压缩包」打包(只打包不压缩,可设密码,可后台执行)、设置页「分享」(查看进度、复制直链、修改过期时间、删除)。直链持有者无需登录即可下载,等同于分发原文件;只会打包该用户自己可见的相册与文件。",
+    min: "manager",
+    risk: "直链对持有者免登录开放,等于分发原文件",
   },
   {
     id: "upload",

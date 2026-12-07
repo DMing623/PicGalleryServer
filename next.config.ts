@@ -12,7 +12,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   // 原生/大体积依赖不参与打包
-  serverExternalPackages: ["sharp", "exifr", "heic-convert", "busboy", "@aws-sdk/client-s3"],
+  serverExternalPackages: ["sharp", "exifr", "heic-convert", "busboy", "@aws-sdk/client-s3", "@zip.js/zip.js"],
   poweredByHeader: false,
   experimental: { staleTimes: { dynamic: 300, static: 300 } },
   // 开发模式下允许局域网 / 本机回环地址访问 dev 资源(否则 Next 会拦截跨源请求,
@@ -31,6 +31,8 @@ const nextConfig: NextConfig = {
       { source: "/api/v1/media/:id/hd-token", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
       // 文件直链:不把带 key 的 URL 通过 Referer 泄给第三方(issue §1.5)
       { source: "/f/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, noimageindex" }] },
+      // 打包分享直链:不进搜索引擎、不泄露 Referer、任何缓存层都不得保存
+      { source: "/s/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Cache-Control", value: "private, no-store" }] },
       // 派生图/原文件接口:禁止搜索引擎索引(issue §11.5)
       { source: "/api/v1/media/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, noimageindex" }] },
     ];

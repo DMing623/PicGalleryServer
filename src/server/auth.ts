@@ -158,7 +158,7 @@ export function invalidateUserCache() {
   basicCache.clear();
 }
 
-async function loadUser(id: string): Promise<AuthUser | null> {
+export async function loadUser(id: string): Promise<AuthUser | null> {
   const hit = userCache.get(id);
   if (hit && Date.now() - hit.at < 15_000) return hit.user;
   const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);

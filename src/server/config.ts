@@ -167,6 +167,8 @@ export const config = {
   maxUploadMb: int("MAX_UPLOAD_MB", 2048, 0, 1024 * 100),
   /** 大文件分片上传的分片大小(MB):应对 Cloudflare 橙/黄云单次请求体 100MB 限制;大于该值的文件由浏览器分片上传,0 = 关闭分片 */
   uploadChunkMb: int("UPLOAD_CHUNK_MB", 50, 0, 512),
+  /** 压缩包上传(网页「压缩包」模式)的体积上限(MB),0 = 不限。压缩包恒走分片上传,单个文件仍受 MAX_UPLOAD_MB 限制 */
+  archiveMaxMb: int("ARCHIVE_MAX_MB", 20480, 0, 1024 * 1024),
   /** 上传前要求的最小剩余磁盘(MB),0 = 不检查 */
   minFreeDiskMb: int("MIN_FREE_DISK_MB", 1024, 0, 1024 * 1024),
   /** JSON 请求体上限(KB) */
@@ -292,4 +294,8 @@ export const dirs = {
   /** Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存目录写权限) */
   fontCache: path.join(config.dataDir, "cache", "fontconfig"),
   logs: path.join(config.dataDir, "logs"),
+  /** 压缩包上传会话(分片 + 压缩包本体,断点续传保留 24 小时;启动时不清理,与 tmp/ 区分) */
+  jobs: path.join(config.dataDir, "jobs"),
+  /** 打包分享产物(.zip),按过期时间自动清除 */
+  shares: path.join(config.dataDir, "shares"),
 };

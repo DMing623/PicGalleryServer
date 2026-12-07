@@ -7,6 +7,7 @@ import { duration } from "@/lib/format";
 import AlbumPickerDialog from "./AlbumPickerDialog";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
+import PackDialog from "./PackDialog";
 import SelectionBall from "./SelectionBall";
 import Viewer from "./Viewer";
 
@@ -236,7 +237,9 @@ export default function Gallery({ album, active = true }: { album?: string; acti
   /* ---------- 多选 / 移动 / 删除(仅具体相册内;移动需 media.edit,删除需 media.delete) ---------- */
   const canMove = can("media.edit");
   const canDelete = can("media.delete");
-  const selectable = !!album && (canMove || canDelete);
+  const canShare = can("share");
+  const selectable = !!album && (canMove || canDelete || canShare);
+  const [packing, setPacking] = useState(false);
   /** 挂载相册(dir_ 开头,含自动生成的子目录相册):删除只会进黑名单,不会动服务器文件 */
   const isMounted = !!album && album.startsWith("dir_");
   const [selecting, setSelecting] = useState(false);
@@ -654,9 +657,12 @@ export default function Gallery({ album, active = true }: { album?: string; acti
           onInvert={invertSelect}
           onClear={() => setSelected(new Set())}
           onMove={canMove ? () => setMoving(true) : undefined}
+          onPack={canShare ? () => setPacking(true) : undefined}
           onDelete={canDelete ? () => void deleteSelected() : undefined}
         />
       )}
+
+      {packing && <PackDialog target={{ mode: "files", ids: [...selected] }} onClose={() => setPacking(false)} />}
 
       {moving && (
         <AlbumPickerDialog

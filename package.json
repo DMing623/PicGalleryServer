@@ -1,6 +1,6 @@
 {
   "name": "picgalleryserver",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "description": "自托管的图片与视频相册服务:嵌套相册、缩略图生成、EXIF/AI 绘图元数据解析、原文件密钥保护、多用户权限与完整 API",
@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1175.0",
+    "@zip.js/zip.js": "^2.25.1",
     "busboy": "^1.6.0",
     "dejavu-fonts-ttf": "^2.37.3",
     "dotenv": "17.3.1",

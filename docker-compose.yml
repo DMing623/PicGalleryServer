@@ -37,7 +37,7 @@ services:
       start_period: 10s
 
   app:
-    image: ghcr.io/dming623/picgalleryserver:${PGS_TAG:-1.6.2}
+    image: ghcr.io/dming623/picgalleryserver:${PGS_TAG:-1.6.3}
     restart: unless-stopped
     depends_on:
       db:
@@ -96,6 +96,7 @@ services:
       # ---- 上传 / 存储 / 扫描 ----
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}
       UPLOAD_CHUNK_MB: ${UPLOAD_CHUNK_MB:-}
+      ARCHIVE_MAX_MB: ${ARCHIVE_MAX_MB:-}
       MIN_FREE_DISK_MB: ${MIN_FREE_DISK_MB:-}
       JSON_BODY_MAX_KB: ${JSON_BODY_MAX_KB:-}
       CORRUPT_AUTO_PURGE_HOURS: ${CORRUPT_AUTO_PURGE_HOURS:-}

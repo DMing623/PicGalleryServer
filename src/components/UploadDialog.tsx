@@ -7,6 +7,7 @@ import { api, type ApiErr } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { IMAGE_EXT, VIDEO_EXT } from "@/server/media/types";
 import { useApp } from "./AppProvider";
+import { useArchiveUpload } from "./ArchiveUpload";
 
 /** 浏览器没识别出 MIME(f.type 为空)时,按服务端支持的全部扩展名兜底(与 detectKind 同源) */
 const LOCAL_EXT_RE = new RegExp(`\\.(${[...Object.keys(IMAGE_EXT), ...Object.keys(VIDEO_EXT)].join("|")})$`, "i");
@@ -265,14 +266,14 @@ function useFollowActive(list: React.RefObject<HTMLUListElement | null>, firstAc
 const LIST_CLS = "relative max-h-56 space-y-1 overflow-y-auto overscroll-contain rounded-xl pr-1 text-sm";
 
 export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: string | null; onClose: () => void }) {
-  const { me } = useApp();
+  const { me, can } = useApp();
   const router = useRouter();
   const [albums, setAlbums] = useState<AlbumLite[]>([]);
   const [album, setAlbum] = useState(defaultAlbum ?? "");
   const [storage, setStorage] = useState("local");
   const [conc, setConc] = useState(3);
   const [dupSkip, setDupSkip] = useState(true);
-  const [mode, setMode] = useState<"file" | "url">("file");
+  const [mode, setMode] = useState<"file" | "url" | "archive">("file");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [urlText, setUrlText] = useState("");
   const [urlJobs, setUrlJobs] = useState<UrlJob[]>([]);
@@ -331,6 +332,19 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   const targetName = target?.name ?? "未归类(收件箱)";
   // 只读挂载目录不允许写入,提前禁用上传按钮并给出说明,避免用户上传后才收到 403
   const readOnlyTarget = !!target?.readonly;
+  const arc = useArchiveUpload({
+    album,
+    storage,
+    dupSkip,
+    canSub: can("album.manage"),
+    blocked: readOnlyTarget,
+    onViewAlbum: () => {
+      onClose();
+      router.push(album ? `/albums/${album}` : "/");
+    },
+  });
+  /** 文件/直链上传进行中,或压缩包正在分片上传:锁定对话框(不可关闭、不可切换) */
+  const locked = running || arc.busy;
   const where = target
     ? target.kind === "mounted"
       ? `服务器目录 ${target.rootPath ?? "(挂载目录)"}${target.readonly ? "(只读)" : ""}`
@@ -506,7 +520,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
         paddingLeft: "0.5rem",
         paddingRight: "0.5rem",
       }}
-      onClick={() => !running && onClose()}
+      onClick={() => !locked && onClose()}
     >
       <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" />
       <div
@@ -557,7 +571,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
 
         <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
           <h2 className="text-lg font-semibold">上传图片 / 视频</h2>
-          <button className="btn ml-auto !py-1 text-xs" onClick={onClose} disabled={running}>
+          <button className="btn ml-auto !py-1 text-xs" onClick={onClose} disabled={locked} title={arc.busy ? "压缩包上传中,请勿退出" : undefined}>
             ✕
           </button>
         </div>
@@ -567,16 +581,23 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
           <button
             className={`btn !py-1 text-xs ${mode === "file" ? "btn-primary" : ""}`}
             onClick={() => setMode("file")}
-            disabled={running}
+            disabled={locked}
           >
             📁 本地文件
           </button>
           <button
             className={`btn !py-1 text-xs ${mode === "url" ? "btn-primary" : ""}`}
             onClick={() => setMode("url")}
-            disabled={running}
+            disabled={locked}
           >
             🔗 直链上传
+          </button>
+          <button
+            className={`btn !py-1 text-xs ${mode === "archive" ? "btn-primary" : ""}`}
+            onClick={() => setMode("archive")}
+            disabled={locked}
+          >
+            📦 压缩包
           </button>
         </div>
 
@@ -584,7 +605,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm">
               <span className="muted mb-1 block text-xs">上传到相册</span>
-              <select className="field" value={album} onChange={(e) => setAlbum(e.target.value)} disabled={running}>
+              <select className="field" value={album} onChange={(e) => setAlbum(e.target.value)} disabled={locked}>
                 <option value="">未归类(收件箱)</option>
                 {options.map(({ a, d }) => (
                   <option key={a.code} value={a.code}>
@@ -596,7 +617,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
             {!album && me?.features.s3 ? (
               <label className="text-sm">
                 <span className="muted mb-1 block text-xs">存储位置</span>
-                <select className="field" value={storage} onChange={(e) => setStorage(e.target.value)} disabled={running}>
+                <select className="field" value={storage} onChange={(e) => setStorage(e.target.value)} disabled={locked}>
                   <option value="local">本地数据目录</option>
                   <option value="s3">对象存储 S3</option>
                 </select>
@@ -604,7 +625,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
             ) : (
               <label className="text-sm">
                 <span className="muted mb-1 block text-xs">并发上传数 (1-10)</span>
-                <input className="field" type="number" min={1} max={10} value={conc} onChange={(e) => setConc(Number(e.target.value) || 1)} disabled={running} />
+                <input className="field" type="number" min={1} max={10} value={conc} onChange={(e) => setConc(Number(e.target.value) || 1)} disabled={locked} />
               </label>
             )}
           </div>
@@ -615,10 +636,12 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
             </p>
           )}
           <label className="mt-2 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={dupSkip} onChange={(e) => setDupSkip(e.target.checked)} disabled={running} /> 跳过同一相册内的重复文件(按内容哈希)
+            <input type="checkbox" checked={dupSkip} onChange={(e) => setDupSkip(e.target.checked)} disabled={locked} /> 跳过同一相册内的重复文件(按内容哈希)
           </label>
 
-          {mode === "file" ? (
+          {mode === "archive" ? (
+            arc.body
+          ) : mode === "file" ? (
             <>
               <div
                 className={`mt-3 rounded-2xl border-2 border-dashed border-line p-5 text-center text-sm transition ${running ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[var(--accent)]"}`}
@@ -672,7 +695,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 placeholder={"一行一个图片/视频直链,例如:\nimages-assets.nasa.gov/image/carina_nebula/carina_nebula~orig.png\nhttps://example.com/video.mp4"}
                 value={urlText}
                 onChange={(e) => setUrlText(e.target.value)}
-                disabled={running}
+                disabled={locked}
               />
               <p className="muted mt-1 text-xs">
                 支持图片与视频直链,可省略 https://;一轮最多 {URL_ROUND_MAX} 条(超出部分留在框里下一轮继续)。服务器会下载后按上面的相册/存储设置入库;失败的链接会自动回填到框里,可修改后「继续上传」。
@@ -700,6 +723,13 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line/60 px-5 py-3" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
+          {mode === "archive" ? (
+            <>
+              <span className="muted text-xs">{arc.busy ? "上传中,请勿退出本页" : "支持 .zip(含加密 ZIP、ZIP64)"}</span>
+              {arc.footer}
+            </>
+          ) : (
+            <>
           <span className="muted text-xs">
             {mode === "file"
               ? jobs.length
@@ -720,6 +750,8 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
             <button className="btn btn-primary" onClick={startUrls} disabled={running || !urls.length || readOnlyTarget}>
               {running ? "下载中…" : `${urlContinue ? "继续上传" : "开始入库"}${urls.length ? ` (${urls.length})` : ""}`}
             </button>
+          )}
+            </>
           )}
         </div>
       </div>

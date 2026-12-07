@@ -22,6 +22,7 @@ export default function SelectionBall({
   onInvert,
   onClear,
   onMove,
+  onPack,
   onDelete,
 }: {
   selecting: boolean;
@@ -33,6 +34,8 @@ export default function SelectionBall({
   onClear: () => void;
   /** 不传 = 没有移动权限,不显示移动球 */
   onMove?: () => void;
+  /** 不传 = 没有打包分享权限,不显示压缩包球 */
+  onPack?: () => void;
   /** 不传 = 没有删除权限,不显示垃圾桶球 */
   onDelete?: () => void;
 }) {
@@ -100,6 +103,24 @@ export default function SelectionBall({
               <svg {...svg}>
                 <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" />
                 <path d="M10 13h6m0 0l-2.5-2.5M16 13l-2.5 2.5" />
+              </svg>
+            ),
+          },
+        ]
+      : []),
+    ...(onPack
+      ? [
+          {
+            key: "pack",
+            label: count ? `压缩包 (${count})` : "压缩包",
+            onClick: onPack,
+            disabled: busy || count === 0,
+            primary: true,
+            icon: (
+              <svg {...svg}>
+                <path d="M5 4h14a1 1 0 011 1v15a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                <path d="M12 4v3m0 2v2m0 2v2" />
+                <rect x="10" y="15" width="4" height="4" rx="1" />
               </svg>
             ),
           },

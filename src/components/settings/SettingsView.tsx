@@ -8,6 +8,7 @@ import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AppearanceTab from "./AppearanceTab";
 import NoticeTab from "./NoticeTab";
 import PermissionsTab from "./PermissionsTab";
+import ShareTab from "./ShareTab";
 import SystemTab from "./SystemTab";
 
 export default function SettingsView({ active: pageActive = true }: { active?: boolean }) {
@@ -15,6 +16,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const tabs = [
     { id: "appearance", label: "外观与启动页", ok: can("settings") },
     { id: "albums", label: "相册管理", ok: can("album.manage") },
+    { id: "share", label: "分享", ok: can("share") },
     { id: "notices", label: "通知发布", ok: can("notice.publish") },
     { id: "blocklist", label: "删除黑名单", ok: can("media.delete") },
     { id: "keys", label: "原文件下载密钥", ok: can("keys") },
@@ -71,6 +73,11 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
         {(active === "albums" || visited.albums) && (
           <div hidden={active !== "albums"} className="min-w-0">
             <AlbumManager active={pageActive && active === "albums"} />
+          </div>
+        )}
+        {(active === "share" || visited.share) && (
+          <div hidden={active !== "share"} className="min-w-0">
+            <ShareTab active={pageActive && active === "share"} />
           </div>
         )}
         {(active === "notices" || visited.notices) && (

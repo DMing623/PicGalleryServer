@@ -6,6 +6,7 @@ import { Fragment, memo, Suspense, useCallback, useEffect, useRef, useState, typ
 import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
+import PackDialog from "./PackDialog";
 import { navigateApp, useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 import Gallery from "./Gallery";
@@ -230,6 +231,8 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const [err, setErr] = useState("");
   const [viewMode, setViewMode] = useAlbumViewMode();
   const showManage = can("album.manage");
+  const canShare = can("share");
+  const [packOpen, setPackOpen] = useState(false);
   const headRef = useRef<HTMLDivElement>(null);
   const pinned = useScrolledPast(headRef, !!code && code !== "_unsorted" && !!detail);
 
@@ -370,9 +373,19 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         <AlbumTitleRow
           detail={detail}
           showManage={showManage}
-          actions={<AlbumActions album={detail} onChanged={load} onDeleted={() => navigateApp(detail.parent ? `/albums/${detail.parent}` : "/albums")} />}
+          actions={
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {canShare && (
+                <button className="btn !py-1 text-xs" title="打包该相册(只打包不压缩,可设密码与有效期)" aria-label="打包相册" onClick={() => setPackOpen(true)}>
+                  🗜️ 压缩包
+                </button>
+              )}
+              <AlbumActions album={detail} onChanged={load} onDeleted={() => navigateApp(detail.parent ? `/albums/${detail.parent}` : "/albums")} />
+            </div>
+          }
         />
         {detail.rootPath && <p className="muted mt-1 break-all text-xs">📂 {detail.rootPath}</p>}
+        {packOpen && <PackDialog target={{ mode: "album", code: detail.code, name: detail.name, hasChildren: detail.children.length > 0 }} onClose={() => setPackOpen(false)} />}
         {detail.description && <p className="mt-2 break-all text-sm">{detail.description}</p>}
       </div>
 

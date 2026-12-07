@@ -175,3 +175,12 @@ node scripts/test-unit.mjs        # 纯逻辑单测
 - HEIC 未提供素材(需要真实 HEIC 文件),如需覆盖请自行放入 `SAMPLES_DIR/synth/` 并在 `test-e2e.mjs` 里追加;基准侧把真实 `.heic` 放进 `bench` 的 `--real` / `REAL_DIR` 目录即可纳入。
 - **HD 水印成品缓存是异步落盘的**:服务端先响应、后写盘(`putCachedWm` 为 fire-and-forget)。测试脚本对「磁盘成品数量」的断言统一采用收敛后计数;若在负载较高的机器上出现「伪造 Host 不会产生新的成品文件」「登录用户请求没有写入新成品」失败,先确认是计数竞态(基线取早、漏等刚落盘的成品)而非产品缺陷——2026-11-25 的 `RUN_AS=12345` 实测即属此类,已由 `stableCount()` 修复。
 - 容器相关脚本(`test-docker.sh` / `bench-docker.sh` / `test-compose.sh`)已在 **InstaBox 的真实发布镜像**上实跑通过(2026-11-24 v1.4.3;2026-11-25 v1.4.4 多轮:`RUN_AS=1000` / `RUN_AS=12345` / `MEM_LIMIT=1g CPUS=1`,E2E 393、CLI 85、HD 73、media 38 均 0 失败);本地开发环境无 Docker 时仍只能做 `bash -n` 语法检查。
+
+## 压缩包上传 / 打包分享冒烟(`scripts/test-archive.mjs`)
+
+对一个已运行的 **SQLite 模式**服务做端到端验证(分片上传、自动建子相册、同名不覆盖 / 哈希相同才跳过、加密压缩包、断点续传命中、全局横幅确认、打包直链 / Range / `unzip -t`、有效期修改与过期清除)。需要系统 `zip` / `unzip` 命令:
+
+```bash
+DB_DRIVER=sqlite DATA_DIR=/tmp/pgs-data UPLOAD_CHUNK_MB=1 ADMIN_USER=admin ADMIN_PASSWORD=... npm start &
+BASE=http://127.0.0.1:3000 ADMIN_USER=admin ADMIN_PASSWORD=... DATA_DIR=/tmp/pgs-data node scripts/test-archive.mjs
+```

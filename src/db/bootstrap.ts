@@ -127,6 +127,46 @@ CREATE TABLE IF NOT EXISTS "pgs_notice_reads" (
   "read_at" timestamp with time zone DEFAULT now() NOT NULL,
   CONSTRAINT "pgs_notice_reads_pk" PRIMARY KEY("user_id","notice_id")
 );
+CREATE TABLE IF NOT EXISTS "pgs_jobs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "kind" text NOT NULL,
+  "owner_id" text NOT NULL,
+  "owner_name" text DEFAULT '' NOT NULL,
+  "status" text DEFAULT 'queued' NOT NULL,
+  "title" text DEFAULT '' NOT NULL,
+  "stage" text DEFAULT '' NOT NULL,
+  "total_files" integer DEFAULT 0 NOT NULL,
+  "done_files" integer DEFAULT 0 NOT NULL,
+  "total_bytes" bigint DEFAULT 0 NOT NULL,
+  "done_bytes" bigint DEFAULT 0 NOT NULL,
+  "stats" jsonb,
+  "params" jsonb,
+  "detail" jsonb,
+  "error" text,
+  "fingerprint" text,
+  "token" text,
+  "file_name" text,
+  "file_size" bigint DEFAULT 0 NOT NULL,
+  "downloads" integer DEFAULT 0 NOT NULL,
+  "last_download_at" timestamp with time zone,
+  "expires_at" timestamp with time zone,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "finished_at" timestamp with time zone,
+  "cleared_at" timestamp with time zone,
+  CONSTRAINT "pgs_jobs_token_unique" UNIQUE("token")
+);
+CREATE TABLE IF NOT EXISTS "pgs_banners" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "kind" text DEFAULT 'success' NOT NULL,
+  "title" text NOT NULL,
+  "body" text DEFAULT '' NOT NULL,
+  "link" text,
+  "job_id" text,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "acked_at" timestamp with time zone
+);
 -- 老库升级:补齐新增字段(幂等)
 ALTER TABLE "pgs_users" ADD COLUMN IF NOT EXISTS "token_version" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "readonly" boolean DEFAULT false NOT NULL;
@@ -149,6 +189,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "pgs_blocklist_key_uq" ON "pgs_blocklist" USIN
 CREATE INDEX IF NOT EXISTS "pgs_blocklist_album_idx" ON "pgs_blocklist" USING btree ("album_id");
 CREATE INDEX IF NOT EXISTS "pgs_notices_created_idx" ON "pgs_notices" USING btree ("created_at");
 CREATE INDEX IF NOT EXISTS "pgs_notice_reads_user_idx" ON "pgs_notice_reads" USING btree ("user_id");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_owner_idx" ON "pgs_jobs" USING btree ("owner_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_status_idx" ON "pgs_jobs" USING btree ("status");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_fp_idx" ON "pgs_jobs" USING btree ("fingerprint");
+CREATE INDEX IF NOT EXISTS "pgs_banners_user_idx" ON "pgs_banners" USING btree ("user_id","created_at");
 `;
 
 /**
@@ -275,6 +319,45 @@ CREATE TABLE IF NOT EXISTS "pgs_notice_reads" (
   "read_at" text NOT NULL,
   PRIMARY KEY("user_id","notice_id")
 );
+CREATE TABLE IF NOT EXISTS "pgs_jobs" (
+  "id" text PRIMARY KEY NOT NULL,
+  "kind" text NOT NULL,
+  "owner_id" text NOT NULL,
+  "owner_name" text DEFAULT '' NOT NULL,
+  "status" text DEFAULT 'queued' NOT NULL,
+  "title" text DEFAULT '' NOT NULL,
+  "stage" text DEFAULT '' NOT NULL,
+  "total_files" integer DEFAULT 0 NOT NULL,
+  "done_files" integer DEFAULT 0 NOT NULL,
+  "total_bytes" integer DEFAULT 0 NOT NULL,
+  "done_bytes" integer DEFAULT 0 NOT NULL,
+  "stats" text,
+  "params" text,
+  "detail" text,
+  "error" text,
+  "fingerprint" text,
+  "token" text UNIQUE,
+  "file_name" text,
+  "file_size" integer DEFAULT 0 NOT NULL,
+  "downloads" integer DEFAULT 0 NOT NULL,
+  "last_download_at" text,
+  "expires_at" text,
+  "created_at" text NOT NULL,
+  "updated_at" text NOT NULL,
+  "finished_at" text,
+  "cleared_at" text
+);
+CREATE TABLE IF NOT EXISTS "pgs_banners" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "kind" text DEFAULT 'success' NOT NULL,
+  "title" text NOT NULL,
+  "body" text DEFAULT '' NOT NULL,
+  "link" text,
+  "job_id" text,
+  "created_at" text NOT NULL,
+  "acked_at" text
+);
 CREATE INDEX IF NOT EXISTS "pgs_albums_parent_idx" ON "pgs_albums" ("parent_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "pgs_albums_root_uq" ON "pgs_albums" ("root_path");
 CREATE INDEX IF NOT EXISTS "pgs_media_sort_idx" ON "pgs_media" ("sort_at","id");
@@ -287,6 +370,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS "pgs_blocklist_key_uq" ON "pgs_blocklist" ("st
 CREATE INDEX IF NOT EXISTS "pgs_blocklist_album_idx" ON "pgs_blocklist" ("album_id");
 CREATE INDEX IF NOT EXISTS "pgs_notices_created_idx" ON "pgs_notices" ("created_at");
 CREATE INDEX IF NOT EXISTS "pgs_notice_reads_user_idx" ON "pgs_notice_reads" ("user_id");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_owner_idx" ON "pgs_jobs" ("owner_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_status_idx" ON "pgs_jobs" ("status");
+CREATE INDEX IF NOT EXISTS "pgs_jobs_fp_idx" ON "pgs_jobs" ("fingerprint");
+CREATE INDEX IF NOT EXISTS "pgs_banners_user_idx" ON "pgs_banners" ("user_id","created_at");
 `;
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */

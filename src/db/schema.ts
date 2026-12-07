@@ -192,3 +192,72 @@ export const noticeReads = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.noticeId] }), index("pgs_notice_reads_user_idx").on(t.userId)],
 );
 
+
+/**
+ * 后台任务(压缩包上传/解压 kind=extract、相册/文件打包分享 kind=pack),见 server/archive/*。
+ * status: uploading(分片上传中) | assembling | queued | running | done | failed | canceled | expired(打包文件已按期清除)
+ * 进度的实时值在进程内存(jobs.ts#live),这里每 ~2 秒落库一次,重启后用于恢复展示。
+ */
+export const jobs = pgTable(
+  "pgs_jobs",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    ownerId: text("owner_id").notNull(),
+    ownerName: text("owner_name").notNull().default(""),
+    status: text("status").notNull().default("queued"),
+    title: text("title").notNull().default(""),
+    /** 当前阶段 / 正在处理的文件名(人读) */
+    stage: text("stage").notNull().default(""),
+    totalFiles: integer("total_files").notNull().default(0),
+    doneFiles: integer("done_files").notNull().default(0),
+    totalBytes: bigint("total_bytes", { mode: "number" }).notNull().default(0),
+    doneBytes: bigint("done_bytes", { mode: "number" }).notNull().default(0),
+    /** 计数与结果:created/duplicate/skipped/failed/albums/missing/errors[] … */
+    stats: jsonb("stats"),
+    /** 任务参数(目标相册、是否建子相册、过期策略、被加密保存的密码、后台标记等) */
+    params: jsonb("params"),
+    /** 打包任务的来源详情(相册/文件夹树、数量与体积),设置页「分享」展示 */
+    detail: jsonb("detail"),
+    error: text("error"),
+    /** 压缩包上传的断点续传指纹(用户 + 文件名 + 大小 + 修改时间) */
+    fingerprint: text("fingerprint"),
+    /** 打包产物下载令牌(直链 /s/<token>/<文件名>),未完成/已清除为空 */
+    token: text("token").unique(),
+    /** 打包产物文件名(下载时的 Content-Disposition) */
+    fileName: text("file_name"),
+    fileSize: bigint("file_size", { mode: "number" }).notNull().default(0),
+    downloads: integer("downloads").notNull().default(0),
+    lastDownloadAt: timestamp("last_download_at", { withTimezone: true }),
+    /** 打包产物过期时间,null = 永久 */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    /** 压缩包残留 / 打包产物被清除的时间(自动或手动) */
+    clearedAt: timestamp("cleared_at", { withTimezone: true }),
+  },
+  (t) => [index("pgs_jobs_owner_idx").on(t.ownerId, t.createdAt), index("pgs_jobs_status_idx").on(t.status), index("pgs_jobs_fp_idx").on(t.fingerprint)],
+);
+
+/**
+ * 全局横幅(需用户点击「确认」才消失,刷新页面 / 重新登录都不会丢):压缩包解压完成、后台打包完成等。
+ * 按用户隔离;acked_at 非空 = 已确认。
+ */
+export const banners = pgTable(
+  "pgs_banners",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** success | error | info */
+    kind: text("kind").notNull().default("success"),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    /** 站内跳转链接(可选) */
+    link: text("link"),
+    jobId: text("job_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    ackedAt: timestamp("acked_at", { withTimezone: true }),
+  },
+  (t) => [index("pgs_banners_user_idx").on(t.userId, t.createdAt)],
+);

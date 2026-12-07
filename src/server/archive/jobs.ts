@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { banners, jobs } from "@/db/schema";
+import type { AuthUser } from "../auth";
+import { config, dirs } from "../config";
+
+/**
+ * 后台任务公共设施:任务表读写、进程内实时进度、串行泳道、密码加密保存、全局横幅、任务日志。
+ * 任务种类:extract(压缩包上传 + 解压入库)、pack(相册/文件打包分享)。
+ */
+
+export type JobRow = typeof jobs.$inferSelect;
+export type JobKind = "extract" | "pack";
+export type JobStatus = "uploading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
+
+export interface JobStats {
+  created?: number;
+  duplicate?: number;
+  skipped?: number;
+  failed?: number;
+  albums?: number;
+  missing?: number;
+  /** 压缩包是否仍保留在服务器(部分失败时保留 24 小时供重试) */
+  archiveRetained?: boolean;
+  errors?: Array<{ name: string; error: string }>;
+}
+
+interface Live {
+  stage?: string;
+  doneFiles?: number;
+  totalFiles?: number;
+  doneBytes?: number;
+  totalBytes?: number;
+  stats?: JobStats;
+  dirty: boolean;
+}
+
+interface Registry {
+  live: Map<string, Live>;
+  aborts: Map<string, AbortController>;
+  flushTimer: NodeJS.Timeout | null;
+  lanes: Map<string, Promise<unknown>>;
+}
+
+const g = globalThis as typeof globalThis & { __pgsJobs?: Registry };
+const reg: Registry = (g.__pgsJobs ??= { live: new Map(), aborts: new Map(), flushTimer: null, lanes: new Map() });
+
+export const DAY_MS = 24 * 3600_000;
+
+export const newJobId = () => randomBytes(12).toString("hex");
+export const isJobId = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{24}$/.test(v);
+
+/* ---------- 任务表 ---------- */
+
+export async function getJob(id: string): Promise<JobRow | null> {
+  const [row] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
+  return row ?? null;
+}
+
+export async function patchJob(id: string, patch: Partial<typeof jobs.$inferInsert>): Promise<void> {
+  await db.update(jobs).set({ ...patch, updatedAt: new Date() }).where(eq(jobs.id, id));
+}
+
+export async function insertJob(values: typeof jobs.$inferInsert): Promise<void> {
+  await db.insert(jobs).values(values);
+}
+
+export async function deleteJobRow(id: string): Promise<void> {
+  reg.live.delete(id);
+  await db.delete(jobs).where(eq(jobs.id, id));
+}
+
+/** 任务所属者或管理员才能操作 */
+export function mayTouch(row: JobRow, user: AuthUser): boolean {
+  return row.ownerId === user.id || user.role === "admin";
+}
+
+export function paramsOf(row: JobRow): Record<string, unknown> {
+  return (row.params && typeof row.params === "object" ? row.params : {}) as Record<string, unknown>;
+}
+
+export async function patchParams(row: JobRow, patch: Record<string, unknown>): Promise<void> {
+  await patchJob(row.id, { params: { ...paramsOf(row), ...patch } });
+}
+
+/* ---------- 实时进度(内存)+ 节流落库 ---------- */
+
+export function progress(id: string, p: Omit<Live, "dirty">): void {
+  const cur = reg.live.get(id) ?? { dirty: false };
+  Object.assign(cur, p, { dirty: true });
+  reg.live.set(id, cur);
+  if (!reg.flushTimer) {
+    reg.flushTimer = setInterval(() => void flushLive().catch(() => undefined), 2000);
+    reg.flushTimer.unref?.();
+  }
+}
+
+async function flushLive(): Promise<void> {
+  for (const [id, l] of reg.live) {
+    if (!l.dirty) continue;
+    l.dirty = false;
+    await db
+      .update(jobs)
+      .set({
+        stage: l.stage ?? "",
+        ...(l.doneFiles !== undefined ? { doneFiles: l.doneFiles } : {}),
+        ...(l.totalFiles !== undefined ? { totalFiles: l.totalFiles } : {}),
+        ...(l.doneBytes !== undefined ? { doneBytes: l.doneBytes } : {}),
+        ...(l.totalBytes !== undefined ? { totalBytes: l.totalBytes } : {}),
+        ...(l.stats ? { stats: l.stats } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(jobs.id, id))
+      .catch(() => undefined);
+  }
+}
+
+/** 任务结束:丢弃实时状态(之后以数据库为准) */
+export function dropLive(id: string): void {
+  reg.live.delete(id);
+  reg.aborts.delete(id);
+}
+
+/** 把进程内的实时进度叠加到数据库行上 */
+export function overlay(row: JobRow): JobRow {
+  const l = reg.live.get(row.id);
+  if (!l || (row.status !== "running" && row.status !== "queued")) return row;
+  return {
+    ...row,
+    stage: l.stage ?? row.stage,
+    doneFiles: l.doneFiles ?? row.doneFiles,
+    totalFiles: l.totalFiles ?? row.totalFiles,
+    doneBytes: l.doneBytes ?? row.doneBytes,
+    totalBytes: l.totalBytes ?? row.totalBytes,
+    stats: (l.stats ?? row.stats) as typeof row.stats,
+  };
+}
+
+export function abortOf(id: string): AbortController {
+  let c = reg.aborts.get(id);
+  if (!c) {
+    c = new AbortController();
+    reg.aborts.set(id, c);
+  }
+  return c;
+}
+
+export function abortJob(id: string): boolean {
+  const c = reg.aborts.get(id);
+  if (!c) return false;
+  c.abort();
+  return true;
+}
+
+export const isRunningHere = (id: string) => reg.aborts.has(id);
+
+/** 串行泳道:同一泳道里的任务一个接一个执行(解压 / 打包各一条,避免 CPU 与磁盘被同时打满) */
+export function inLane(name: string, fn: () => Promise<void>): void {
+  const prev = reg.lanes.get(name) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(fn);
+  reg.lanes.set(name, next);
+  void next.catch(() => undefined).finally(() => {
+    if (reg.lanes.get(name) === next) reg.lanes.delete(name);
+  });
+}
+
+/* ---------- 密码:加密后保存(重启可继续),不在任何接口返回 ---------- */
+
+function sealKey(): Buffer {
+  return createHash("sha256").update(`pgs-job-seal\0${config.sessionSecret}`).digest();
+}
+
+export function sealSecret(plain: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", sealKey(), iv);
+  const ct = Buffer.concat([c.update(plain, "utf8"), c.final()]);
+  return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), ct.toString("base64url")].join(".");
+}
+
+export function openSecret(sealed: unknown): string | null {
+  if (typeof sealed !== "string") return null;
+  const [v, iv, tag, ct] = sealed.split(".");
+  if (v !== "v1" || !iv || !tag || !ct) return null;
+  try {
+    const d = createDecipheriv("aes-256-gcm", sealKey(), Buffer.from(iv, "base64url"));
+    d.setAuthTag(Buffer.from(tag, "base64url"));
+    return Buffer.concat([d.update(Buffer.from(ct, "base64url")), d.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** 密码校验:1~128 个字符,不含控制字符 */
+export function cleanPassword(v: unknown): string | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v !== "string" || v.length > 128 || /[\u0000-\u001f\u007f]/.test(v)) return "";
+  return v;
+}
+
+/* ---------- 全局横幅 ---------- */
+
+export async function addBanner(b: { userId: string; kind: "success" | "error" | "info"; title: string; body?: string; link?: string | null; jobId?: string }): Promise<void> {
+  await db.insert(banners).values({ id: randomBytes(10).toString("hex"), userId: b.userId, kind: b.kind, title: b.title.slice(0, 200), body: (b.body ?? "").slice(0, 2000), link: b.link ?? null, jobId: b.jobId ?? null });
+}
+
+export async function listBanners(userId: string) {
+  return db.select().from(banners).where(and(eq(banners.userId, userId), isNull(banners.ackedAt))).orderBy(desc(banners.createdAt)).limit(50);
+}
+
+export async function ackBanner(userId: string, id: string): Promise<boolean> {
+  const rows = await db.select({ id: banners.id }).from(banners).where(and(eq(banners.id, id), eq(banners.userId, userId))).limit(1);
+  if (!rows.length) return false;
+  await db.update(banners).set({ ackedAt: new Date() }).where(eq(banners.id, id));
+  return true;
+}
+
+/* ---------- 任务日志(logs/jobs.log,JSON Lines,>5MB 轮转一次) ---------- */
+
+export async function jobLog(event: string, data: Record<string, unknown>): Promise<void> {
+  try {
+    const file = path.join(dirs.logs, "jobs.log");
+    const st = await fs.stat(file).catch(() => null);
+    if (st && st.size > 5 * 1024 * 1024) await fs.rename(file, `${file}.1`).catch(() => undefined);
+    await fs.mkdir(dirs.logs, { recursive: true });
+    await fs.appendFile(file, `${JSON.stringify({ t: new Date().toISOString(), event, ...data })}\n`);
+  } catch {
+    /* 日志失败不影响业务 */
+  }
+}
+
+/* ---------- 对外 DTO ---------- */
+
+export function jobDto(raw: JobRow) {
+  const row = overlay(raw);
+  const p = paramsOf(row);
+  const expired = row.status === "expired";
+  const ready = row.kind === "pack" && row.status === "done" && !!row.token;
+  return {
+    id: row.id,
+    kind: row.kind as JobKind,
+    status: row.status as JobStatus,
+    title: row.title,
+    stage: row.stage,
+    progress: { doneFiles: row.doneFiles, totalFiles: row.totalFiles, doneBytes: row.doneBytes, totalBytes: row.totalBytes },
+    stats: (row.stats ?? {}) as JobStats,
+    error: row.error,
+    owner: { id: row.ownerId, name: row.ownerName },
+    background: p.background === true,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    finishedAt: row.finishedAt,
+    clearedAt: row.clearedAt,
+    params: {
+      album: (p.album as string | null | undefined) ?? null,
+      albumName: (p.albumName as string | null | undefined) ?? null,
+      autoSub: p.autoSub === true,
+      hasPassword: p.hasPw === true,
+      mode: (p.mode as string | undefined) ?? null,
+      includeSub: p.includeSub === true,
+      filename: (p.filename as string | undefined) ?? null,
+    },
+    detail: row.detail ?? null,
+    share:
+      row.kind === "pack"
+        ? {
+            ready,
+            expired,
+            url: ready ? `/s/${row.token}/${encodeURIComponent(row.fileName ?? "download.zip")}` : null,
+            fileName: row.fileName,
+            fileSize: row.fileSize,
+            expiresAt: row.expiresAt,
+            downloads: row.downloads,
+            lastDownloadAt: row.lastDownloadAt,
+          }
+        : null,
+  };
+}

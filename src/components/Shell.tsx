@@ -11,6 +11,7 @@ import Gallery from "./Gallery";
 import NoticeBell from "./NoticeBell";
 import { useInstall } from "./Pwa";
 import SettingsView from "./settings/SettingsView";
+import TaskCenter from "./TaskCenter";
 import UploadDialog from "./UploadDialog";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
@@ -134,7 +135,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     settings: false,
   });
 
-  const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status"].some((p) => can(p));
+  const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share"].some((p) => can(p));
 
   useEffect(() => {
     setMounted((prev) => {
@@ -299,6 +300,8 @@ export default function Shell({ children }: { children: ReactNode }) {
       {scope && <ScrollTopButton key={scope} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
+
+      <TaskCenter />
     </div>
   );
 }
