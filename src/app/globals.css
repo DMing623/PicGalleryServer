@@ -73,6 +73,12 @@ body::before {
 select.field { appearance: auto; }
 .chip { display: inline-flex; align-items: center; padding: .1rem .5rem; border-radius: 999px; font-size: .72rem;
   background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+/* 顶栏范围标签(全局 / 相册名):可点击,名字过长用省略号,不撑破顶栏 */
+.scope-chip { gap: .25rem; max-width: 7rem; min-width: 0; cursor: pointer; border: 0; font-family: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background .08s, transform .08s; }
+.scope-chip:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.scope-chip:active { transform: scale(.95); }
+.scope-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 640px) { .scope-chip { max-width: 12rem; } }
 .muted { color: var(--muted); }
 /* ---------- 瀑布流:固定列数、等宽、间距 1mm、无圆角 ---------- */
 .masonry { display: flex; align-items: flex-start; gap: 1mm; padding-inline: 1mm; }

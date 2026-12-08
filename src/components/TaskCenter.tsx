@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
+import { useDialog } from "./DialogProvider";
 
 interface BannerDto {
   id: string;
@@ -24,6 +25,7 @@ interface BannerDto {
  */
 export default function TaskCenter() {
   const { me } = useApp();
+  const dlg = useDialog();
   const uid = me?.user?.id ?? null;
   const [items, setItems] = useState<BannerDto[]>([]);
   const [jobs, setJobs] = useState<JobDto[]>([]);
@@ -107,6 +109,28 @@ export default function TaskCenter() {
   const b = items[items.length - 1] ?? null; // 最早的一条优先(列表按时间倒序)
   const first = items.length ? items[items.length - 1] : null;
 
+  /** 托盘里点 ✕:先弹确认框;解压 = 中止并删除压缩包(已入库的文件保留),打包 = 中止并清除产物 */
+  async function cancelJob(j: JobDto) {
+    const extract = j.kind === "extract";
+    const ok = await dlg.confirm({
+      title: extract ? "取消解压并删除压缩包?" : "取消打包?",
+      message: extract
+        ? `是否取消「${j.title}」的解压,并删除已上传的压缩包?\n已经解压入库的文件会保留,压缩包删除后无法继续解压或重试。`
+        : `是否取消「${j.title}」的打包并清除已生成的内容?`,
+      confirmText: extract ? "取消解压并删除压缩包" : "取消打包",
+      cancelText: "继续执行",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api(`/jobs/${j.id}`, { method: "DELETE" });
+    } catch {
+      /* 任务可能刚好结束,刷新列表即可 */
+    }
+    await loadJobs();
+    window.dispatchEvent(new Event("pgs:jobs"));
+  }
+
   async function ack(id: string) {
     setAcking(true);
     try {
@@ -163,7 +187,7 @@ export default function TaskCenter() {
                     <div className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? "📦 解压" : "🗜️ 打包"} · {j.title}</span>
                       <span className="muted text-xs">{j.status === "queued" ? "排队" : `${Math.round(f * 100)}%`}</span>
-                      <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void api(`/jobs/${j.id}`, { method: "DELETE" }).then(loadJobs).catch(() => undefined)}>
+                      <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕
                       </button>
                     </div>

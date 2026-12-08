@@ -12,6 +12,8 @@ import type { AlbumDto } from "./AlbumActions";
  *  - 只读挂载相册不可选(不能写入文件);
  *  - `disabledCode` 指定当前所在相册(不可选,避免原地移动);
  *  - `rootLabel` 非空时顶部多出一个「无相册」根选项(对应 album=null,即未归类收件箱)。
+ * 浏览模式(顶栏「全局 / 当前相册」标签打开的「跳转到相册」):`allowReadonly` 放开只读相册的选择、`currentCode` 仅给当前相册打「当前所在」标记(不禁用)、
+ * `initialRoot` 让顶部根选项初始即选中。
  * 必须 Portal 到 body(祖先带 backdrop-filter 时 fixed 会塌缩,见 project.md §13)。
  */
 export default function AlbumPickerDialog({
@@ -19,6 +21,9 @@ export default function AlbumPickerDialog({
   description,
   initialCode = null,
   disabledCode = null,
+  currentCode = null,
+  allowReadonly = false,
+  initialRoot = false,
   rootLabel = null,
   confirmLabel = "确定",
   busyLabel = "处理中…",
@@ -30,6 +35,12 @@ export default function AlbumPickerDialog({
   /** 初始选中的相册代码;不传 = 未选择(必须手动点选后才能确定,避免误操作) */
   initialCode?: string | null;
   disabledCode?: string | null;
+  /** 当前所在相册:只显示「当前所在」标记,不禁用选择(浏览模式) */
+  currentCode?: string | null;
+  /** 允许选择只读挂载相册(浏览模式只读不写,所以可选) */
+  allowReadonly?: boolean;
+  /** 根选项(rootLabel)是否初始选中 */
+  initialRoot?: boolean;
   rootLabel?: string | null;
   confirmLabel?: string;
   busyLabel?: string;
@@ -39,7 +50,7 @@ export default function AlbumPickerDialog({
 }) {
   const [albums, setAlbums] = useState<AlbumDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<string | null | undefined>(initialCode ?? undefined);
+  const [selected, setSelected] = useState<string | null | undefined>(initialCode ?? (initialRoot ? null : undefined));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +90,7 @@ export default function AlbumPickerDialog({
         const init = new Set<string>();
         for (const a of r.albums) if (!a.parent && hasKids.has(a.code)) init.add(a.code);
         // 展开初始选中相册 / 当前相册的整条祖先链
-        for (const start of [initialCode, disabledCode]) {
+        for (const start of [initialCode, disabledCode, currentCode]) {
           let cur = start ? byCode.get(start) : undefined;
           let guard = 0;
           while (cur?.parent && guard++ < 64) {
@@ -95,7 +106,7 @@ export default function AlbumPickerDialog({
     return () => {
       alive = false;
     };
-  }, [initialCode, disabledCode]);
+  }, [initialCode, disabledCode, currentCode]);
 
   const byCode = useMemo(() => new Map(albums.map((a) => [a.code, a])), [albums]);
 
@@ -177,7 +188,7 @@ export default function AlbumPickerDialog({
       const hasKids = kids.length > 0;
       const isOpen = visibleCodes ? true : expanded.has(node.code);
       const isCurrent = node.code === disabledCode;
-      const blocked = isCurrent || !!node.readonly;
+      const blocked = isCurrent || (!!node.readonly && !allowReadonly);
       const isSelected = selected === node.code;
       return (
         <div key={node.code}>
@@ -215,7 +226,7 @@ export default function AlbumPickerDialog({
             <span className="min-w-0 flex-1 break-all text-left">{node.name}</span>
             {node.kind === "mounted" && <span className="chip shrink-0">目录</span>}
             {node.readonly && <span className="chip shrink-0">只读</span>}
-            {isCurrent && <span className="chip shrink-0">当前所在</span>}
+            {(isCurrent || node.code === currentCode) && <span className="chip shrink-0">当前所在</span>}
             {hasKids && <span className="muted shrink-0 text-xs">{kids.length}</span>}
           </div>
           {hasKids && isOpen && renderNodes(node.code, depth + 1)}

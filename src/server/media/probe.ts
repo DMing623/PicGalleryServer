@@ -11,6 +11,8 @@ import { localHintFor } from "./derive";
 import { isBmp } from "./bmp";
 import { estimateMemory, limitMessage, pixelLimitMessage, type ProbeMeta } from "./estimate";
 import { isHeic } from "./types";
+import { probeApngFile } from "./apng";
+import { isGifHeader, probeGifFile } from "./gif";
 import { isWebpCandidate, parseWebpBuffer, probeWebpFile } from "./webp";
 
 /**
@@ -77,6 +79,16 @@ async function headerMeta(file: string, ext: boolean, filename: string): Promise
     const w = head.length < HEAD_BYTES ? parseWebpBuffer(head) : await probeWebpFile(file);
     if (w.isWebp && w.valid && w.width > 0 && w.height > 0) {
       return { format: "webp", width: w.width, height: w.height, pages: w.pages, channels: w.hasAlpha ? 4 : 3 };
+    }
+  }
+  // GIF / APNG:libvips 对截断的头部缓冲拿不到真实帧数(APNG 更是完全不认动画),按文件块结构流式探测帧数(fd 读取,不 mmap)
+  if (isGifHeader(head)) {
+    const g = await probeGifFile(file);
+    if (g.valid && g.width > 0 && g.height > 0) return { format: "gif", width: g.width, height: g.height, pages: g.pages, channels: 4 };
+  } else if (head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
+    const a = await probeApngFile(file);
+    if (a.isApng && a.valid && a.width > 0 && a.height > 0) {
+      return { format: "png", width: a.width, height: a.height, pages: a.pages, progressive: a.ihdr[12] === 1, depth: a.ihdr[8] === 16 ? "ushort" : "uchar", channels: a.hasAlpha ? 4 : 3 };
     }
   }
   try {

@@ -126,7 +126,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/ip-guard.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/ip-guard.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -204,10 +204,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   │   ├─ fetch-url.ts            直链上传:SSRF 校验(IPv6 规范化,还原 ::ffff:/NAT64/6to4 内嵌 IPv4,保留网段 BlockList)、解析后**固定 IP 直连**(防 DNS 重绑定)、重定向、体积/超时限制
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
    │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
-   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP 多帧加权)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
+   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP / GIF / APNG 多帧加权)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
    │   │   ├─ derive.ts               processMedia():派生图(.toFile 原子写)+ 元数据入库 + MP4 Fast Start 预热;derivedPath/removeDerived/heicToJpeg/bmpInput
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
    │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道、截断动图首帧抢救(salvageWebpFirstFrame)
+   │   │   ├─ gif.ts                  GIF 块结构流式扫描(1MB 滑动窗口,fd 读取不 mmap):帧数 / 每帧延迟(≤10ms 规整为 100ms)/ 总播放次数 / 尺寸,截断文件按已完整帧处理;probe.ts 估算与 HD `convert` 共用,有 `scripts/unit/anim.test.mjs`
+   │   │   ├─ apng.ts                 APNG 解析与逐帧合成:acTL/fcTL/fdAT 块头跳转探测(静态 PNG 遇首个 IDAT 即停),`renderApngFrames` 把每帧重组为独立 PNG 交给 sharp 解码并按 dispose_op / blend_op 合成完整画面(libvips 的 PNG 加载器只读首帧,不支持 APNG 动画);有单元测试
    │   │   ├─ mp4.ts                  ISOBMFF/MP4 顶层 Box 随机读取检测(moov vs mdat 顺序)与 RFC 9110 HTTP Range / If-Range 解析
    │   │   ├─ playback.ts             视频播放链路自检:统计「浏览器 <video> 的 stream 请求缺 Range」(反代/CDN 吞 Range),供响应头 `x-pgs-range`、限频告警与 `/status.playback`
    │   │   ├─ moovpatch.ts            moov 原地无损规范化纯函数(ctts v1 负偏移 → v0 + edts/elst、移除 cslg/iods,输出与输入等长,可单测)
@@ -246,7 +248,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    └─ components/                     前端组件(全部 "use client",除特别说明)
        ├─ AppProvider.tsx             上下文:me(user/perms/site/features)、can(perm)、reload() + 零延迟客户端路由与滚动记忆(navigateApp/replaceAppUrl/useAppLocation)
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
-       ├─ Shell.tsx                   毛玻璃顶栏、搜索框、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
+       ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
+       ├─ ScopeChip.tsx               顶栏搜索框右侧的范围标签:不在相册内显示「全局」,在相册内显示相册名(长名省略号截断,`.scope-chip` 限宽);点击弹出相册文件夹树(复用 `AlbumPickerDialog` 浏览模式:只读相册可选、顶部「全局(所有相册)」根项),选中后点「打开」→ `navigateApp(/albums/<code>)`(选全局回 `/`,在 `/albums` 页则回 `/albums`);相册名按 code 取 `GET /albums/:code` 并缓存,`pgs:albums` 事件刷新
        ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
        ├─ VideoFrameCapture.tsx       视频查看器顶栏「截图」按钮 + 抽帧中蒙版(可取消并清残留)+ 抽帧成功后的相册选择(复用 AlbumPickerDialog);读取 `<video>.currentTime` 并在抽帧期间暂停播放
@@ -259,10 +262,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
-       ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘,任务完成后静默刷新相册
+       ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘,任务完成后静默刷新相册;托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
-       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用
+       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
@@ -326,7 +329,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `GET /media?q=` 无 `album` → **全局搜索**(范围 = 访问者可见的全部媒体)。
 - `GET /media?q=&album=<code>` → **只在该相册内**(默认 `recursive=0` 仅限该相册自身;显式 `recursive=1` 才把子相册一并纳入)。
 - 相册浏览同样默认只看本相册文件:父相册不会重复显示子相册里的图片/视频。
-- 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册,并显示"当前相册/全局"标签。
+- 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册;搜索框右侧的 `ScopeChip` 标签在全局时显示「全局」、在相册内显示该相册名,点击可打开相册文件夹树并跳转到所选相册(图库页与相册页行为一致)。
 - 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**管理员备注不进 `search_text`**:登录用户搜索时额外匹配 `note` 列,游客无法通过搜索探测备注。
 
 ### 4.5 称号与权限矩阵
@@ -531,8 +534,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        - `hit`(无水印基图缓存命中):仅申请轻量水印阶段预算 `wmEst`,执行 `applyWatermark`;
        - `coalesced`(同图同尺寸已有请求正在 `convert`):先等待 `inflight` Promise 拿到基图(期间不重复扣减解码预算),再申请 `wmEst` 执行 `applyWatermark`;
        - `miss`(基图未命中):用 `metaForRow(row)` 估算解码内存(超 `MEDIA_MAX_EST_MB` 返回 413 `hd_too_large`),申请覆盖 `convert + applyWatermark` 的预算,`convert` 产生产物并写入缓存后调用 `res.adjust(wmEst)` 立即释放解码差额,再完成水印合成;游客可缓存请求异步写入 `putCachedWm`;
-    4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`、`x-pgs-animated`(`0` 静态 / `1` 动态 WebP / `degraded` 动画安全降级,降级时附 `x-pgs-degraded-reason`)。
-  - **`convert`(静态图片与动态 WebP 分流)**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → 通过 `media/webp.ts#probeWebpFile` 区分静态 WebP(`pages=1`,继续走原有 `sharp().rotate().resize().webp()`)与多帧动态 WebP(`pages>1`,走 `convertAnimatedWebp`:`sharp(src,{animated:true}).resize()` 作用于全部帧并保留帧数/帧延迟/循环次数/透明通道,`watermark.ts#applyWatermark` 在第一帧 `top:0,left:0` 合成水印);当动态图超出动画安全边界(帧数 `>300`、多帧总像素 `>HD_MAX_INPUT_MP`、多帧估算内存 `>MEDIA_MAX_EST_MB`、多帧编码失败或非 WebP 动图如 GIF)时,安全降级为带水印首帧静态预览(`x-pgs-animated: degraded`,且不污染正常 HD 缓存)。
+    4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`、`x-pgs-animated`(`0` 静态 / `1` 动图:WebP、GIF、APNG / `degraded` 动画安全降级,降级时附 `x-pgs-degraded-reason`)。
+  - **`convert`(静态图片与动态 WebP 分流)**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → 通过 `media/webp.ts#probeWebpFile` 区分静态 WebP(`pages=1`,继续走原有 `sharp().rotate().resize().webp()`)与多帧动态 WebP(`pages>1`,走 `convertAnimatedWebp`:`sharp(src,{animated:true}).resize()` 作用于全部帧并保留帧数/帧延迟/循环次数/透明通道,`watermark.ts#applyWatermark` 在第一帧 `top:0,left:0` 合成水印);当动态图超出动画安全边界(帧数 `>300`、多帧总像素 `>HD_MAX_INPUT_MP`、多帧估算内存 `>MEDIA_MAX_EST_MB`、多帧编码失败)时,安全降级为带水印首帧静态预览(`x-pgs-animated: degraded`,且不污染正常 HD 缓存)。
+  - **GIF / APNG 与动态 WebP 同样输出多帧动态 WebP**(按文件**内容**识别,不看扩展名):`media/gif.ts#probeGifFile` / `media/apng.ts#probeApngFile` 统计帧数与每帧延迟(≤10ms 规整为 100ms,与浏览器一致),多帧时走 `animatedOrDegrade`(与 WebP 相同的帧数 / 总像素 / 内存降级与 `anim_process_failed` 兜底)。GIF 由 libvips `animated:true` 整体缩放后编码;**APNG** 因 libvips 只读首帧,由 `convertAnimatedApng` 自行合成每帧完整画面(`renderApngFrames`,逐帧缩放后堆叠为 raw + `pageHeight` 编码,相邻近似帧被合并时同样回退无损 + 1LSB 微调保帧数)。`probe.ts#headerMeta` 对 GIF / APNG 用同一套块扫描给出真实 `pages`,所以内存估算与硬限制与动态 WebP 一致。`versionOf` 对 gif / png / apng 加缓存代数标签(`gif-anim-v1` / `apng-anim-v1`),升级后旧版「只有首帧」的 HD 缓存自动失效重建。
 - `cache.ts`:管理基图(`cache/hd/<id前2位>/`)与游客水印成品(与基图同在 `cache/hd/<id前2位>/`,文件名多一段 `.<wmFp8>`),共享 `HD_CACHE_MAX_MB` 容量上限、`HD_CACHE_TTL_DAYS` 过期时间与失效代数 `gen`(`invalidateHd(id)` 同步清理两类缓存)。
 - `watermark.ts`:`buildLayer` 在常规尺寸下直接将旋转文字瓦片合成到 `W×H` 画布并单次编码 PNG;极小图(`W<pad` 或 `H<pad`)先在 `CW×CH` 画布合成,再 `extract` 裁回 `W×H`,避免 sharp 合成瓦片尺寸超过底图;`layerFor` 缓存 ≤24 个水印层(FIFO);登录用户奇数行叠加 `userMarkCode(userId)`(`U-XXXXXX`)。
 - `guard.ts`:1 分钟滑动窗口限流 + 批量访问检测 + 封禁 + `logs/security.log`。
@@ -859,7 +863,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 直链:`GET /s/<token>/<文件名>.zip`(公开,免登录,支持 HEAD / Range)。
 
 ## 9. 支持的文件类型
-图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP 在高清预览中保留多帧动画,GIF 仅取首帧;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
+图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
 增减类型:改 `server/media/types.ts` 的 `IMAGE_EXT / VIDEO_EXT`,并同步 `cli/pgs.mjs` 的 `EXT`。
 
@@ -948,7 +952,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
 | 登录失败限流 | IP 10 次 / 用户名 20 次 / 10 分钟 | `auth.ts` | — |
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
-| 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动态 WebP 最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
+| 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动图(WebP / GIF / APNG)最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
 | 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
 | 视频兼容播放(转码)参数 | H.264 `veryfast` CRF 23 High yuv420p、最高 1080p、AAC 160k 立体声;缓存容量上限同 Fast Start(与其各自独立计容);排队/运行任务 ≤32;无进度 180s 强杀、单任务 ≤6h;ffmpeg 子进程 nice 10;失败退避 5s×2ⁿ(≤60s) | `media/compat.ts` | — |
 | 非标容器(需 moov 规范化)处理 | ≤128MB 优先 FFmpeg 重封装(失败回退 patched),>128MB 只做 moov 原地规范化(patched,零拷贝);moov >32MB 不处理;修补后 moov 内存缓冲总预算 64MB | `media/faststart.ts` | — |
@@ -1024,6 +1028,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
 | 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
 | 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
+| 改顶栏「全局 / 相册名」范围标签与相册跳转弹窗 | `components/ScopeChip.tsx`(标签文案/截断/跳转)、`components/AlbumPickerDialog.tsx`(浏览模式属性)、`app/globals.css` 的 `.scope-chip`、`Shell.tsx#SearchForm`(搜索范围) |
+| 改动图(WebP/GIF/APNG)高清预览 | `server/hd/service.ts#convert`(`animatedOrDegrade` / `convertAnimatedApng` / `convertAnimatedWebp`)、`server/media/gif.ts`、`server/media/apng.ts`、`server/media/probe.ts#headerMeta`(帧数探测) |
 | 改全局横幅 / 后台任务托盘 | `components/TaskCenter.tsx` + `archive/jobs.ts#addBanner`;横幅存库(`pgs_banners`),仅 `POST /banners/:id/ack` 才消失 |
 | 改大文件分片上传(分片大小/重试/续传/清理) | 服务端 `media/chunks.ts` + `api/media.ts#/media/upload/*` + `UPLOAD_CHUNK_MB`(`config.ts`);浏览器端 `components/UploadDialog.tsx#sendChunked`(阈值来自 `/auth/me` 的 `features.uploadChunkMb`);CLI `cli/pgs.mjs#uploadChunked`;临时目录清理 `ready.ts#cleanTmp` |
 | 改删除行为 / 黑名单(含文件夹条目) / 失效记录自动清理 | `server/albums.ts#deleteMediaByIds`、`server/blocklist.ts`(含 `pruneMissingBlocked`)、`components/Viewer.tsx#remove`、`components/settings/AdminTabs.tsx#BlocklistTab`、`components/AlbumActions.tsx`(删除确认文案)、`server/albums.ts#deleteAlbum` |

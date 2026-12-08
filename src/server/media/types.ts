@@ -2,7 +2,7 @@
 /** 媒体类型识别与文件名工具。 */
 
 export const IMAGE_EXT: Record<string, string> = {
-  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", apng: "image/apng", gif: "image/gif", webp: "image/webp",
   avif: "image/avif", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff",
   heic: "image/heic", heif: "image/heif", hif: "image/heif",
 };

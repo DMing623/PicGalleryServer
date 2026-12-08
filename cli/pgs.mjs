@@ -203,7 +203,7 @@ const table = (rows, cols) => {
   for (const r of rows) console.log(cols.map((c, i) => String(r[c] ?? "").padEnd(w[i])).join("  "));
 };
 
-const EXT = /\.(jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif|hif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|mpe?g|ts)$/i;
+const EXT = /\.(jpe?g|a?png|gif|webp|avif|bmp|tiff?|heic|heif|hif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|mpe?g|ts)$/i;
 /** 收集文件:损坏的符号链接 / 无权限的文件只跳过,不让整个命令崩溃(issue §4.3) */
 function collect(inputs, recursive) {
   const files = [];

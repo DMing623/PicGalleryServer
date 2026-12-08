@@ -10,6 +10,7 @@ import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } f
 import Gallery from "./Gallery";
 import NoticeBell from "./NoticeBell";
 import { useInstall } from "./Pwa";
+import ScopeChip from "./ScopeChip";
 import SettingsView from "./settings/SettingsView";
 import TaskCenter from "./TaskCenter";
 import UploadDialog from "./UploadDialog";
@@ -25,7 +26,9 @@ const SearchForm = memo(function SearchForm({
   kind,
   order,
   urlQuery,
+  homeHref,
 }: {
+  homeHref: string;
   scope: string | null;
   kind: string;
   order: "asc" | "desc";
@@ -58,7 +61,7 @@ const SearchForm = memo(function SearchForm({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <span className="chip hidden shrink-0 sm:inline-flex">{scope ? "当前相册" : "全局"}</span>
+      <ScopeChip scope={scope} homeHref={homeHref} />
       <button type="submit" className="dbtn shrink-0" aria-label="搜索">
         🔍
       </button>
@@ -222,7 +225,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={me?.site.iconUrl ?? "/api/v1/branding/icon"} alt="" className="h-6 w-6 shrink-0 rounded-md" />
         <NoticeBell />
-        <SearchForm scope={scope} kind={kind} order={order} urlQuery={urlQuery} />
+        <SearchForm scope={scope} kind={kind} order={order} urlQuery={urlQuery} homeHref={isAlbumsRoot ? "/albums" : "/"} />
       </div>
 
       <main className="pb-[calc(env(safe-area-inset-bottom,0px)+72px)] pt-[calc(env(safe-area-inset-top,0px)+1mm+36px+1mm)]" style={{ paddingInline: 0 }}>

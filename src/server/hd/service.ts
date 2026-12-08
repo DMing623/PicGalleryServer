@@ -17,7 +17,9 @@ import { estimateMemory, limitMessage, pixelLimitMessage } from "../media/estima
 import { metaForRow } from "../media/probe";
 import { baseUrl, canSee, hostTrusted } from "../media/service";
 import { isHeic } from "../media/types";
-import { isWebpCandidate, parseWebpBuffer, probeWebpFile, salvageWebpFirstFrame, type WebpInfo } from "../media/webp";
+import { isGifHeader, probeGifFile } from "../media/gif";
+import { probeApngFile, renderApngFrames, type ApngInfo } from "../media/apng";
+import { isWebpCandidate, parseWebpBuffer, probeWebpFile, salvageWebpFirstFrame } from "../media/webp";
 import { getScheduler, limiter } from "../queue";
 import { driverFor, materialize } from "../storage";
 import { ID_RE, genOf, getCached, getCachedWm, hdStats, invalidateHd, putCached, putCachedWm } from "./cache";
@@ -96,6 +98,9 @@ async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row 
 export const HD_ANIM_MAX_FRAMES = 300;
 /** WebP 高清缓存代数标识:升级后自动使旧版单帧静态 WebP 缓存失效并重建为多帧动画 */
 const HD_WEBP_CACHE_TAG = "anim-v2";
+/** GIF / APNG 同理:升级前它们被当作静态图只取首帧并写入了正常缓存 */
+const HD_GIF_CACHE_TAG = "gif-anim-v1";
+const HD_APNG_CACHE_TAG = "apng-anim-v1";
 
 export interface ConvertResult {
   buf: Buffer;
@@ -119,12 +124,21 @@ async function convertStatic(input: string | Buffer, width: number): Promise<Buf
   return out;
 }
 
-async function convertAnimatedWebp(src: string, width: number, info: WebpInfo): Promise<Buffer> {
+/** 动图输入的帧信息(WebP / GIF 探测结果的公共子集) */
+interface AnimHint {
+  pages: number;
+  loop: number;
+  delays: number[];
+}
+
+/** WebP / GIF 多帧输入 → 多帧动态 WebP(libvips 把全部帧作为纵向长条一起缩放);preferHint=true 时延迟/循环以自行解析的结果为准 */
+async function convertAnimatedWebp(src: string, width: number, info: AnimHint, preferHint = false): Promise<Buffer> {
   const maxPixels = config.hd.maxInputMp * 1_000_000;
   const m = await sharp(src, { animated: true, failOn: "none", limitInputPixels: maxPixels }).metadata();
   const pages = m.pages && m.pages > 1 ? m.pages : info.pages;
-  const loop = m.loop ?? info.loop ?? 0;
-  const delay = m.delay && m.delay.length === pages ? m.delay : info.delays.length === pages ? info.delays : m.delay;
+  const loop = preferHint ? info.loop : (m.loop ?? info.loop ?? 0);
+  const hintDelay = info.delays.length === pages ? info.delays : undefined;
+  const delay = preferHint && hintDelay ? hintDelay : m.delay && m.delay.length === pages ? m.delay : (hintDelay ?? m.delay);
 
   let out = await sharp(src, { animated: true, failOn: "none", limitInputPixels: maxPixels })
     .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
@@ -158,6 +172,88 @@ async function convertAnimatedWebp(src: string, width: number, info: WebpInfo): 
     throw new Error(`动态 WebP 输出校验未通过(expected=${pages}, actual=${check.pages})`);
   }
   return out;
+}
+
+/** 最终输出尺寸:与 resize({fit:"inside", withoutEnlargement:true}) 一致 */
+function fitInside(w: number, h: number, width: number): { width: number; height: number } {
+  const scale = Math.min(1, width / w, config.hd.maxHeight / h);
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+}
+
+/** APNG → 多帧动态 WebP:自行解析 acTL/fcTL/fdAT 并合成每帧完整画面(libvips 的 PNG 加载器只会读到首帧) */
+async function convertAnimatedApng(src: string, width: number, info: ApngInfo): Promise<Buffer> {
+  const maxPixels = config.hd.maxInputMp * 1_000_000;
+  const tgt = fitInside(info.width, info.height, width);
+  const same = tgt.width === info.width && tgt.height === info.height;
+  const r = await renderApngFrames(
+    src,
+    info,
+    async (png, w, h) => {
+      const { data, info: di } = await sharp(png, { failOn: "none", limitInputPixels: maxPixels })
+        .toColourspace("srgb")
+        .ensureAlpha()
+        .raw({ depth: "uchar" })
+        .toBuffer({ resolveWithObject: true });
+      if (di.channels !== 4 || di.width !== w || di.height !== h) throw new Error("APNG 帧解码格式异常");
+      return data;
+    },
+    {
+      width: tgt.width,
+      height: tgt.height,
+      resize: same
+        ? async (rgba) => rgba
+        : (rgba) =>
+            sharp(rgba, { raw: { width: info.width, height: info.height, channels: 4 }, limitInputPixels: maxPixels })
+              .resize({ width: tgt.width, height: tgt.height, fit: "fill" })
+              .raw()
+              .toBuffer(),
+    },
+  );
+  const pages = r.pages;
+  const delay = r.delays;
+  const loop = r.loop;
+  const encode = (lossless: boolean) =>
+    sharp(r.data, { raw: { width: r.width, height: r.height * pages, channels: 4, pageHeight: r.height }, limitInputPixels: maxPixels }).webp(
+      lossless ? { lossless: true, loop, delay } : { quality: config.hd.quality, alphaQuality: 100, loop, delay },
+    ).toBuffer();
+  let out = await encode(false);
+  let check = parseWebpBuffer(out);
+  // 相邻极相近帧被 libwebp 合并时,回退无损 + 偶数帧角落像素 1LSB 微调,完整保留全部帧与每帧延迟
+  if (check.valid && check.pages < pages) {
+    const frameBytes = r.width * r.height * 4;
+    for (let p = 1; p < pages; p += 2) r.data[p * frameBytes] ^= 1;
+    out = await encode(true);
+    check = parseWebpBuffer(out);
+  }
+  if (!check.valid || !check.animated || check.pages !== pages || check.width <= 0 || check.height <= 0) {
+    throw new Error(`APNG 转动态 WebP 输出校验未通过(expected=${pages}, actual=${check.pages})`);
+  }
+  return out;
+}
+
+/**
+ * GIF / APNG 的多帧安全边界与降级(与动态 WebP 一致):超帧数 / 总像素 / 外部内存预算降级 → 带水印首帧静态预览;
+ * 动画处理异常同样降级为首帧,绝不伪装成正常动图。
+ */
+async function animatedOrDegrade(
+  src: string,
+  width: number,
+  info: { width: number; height: number; pages: number },
+  forceDegradeReason: string | null,
+  run: () => Promise<Buffer>,
+): Promise<ConvertResult> {
+  const frameMp = (info.width * info.height) / 1e6;
+  if (frameMp > config.hd.maxInputMp) {
+    throw new ApiError(413, "hd_too_large", pixelLimitMessage(info.width, info.height, config.hd.maxInputMp));
+  }
+  const degradeWhy = forceDegradeReason ?? (info.pages > HD_ANIM_MAX_FRAMES ? "frame_limit_exceeded" : frameMp * info.pages > config.hd.maxInputMp ? "anim_pixel_limit_exceeded" : null);
+  if (degradeWhy) return { buf: await convertStatic(src, width), animated: false, degradedReason: degradeWhy };
+  try {
+    return { buf: await run(), animated: true, degradedReason: null };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    return { buf: await convertStatic(src, width), animated: false, degradedReason: "anim_process_failed" };
+  }
 }
 
 async function convert(row: Row, width: number, forceDegradeReason: string | null = null): Promise<ConvertResult> {
@@ -236,7 +332,27 @@ async function convert(row: Row, width: number, forceDegradeReason: string | nul
       }
     }
 
-    // 非 WebP 格式但含多帧(如 GIF):按项目策略仅取首帧,显式标记为降级而非静默当作动画返回
+    // GIF / APNG:按文件内容识别(不看扩展名),多帧时与动态 WebP 一样输出多帧动图;单帧走静态流程
+    const magic = Buffer.alloc(8);
+    const mh = await fs.open(src, "r");
+    try {
+      await mh.read(magic, 0, 8, 0);
+    } finally {
+      await mh.close().catch(() => undefined);
+    }
+    if (isGifHeader(magic)) {
+      const gif = await probeGifFile(src);
+      if (gif.valid && gif.animated) {
+        return animatedOrDegrade(src, width, gif, forceDegradeReason, () => convertAnimatedWebp(src, width, gif, true));
+      }
+    } else if (magic[0] === 0x89 && magic[1] === 0x50) {
+      const apng = await probeApngFile(src);
+      if (apng.isApng && apng.valid && apng.animated) {
+        return animatedOrDegrade(src, width, apng, forceDegradeReason, () => convertAnimatedApng(src, width, apng));
+      }
+    }
+
+    // 其余格式(单帧 GIF/PNG/JPEG/AVIF/TIFF 等):静态处理
     return {
       buf: await convertStatic(src, width),
       animated: false,
@@ -263,11 +379,19 @@ function admissionError(e: unknown): never {
   throw e;
 }
 
+/** 缓存版本标签:动图格式升级后自动使旧版「首帧静态」HD 缓存失效(WebP / GIF / APNG 各自独立) */
+function animTagOf(row: Row): string {
+  if (isWebpCandidate(row.filename, row.mime)) return `|${HD_WEBP_CACHE_TAG}`;
+  if (/\.gif$/i.test(row.filename) || (row.mime ?? "").toLowerCase() === "image/gif") return `|${HD_GIF_CACHE_TAG}`;
+  if (/\.a?png$/i.test(row.filename) || /^image\/a?png$/i.test(row.mime ?? "")) return `|${HD_APNG_CACHE_TAG}`;
+  return "";
+}
+
 async function versionOf(row: Row): Promise<string | null> {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
   if (!info) return null;
-  const tag = isWebpCandidate(row.filename, row.mime) ? `|${HD_WEBP_CACHE_TAG}` : "";
+  const tag = animTagOf(row);
   return createHash("sha1").update(`${row.hash ?? ""}|${row.size}|${info.size}|${Math.round(info.mtimeMs)}${tag}`).digest("hex").slice(0, 12);
 }
 
@@ -422,12 +546,14 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
 
           const pages = meta.pages && meta.pages > 1 ? meta.pages : 1;
           const isWebp = meta.format === "webp" || maybeWebp;
+          // GIF / APNG 与动态 WebP 一样支持多帧 HD(帧数由 probe.ts 按文件结构探测)
+          const animatable = isWebp || meta.format === "gif" || meta.format === "png";
           let forceDegrade: string | null = null;
           let runEstMB = singleEst.estMB;
           let runWmEstMB = singleWmEst;
 
           if (pages > 1) {
-            if (!isWebp) {
+            if (!animatable) {
               forceDegrade = "unsupported_anim_format";
             } else {
               const totalMp = meta.width && meta.height ? (meta.width * meta.height * pages) / 1e6 : 0;
