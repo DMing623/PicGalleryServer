@@ -107,7 +107,7 @@ function CorruptCard({ data, onPurged }: { data: CorruptSummary; onPurged: () =>
             : "需手动清理"}
       </div>
       {!!data.limited && (
-        <div className="mt-1 text-[11px] leading-tight" style={{ color: "var(--accent)" }} title="这些文件没有损坏:超出了 MEDIA_MAX_INPUT_MP / MEDIA_MAX_EST_MB 的上限,原文件完好保留。调大上限后在「重新处理」里恢复。">
+        <div className="mt-1 text-[11px] leading-tight" style={{ color: "var(--accent)" }} title="这些文件没有损坏:超出了自动处理的像素 / 内存上限(MEDIA_MAX_INPUT_MP / MEDIA_MAX_STREAM_MP / MEDIA_MAX_EST_MB),原文件完好保留。点击下方「重新处理失败 / 待处理文件」会放宽到物理内存上限并独占处理一次;仍装不下才会再次失败,并说明需要多大内存。">
           另有 {data.limited} 个因超限被拒绝(原文件保留)
         </div>
       )}
@@ -306,8 +306,12 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           <button
             className="btn"
             onClick={async () => {
-              const r = await api<{ queued: number }>("/system/reprocess", { method: "POST" });
-              setMsg(`已重新入队 ${r.queued} 个待处理/失败文件`);
+              const r = await api<{ queued: number; limited?: number; interrupted?: number }>("/system/reprocess", { method: "POST" });
+              const big = (r.limited ?? 0) + (r.interrupted ?? 0);
+              setMsg(
+                `已重新入队 ${r.queued} 个待处理/失败文件` +
+                  (big > 0 ? `;其中 ${big} 个超限/中断的大图已放宽上限,会在其他任务完成后独占内存逐张处理(数百 MB 的大图约需数十秒),稍后刷新查看结果` : ""),
+              );
             }}
           >
             ⟳ 重新处理失败 / 待处理文件

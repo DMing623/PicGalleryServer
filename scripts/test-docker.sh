@@ -191,12 +191,12 @@ done
 
 # ---- 媒体内存治理(test-media):单独起一个 MEDIA_MAX_INPUT_MP=10 的 SQLite 容器 ----
 if [ "${SKIP_MEDIA:-0}" != 1 ]; then
-  step "媒体内存治理(MEDIA_MAX_INPUT_MP=10, SHARP_CONCURRENCY=1)"
+  step "媒体内存治理(MEDIA_MAX_INPUT_MP=10, MEDIA_MAX_STREAM_MP=10, SHARP_CONCURRENCY=1)"
   MP=$((PORT_BASE + 20)); MT="$(mktemp -d "$TMP_ROOT/pgs-docker-media-XXXXXX")"; TMPS+=("$MT"); chmod 777 "$MT"; mkdir -p "$MT/data"/{albums,derived,tmp,cache,logs,branding}; chmod -R 777 "$MT/data"
   MNAME="pgs-test-media"; NAMES+=("$MNAME"); $DOCKER rm -f "$MNAME" >/dev/null 2>&1
   $DOCKER run -d --name "$MNAME" ${USER_ARGS[@]+"${USER_ARGS[@]}"} ${LIMIT_ARGS[@]+"${LIMIT_ARGS[@]}"} -p "127.0.0.1:$MP:3000" \
     -e ADMIN_PASSWORD="$PASS" -e SESSION_SECRET=test-secret -e MIN_FREE_DISK_MB=0 -e DB_DRIVER=sqlite -e SQLITE_FILE=/app/data/pgs.sqlite \
-    -e MEDIA_MAX_INPUT_MP=10 -e SHARP_CONCURRENCY=1 -v "$MT/data:/app/data" "$IMAGE" >/dev/null
+    -e MEDIA_MAX_INPUT_MP=10 -e MEDIA_MAX_STREAM_MP=10 -e SHARP_CONCURRENCY=1 -v "$MT/data:/app/data" "$IMAGE" >/dev/null
   if wait_ready "http://127.0.0.1:$MP"; then
     BASE="http://127.0.0.1:$MP" ADMIN_PASSWORD="$PASS" DATA_DIR="$MT/data" EXPECT_MAX_INPUT_MP=10 node scripts/test-media.mjs || FAILED=$((FAILED+1))
   else

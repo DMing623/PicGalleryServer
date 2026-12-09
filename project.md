@@ -206,7 +206,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
    │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(JPEG 段链/PNG IHDR/TIFF IFD 精确探测 + 256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
    │   │   ├─ headers.ts              大图友好的文件头探测纯函数:jpegInfo(沿段链跳转到 SOF,不受 256KB 限制)/pngInfo(IHDR 隔行位)/tiffInfo(经典 TIFF IFD:条带/瓦片大小)/rasterInfoFile;判定 `streamSafe`(逐行流式解码)。有 `scripts/unit/headers.test.mjs`
-   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP / GIF / APNG 多帧加权、streamSafe 流式大图低内存通道)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀
+   │   │   ├─ estimate.ts             像素×格式布局加权内存估算 estimateMemory()(含动态 WebP / GIF / APNG 多帧加权、streamSafe 流式大图低内存通道 `LARGE_STREAM_COEFS`)、[LIMIT]/[INTERRUPTED] 非损坏错误前缀与 [LIMIT] 文案
+   │   │   ├─ limits.ts               像素 / 内存「有效上限」与手动强制重试登记:pixelCapMp()、hardLimitMB()、physicalCeilingMB()、markForce()/isForced()/clearForce()(内存态,6h TTL)、inputOptions()
    │   │   ├─ derive.ts               processMedia():派生图(.toFile 原子写)+ 元数据入库 + MP4 Fast Start 预热;derivedPath/removeDerived/heicToJpeg/bmpInput
    │   │   ├─ bmp.ts                  BMP 内置解码器(无 ffmpeg 时作为 bmpInput 回退)
    │   │   ├─ webp.ts                 RIFF/WEBP 容器与 VP8X/ANIM/ANMF 动画块解析:区分静态与动态 WebP、提取帧数/帧延迟/循环次数/透明通道、截断动图首帧抢救(salvageWebpFirstFrame)
@@ -458,15 +459,16 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - `ingestOne(file, target, {user,note,duplicate})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名 → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
     - **入库串行化(v1.3.5)**:外层包 `withHashLock(hash:albumId, ...)`,同一 `(hash, 相册)` 的入库互斥,消除"先查后插"的并发竞态(20 路并发同一文件曾入库 2 条)。未加数据库唯一约束,因为 `album_id` 可为 NULL 且历史数据可能已有重复。
   - `collectFiles / copyToTmp`:服务器路径导入使用。
-- `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 S3 远程文件**(无本地副本的 S3 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出 `MEDIA_MAX_INPUT_MP` 或 `MEDIA_MAX_EST_MB` 时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
+- `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 S3 远程文件**(无本地副本的 S3 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出有效像素上限(`limits.ts#pixelCapMp`:流式安全图取 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)`,其余取 `MEDIA_MAX_INPUT_MP`;**手动重试的任务 `isForced(id)` 放宽到 20000 / 5000MP**)或有效内存上限(`hardLimitMB`:自动 = `MEDIA_MAX_EST_MB`,手动重试 = 物理内存上限)时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
 - `headers.ts`:纯函数(无项目内依赖)。`jpegInfo/pngInfo/tiffInfo/rasterInfo(read)` 返回宽高、位深、分量、渐进/隔行位与 **`streamSafe`**(基线 JPEG SOF0/1 8 位 1/3 分量;非隔行 PNG;经典 TIFF 条带或瓦片 ≤32MB 且非 CMYK、8/16 位)。判不准一律 `streamSafe=false`(保守沿用旧估算)。`rasterInfoFile(path)` 用 fd 读,供 `probe.ts` 与 `derive.ts` 共用。
-- `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;`meta.streamSafe` 为真(已校验逐行流式解码)且为单帧流式布局时,取旧系数与 `LARGE_STREAM_COEF`(固定 40MB + 1.0MB/MP,实测斜率 ≤0.6MB/MP)中较小者并在结果上置 `streamSafe`(**小图估算不变**,只有大图受益);导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
+- `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;`meta.streamSafe` 为真(已校验逐行流式解码)且为单帧流式布局时,取旧系数与 `LARGE_STREAM_COEFS[stage]`(derive:固定 210MB + 0.25MB/MP;hd-miss:330MB + 0.25MB/MP;依据:158MB / 490MP 真实艺术扫描 JPEG 峰值 RSS 239MB,与 200MP 合成图 234MB 几乎相同——内存与像素数基本无关)中较小者并在结果上置 `streamSafe`(**小图估算不变**,只有大图受益);`limitMessage` / `pixelLimitMessage` 生成 `[LIMIT]` 文案(自动处理的文案提示可点「重新处理」放宽;手动重试仍装不下的文案写明物理上限与需要的内存);导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
+- `limits.ts`(**超限分层策略**,v1.6.6):自动处理(上传 / 扫描)保守,用户手动「重新处理」放宽,仍装不下才失败。`pixelCapMp(streamSafe, force)`:自动 = 流式安全图 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)` / 其余 `MEDIA_MAX_INPUT_MP`;`force` = 流式安全 `FORCE_STREAM_MP`(20000)/ 其余 `FORCE_BUFFERED_MP`(5000)。`hardLimitMB(force)`:自动 = `MEDIA_MAX_EST_MB`(0 = 管理员显式关闭则永不限制),`force` = `max(MEDIA_MAX_EST_MB, physicalCeilingMB())`,`physicalCeilingMB()` = 容器内存 ×90% − 进程基础占用(`config.media.derivation`)。`markForce(ids)` / `isForced(id)` / `clearForce(id)`:手动重试标记,**只存内存、6 小时 TTL**(重启后恢复保守策略),`processMedia` 成功 / `[LIMIT]` 失败 / `rejectMedia` 时清除,普通失败的指数退避重试期间保持。强制任务在 `Scheduler` 里照常「估算超预算 → 空闲时独占启动」,不会与其它图片任务并行。
 - `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
 - `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
 - `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url`。
 - `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
-- `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`、`reprocessFailed`、`baseUrl`、`hostTrusted`。
+- `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`(`reprocess` 会 `markForce`)、`reprocessFailed`(先读失败原因再清空;`[LIMIT]` / `[INTERRUPTED]` 的文件标记强制重试并排在队尾,返回 `{total,limited,interrupted}`)、`baseUrl`、`hostTrusted`。
 
 ### 6.9 `keys.ts`
 `createKey({key?,label?,expires:'never'|'24h'|'custom',ttlHours?,createdBy})`(**全局密钥**;相同密钥重复提交 = 更新标签与有效期)、`createFileKey({mediaId,label?,expires,ttlHours?,createdBy})`(**单文件临时密钥**:随机生成、永不覆盖已有密钥、明文入库、每文件 ≤50 条)、`listFileKeys(mediaId)`、`deleteKeysForMedia(ids)`(`albums.ts#deleteMediaByIds` 调用)、`listKeys`(含 `scope: global|file`、`filename`)、`deleteKeyById`、`deleteKeyByValue`、`verifyKey(key, countUse, mediaId?)`(过期即惰性删除;**全局密钥对任何文件有效,单文件密钥只对其绑定的 `mediaId` 有效**,不传 `mediaId` 只认全局密钥)、`purgeExpiredKeys()`(每小时定时,顺带清理已不存在文件的遗留单文件密钥)。全局密钥明文只在创建响应里出现一次;单文件密钥明文管理员可随时查看。
@@ -494,7 +496,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **单点准入调度(`admission.ts` + `queue.ts`,状态在 `globalThis.__pgsQueue2`)**
 - `enqueue(id, priority = false)`:`priority=true` 插队到最前;任务类别(`image|heic|video`)与内存估算由解码前的轻量探测补全;同 id 去重;若该 id 正在运行,登记进 `dirty`,运行结束后自动补跑一次;若该 id 正处于失败退避等待,则取消退避定时器并立即重新入队。失败重试期间(1s/4s/16s)id 记在 `retryTimers`,`idle()` / `idleIds()`(`upload?wait=1`)据此判断「还没处理完」,不会在退避窗口内提前返回;`cancelRetry(ids)` 供媒体删除后取消待触发的重试。
-- **解码前轻量探测**:`pump()` 对队首窗口未探测的任务调用 `probeMedia(id)`(`probeLimiter(4)` 并发,不占解码内存预算);若探测返回 `reject`(超过 `MEDIA_MAX_INPUT_MP` 或 `MEDIA_MAX_EST_MB`),直接调 `rejectMedia(id, reason)` 写 `[LIMIT]` 失败并摘除,不进入解码。
+- **解码前轻量探测**:`pump()` 对队首窗口未探测的任务调用 `probeMedia(id)`(`probeLimiter(4)` 并发,不占解码内存预算);若探测返回 `reject`(超过有效像素上限或有效内存上限,见 §6.8 `limits.ts`;手动重试的任务按放宽后的上限探测),直接调 `rejectMedia(id, reason)` 写 `[LIMIT]` 失败并摘除,不进入解码。
 - **单点准入(`Scheduler`)**:所有等待只发生在 `admission.ts` 一处,判定顺序固定为:
   1. **总并发与类别并发池**:`totalConcurrency`(`THUMB_CONCURRENCY`)且类别池未满(`image = THUMB_CONCURRENCY`、`heic = HEIC_CONCURRENCY`、`video = VIDEO_CONCURRENCY`),某类别满额时跳过队首继续挑选后面可运行的其它类别任务(消除 HEIC 阻塞 JPEG 的队首阻塞);
   2. **软内存预算(`MEDIA_BUDGET_MB`)与压力折扣**:并发任务估算内存总和 ≤ 有效预算;单个超软预算的大任务仅在当前无任何媒体任务运行时允许**独占启动**(`exclusive`);`MEDIA_BUDGET_MB=0` 时关闭预算约束;
@@ -586,7 +588,8 @@ POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:i
 3. **图片**:
    - `storage === 'ext'` 的常规图片先 `copyFile(..., COPYFILE_FICLONE)` 复制到 `tmp/src-*` 私有副本,防止外部截断引发 `SIGBUS`。
    - HEIC 调 `heicToJpeg(file)` 转 JPEG Buffer;BMP 调 `bmpInput(file)`(优先 `ffmpeg` 文件进文件出转 `tmp/bmp-*.png`,失败回退内置 `decodeBmp`)。
-   - **大图(艺术扫描,数百 MB / 数百 MP)**:基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF 在 `sequentialRead` + 一次性缩放下内存与像素数基本无关(300MP JPEG 实测峰值 RSS ≈270MB、935MB PNG ≈210MB),探测阶段按 `streamSafe` 走低内存通道,不再因「像素 × 2.2MB/MP」被误拒;渐进 JPEG / 隔行 PNG / CMYK 等无法流式的大图仍按整图缓冲估算,超硬限制以 `[LIMIT]` 失败并在错误信息里说明原因。`ext` 挂载文件的私有副本在临时盘剩余空间不足(< 文件大小 + `MIN_FREE_DISK_MB`)且为 JPEG/PNG/TIFF 时跳过复制、直接读原文件。读到真实尺寸后 `processMedia` 会用真实估算再把关一次(`[LIMIT]` 开头的错误不重试)。HD 同理:`streamSafe` 的大图像素上限放宽到 `MEDIA_MAX_INPUT_MP`,静态转换启用 `sequentialRead`。
+   - **大图(艺术扫描,数百 MB / 数百 MP)**:基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF 在 `sequentialRead` + 一次性缩放下内存与像素数基本无关(300MP JPEG 实测峰值 RSS ≈270MB、935MB PNG ≈210MB),探测阶段按 `streamSafe` 走低内存通道,不再因「像素 × 2.2MB/MP」被误拒;渐进 JPEG / 隔行 PNG / CMYK 等无法流式的大图仍按整图缓冲估算,超硬限制以 `[LIMIT]` 失败并在错误信息里说明原因。`ext` 挂载文件的私有副本在临时盘剩余空间不足(< 文件大小 + `MIN_FREE_DISK_MB`)且为 JPEG/PNG/TIFF 时跳过复制、直接读原文件。读到真实尺寸后 `processMedia` 会用真实估算再把关一次(`[LIMIT]` 开头的错误不重试)。HD 同理:`streamSafe` 的大图像素上限放宽到 `max(HD_MAX_INPUT_MP, pixelCapMp(true))`,静态转换启用 `sequentialRead`。
+   - **超限不再是「死胡同」(v1.6.6,`media/limits.ts`)**:`[LIMIT]` 只代表「自动处理的保守阈值挡住了」,不代表这张图处理不了。① 流式安全大图的像素上限单独放宽(`MEDIA_MAX_STREAM_MP`,默认 4000);② 流式估算按真实扫描图重标定(490MP ≈ 333MB);③ 用户点击「重新处理」(设置 → 系统状态底部按钮 `POST /system/reprocess`、详情页单文件重处理、`/media/batch reprocess`、CLI)时,`[LIMIT]` / `[INTERRUPTED]` 的文件被 `markForce`:像素上限放宽(流式 20000MP / 其余 5000MP)、内存上限放宽到物理内存(容器内存 ×90% − 基础占用),在队列里**独占启动**逐张处理,排在其它普通文件之后;④ 只有估算仍超过物理内存才再次以 `[LIMIT]` 失败,文案写明已放宽到多少 MB、仍装不下、需要更大内存的容器。普通失败(损坏 / 不支持)不放宽安全阀。
    - `makeDerived(id, input)`:`sharp(input, INPUT_OPTS).rotate().resize(PREVIEW_WIDTH).webp({quality:84}).toFile(previewTmp)`,再以 `previewTmp` 为输入缩到 `THUMB_WIDTH` 写 `thumbTmp`,取 1×1 平均色后原子 `rename` 到 `derived/`。
    - `extractImageMeta(file, facts, tz)` 读取原文件头部(`EXIF_READ_BYTES`,TIFF 逐级放大到 64MB)提取 EXIF/XMP/IPTC/ICC/PNG 文本块与 AI 参数。
 4. **视频**:`videoGate(probeVideo)` → 多候选时间点 `videoGate(grabVideoFrame)` 抽帧并用 `isBlankFrame()` 跳过纯黑片头 → `makeDerived`。
@@ -728,8 +731,8 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/media/frame/:token/save` | upload | `{album?(相册代码,缺省=未归类)}` | 把暂存截图存入相册(走与上传相同的入库流程),返回 `{id, filename, album, link}`;token 不存在/过期/不属于自己 → 404 |
 | DELETE `/media/frame/:token` | upload | — | 取消抽帧或放弃已抽好的截图(杀 ffmpeg + 删残留);幂等,返回 `{cancelled:true}` |
 | GET `/media/:id/playback` | public(与详情同样的可见性) | `variant=remux\|h264`(必填)、`prepare=1`(不存在时启动后台任务) | **视频兼容播放状态**(MKV/HEVC 10-bit 等浏览器无法直接解码的视频,见 §6.10):`{variant,status:idle\|queued\|running\|ready\|failed\|disabled,progress(0..1),error,url}`,`ready` 时 `url` 为可直接播放的 `stream.mp4?…&v=<variant>` 地址;`disabled` = 无 ffmpeg 或 `VIDEO_TRANSCODE=false` |
-| POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据 |
-| POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending` |
+| POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据;**手动重试:放宽像素 / 内存上限并独占处理一次**(`limits.ts#markForce`),因 `[LIMIT]` 超限失败的大图可借此恢复 |
+| POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending`;响应 `{queued, limited, interrupted}`,后两者是其中因 `[LIMIT]` / `[INTERRUPTED]` 失败、本次按放宽上限强制重试的文件数 |
 | POST `/system/regenerate-derived` | media.edit | — | 把全部 `status=ready` 的记录重新入队,重新生成派生图与元数据(不改状态,生成完成前仍显示旧图);大库会长时间占满队列,慎用(CLI:`pgs regenerate-derived`) |
 | POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(`local` 或 `s3`)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
 | POST `/media/upload/init` | upload | `{filename, size(字节), mime?}` | **分片上传 · 声明**(见 §6.8 `chunks.ts`):返回 `{uploadId, chunkSize, total, size}`;`size` 超过 `MAX_UPLOAD_MB` → 413,`UPLOAD_CHUNK_MB=0` → 400 `chunk_disabled`,磁盘不足 507 |
@@ -893,7 +896,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `VIDEO_TRANSCODE` | true | 视频兼容播放总开关:浏览器无法直接解码的视频(MKV、HEVC 10-bit、DivX、AC-3 音轨等)由服务端 remux/转码为 H.264+AAC 的 MP4 缓存;`false` 则这类视频只能原样输出(需要 ffmpeg/ffprobe) |
 | `VIDEO_TRANSCODE_CONCURRENCY` | 1 | 同时进行的 H.264 转码任务数(1-4;CPU 密集,小机器不要调大) |
 | `SHARP_CONCURRENCY` | 2 | 每个 sharp 任务的 libvips 线程数(1-16;1C1G 低内存机器建议设 1) |
-| `MEDIA_MAX_INPUT_MP` | 1000 | 派生图允许的最大输入百万像素(10-5000;超出以 `[LIMIT]` 拒绝,绝不被 `corrupt.ts` 误删原图)。内存安全由「估算 + `MEDIA_MAX_EST_MB`」负责,已校验流式解码的大图不会因它被拦 |
+| `MEDIA_MAX_INPUT_MP` | 1000 | 派生图允许的最大输入百万像素(10-5000;超出以 `[LIMIT]` 拒绝,绝不被 `corrupt.ts` 误删原图)。对**非流式**编码(渐进 JPEG / 隔行 PNG / CMYK / 未知)生效;流式安全大图用下一行 |
+| `MEDIA_MAX_STREAM_MP` | 4000 | 流式安全大图(基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF)的像素上限(10-20000),实际取它与 `MEDIA_MAX_INPUT_MP` 的较大者。这类编码内存与像素数基本无关,只多花 CPU 时间;保留上限是为了挡「几 MB 文件声明 10 万×10 万像素」的解压炸弹。手动「重新处理」可放宽到 20000MP,见 §6.8 `limits.ts` |
 | `MEDIA_BUDGET_MB` | 自动推导 | 媒体处理软内存预算(MB,0-65536;默认按 `(limit×0.85 − baseRss)×0.7` 钳制在 256~2048;`0` 关闭预算约束) |
 | `MEDIA_MAX_EST_MB` | `MEDIA_BUDGET_MB×1.5` | 单任务估算内存硬上限(MB,0-65536;超出直接以 `[LIMIT]` 拒绝;`0` 关闭硬上限) |
 | `MEDIA_PRESSURE_GUARD` | true | 动态内存压力保护开关(根据 cgroup `anon`/RSS 水位自动折扣预算或暂停重任务) |
@@ -951,7 +955,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 老化阈值 `agingMs` / HD 等待超时 | 30s / 15s | `admission.ts` / `hd/service.ts` | 防大任务饥饿 / 超时返回 503 `hd_busy` |
 | 启动恢复 pending 上限 | 20000 条 | `ready.ts` | 超出只警告 |
 | 缓存 TTL | 相册树 10s、相册统计 5s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
-| 流式大图低内存通道 | `LARGE_STREAM_COEF` = 40MB + 1.0MB/MP;`streamSafe` 判定:JPEG SOF0/1·8 位·1/3 分量、PNG 非隔行、TIFF 条带/瓦片未压缩块 ≤32MB(`TIFF_STREAM_BLOCK_BYTES`)·非 CMYK·8/16 位 | `media/estimate.ts` / `media/headers.ts` | 数百 MB 艺术扫描图不再被误判超限 |
+| 流式大图低内存通道 | `LARGE_STREAM_COEFS`:derive = 210MB + 0.25MB/MP,hd-miss = 330MB + 0.25MB/MP(v1.6.6 按 490MP 真实扫描图实测重标定,此前 40MB + 1.0MB/MP 在 512MB~1GB 容器里把 490MP 估成 530MB 而误拒);`streamSafe` 判定:JPEG SOF0/1·8 位·1/3 分量、PNG 非隔行、TIFF 条带/瓦片未压缩块 ≤32MB(`TIFF_STREAM_BLOCK_BYTES`)·非 CMYK·8/16 位 | `media/estimate.ts` / `media/headers.ts` | 数百 MB 艺术扫描图不再被误判超限 |
 | 软删除宽限期 `MISSING_GRACE_MS` | 7 天 | `albums.ts` | — |
 | 黑名单失效记录自动清理 | 每 10 分钟检测,连续 2 次确认源文件缺失才删(`BLOCKLIST_PRUNE_INTERVAL_MS` / `BLOCKLIST_PRUNE_STRIKES`) | `blocklist.ts` / `ready.ts` | — |
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
@@ -1051,7 +1055,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改 HD 限流 / 封禁规则 | `config.hd.rate`、`server/hd/guard.ts`;安全日志在 `DATA_DIR/logs/security.log` |
 | 改 HD 缓存策略 | `server/hd/cache.ts`(基图 + 游客水印成品缓存,版本号在 `service.ts#versionOf`);容量/TTL 用 `HD_CACHE_*` |
 | 改队列 / 准入预算 / 内存估算 / 压力保护 | `server/admission.ts`、`server/queue.ts`、`server/pressure.ts`、`media/probe.ts`、`media/estimate.ts`;改动后重跑 `scripts/bench/*` 并对照 §16 |
-| 改派生图输入限制 / 质量 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_EST_MB`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
+| 改派生图输入限制 / 质量 / 手动重试放宽规则 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_STREAM_MP`、`MEDIA_MAX_EST_MB`、`media/limits.ts`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
@@ -1116,7 +1120,7 @@ CI:`ci.yml`(一致性校验 + 单元测试 + typecheck + lint + build,Node 22);`
 ### 16.1 结论摘要
 
 1. **RSS 峰值 ≈ 基线 + Σ(同时在解码的任务的工作集)**。单个任务的工作集由「输入像素数 × 每像素字节 × 格式布局系数」决定,**与输出 Buffer 无关**:preview/thumb 输出均值仅约 176KB / 50KB,把 `toBuffer()` 改成 `toFile()` 仅作为代码卫生,峰值完全相同。
-2. **格式布局系数差异巨大**:常规 PNG / TIFF / 基线 JPEG 在 `sequentialRead` 下是流式解码,工作集约 0.7~1.5 字节/像素(大图实测更低:300MP 基线 JPEG 峰值 RSS ≈272MB、935MB 的 300MP PNG ≈208MB、550MB 的 140MP LZW TIFF ≈182MB,斜率 ≤0.6MB/MP,故 `estimate.ts` 对已校验 `streamSafe` 的输入另设 `LARGE_STREAM_COEF`);**隔行(interlaced)PNG** 与**渐进式(progressive)JPEG** 必须整幅缓冲,约 3.4~3.8 字节/像素;**CMYK** 色彩空间转换最重(可达 15~30 MB/MP)。`sharp().metadata()` 的 `isProgressive` / `space` / `depth` 在解码前由 `probe.ts` 只读文件头(256KB)即可零解码识别。
+2. **格式布局系数差异巨大**:常规 PNG / TIFF / 基线 JPEG 在 `sequentialRead` 下是流式解码,工作集约 0.7~1.5 字节/像素(大图实测更低:300MP 基线 JPEG 峰值 RSS ≈272MB、935MB 的 300MP PNG ≈208MB、550MB 的 140MP LZW TIFF ≈182MB,斜率 ≤0.6MB/MP,故 `estimate.ts` 对已校验 `streamSafe` 的输入另设 `LARGE_STREAM_COEFS`;v1.6.6 用 158MB / 16325×30000=490MP 真实扫描 JPEG 复测,峰值 RSS 仅 239MB,与 200MP 合成图 234MB 相同,HD 4096×4096 输出 ≈290MB);**隔行(interlaced)PNG** 与**渐进式(progressive)JPEG** 必须整幅缓冲,约 3.4~3.8 字节/像素;**CMYK** 色彩空间转换最重(可达 15~30 MB/MP)。`sharp().metadata()` 的 `isProgressive` / `space` / `depth` 在解码前由 `probe.ts` 只读文件头(256KB)即可零解码识别。
 3. **像素加权单点准入(`admission.ts` + `estimate.ts`)**:仅按"任务个数"限制并发会让 4 个 100MP 隔行 PNG 打出 1430MB 峰值;引入按「格式布局 × 百万像素」估算的软预算(`MEDIA_BUDGET_MB`)与硬限制(`MEDIA_MAX_EST_MB`)后,4×100MP 隔行 PNG 峰值降至约 500MB,而常规小图吞吐不受影响;类别并发池(`image/heic/video`)同时消除了 HEIC 嵌套闸门造成的队首阻塞。
 4. **HD 水印合成与游客成品缓存**:水印层通过 raw 画布直裁单次编码 PNG(消除双重 PNG 编解码);未登录游客在可信域名下命中水印成品缓存时不再执行 sharp 水印合成,重复打开同一张大图服务端 CPU 与瞬时内存开销接近零。
 5. **动态内存压力保护(`pressure.ts`)**:每秒根据容器 cgroup `memory.stat` 的 `anon`(不计可回收文件页缓存)与 `memory.max` 比值调整 `normal / elevated / high / critical` 四级水位,即使估算偏低也能防止容器 OOM kill。

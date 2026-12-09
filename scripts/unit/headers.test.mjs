@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { jpegInfo, pngInfo, tiffInfo, rasterInfo } from "../../src/server/media/headers.ts";
-import { estimateMemory } from "../../src/server/media/estimate.ts";
+import { estimateMemory, limitMessage, pixelLimitMessage } from "../../src/server/media/estimate.ts";
 
 const reader = (buf) => async (off, len) => buf.subarray(off, Math.min(buf.length, off + len));
 
@@ -150,4 +150,32 @@ test("估算:小图 streamSafe 不改变既有估算(取较小者);渐进/CMYK �
   const prog = { format: "jpeg", width: 12000, height: 8000, progressive: true, streamSafe: true };
   assert.equal(estimateMemory(prog, "derive").streamSafe, undefined); // layout=buffered 不适用
   assert.ok(estimateMemory(prog, "derive").estMB > 300);
+});
+
+test("估算(v1.6.6 重标定):真实 158MB / 490MP 艺术扫描 JPEG 估算 ≥ 实测峰值 239MB 且 < 400MB,512MB 容器的硬限制(384MB)放得下", () => {
+  const meta = { format: "jpeg", width: 16325, height: 30000, streamSafe: true };
+  const d = estimateMemory(meta, "derive");
+  assert.ok(d.estMB >= 239 && d.estMB < 384, `derive ${d.estMB}`);
+  const hd = estimateMemory(meta, "hd-miss");
+  assert.ok(hd.estMB >= 292, `HD 4096×4096 输出实测峰值 ≈292MB:${hd.estMB}`);
+  // 像素数翻倍,估算只小幅增长(内存与像素数基本无关)
+  const d2 = estimateMemory({ ...meta, height: 60000 }, "derive");
+  assert.ok(d2.estMB - d.estMB < 150, `${d.estMB} → ${d2.estMB}`);
+});
+
+test("估算:非流式(渐进 JPEG)大图仍按整图缓冲估算,不因重标定变得「过于乐观」", () => {
+  const e = estimateMemory({ format: "jpeg", width: 16325, height: 30000, progressive: true, streamSafe: false }, "derive");
+  assert.ok(e.estMB > 1500, `${e.estMB}`);
+  assert.equal(e.streamSafe, undefined);
+});
+
+test("[LIMIT] 文案:自动处理提示可「重新处理」放宽;手动重试仍超限则写明物理上限;像素文案按编码指向正确的配置项", () => {
+  const est = estimateMemory({ format: "jpeg", width: 30000, height: 30000, progressive: true }, "derive");
+  const auto = limitMessage(est, 600);
+  assert.ok(auto.startsWith("[LIMIT]") && /重新处理/.test(auto) && /MEDIA_MAX_EST_MB/.test(auto), auto);
+  const forced = limitMessage(est, 3000, { force: true, ceilingMB: 3000 });
+  assert.ok(forced.startsWith("[LIMIT]") && /手动重试/.test(forced) && /3000MB/.test(forced), forced);
+  assert.ok(/MEDIA_MAX_STREAM_MP/.test(pixelLimitMessage(40000, 40000, 4000, { streamSafe: true })));
+  assert.ok(/MEDIA_MAX_INPUT_MP/.test(pixelLimitMessage(40000, 40000, 1000, { streamSafe: false })));
+  assert.ok(/无法再放宽/.test(pixelLimitMessage(200000, 200000, 20000, { force: true })));
 });

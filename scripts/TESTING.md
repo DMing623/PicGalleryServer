@@ -12,7 +12,7 @@
 | `test-e2e.mjs` | **REST API 端到端**(约 420 条断言,分 11 个章节,含 MP4 Range 200/206/416/HEAD/If-Range 与 Fast Start 校验、视频兼容播放(`/playback` 后台生成 H.264 + `?v=h264` 取回),可用 `ONLY=` 单跑) | 对已运行的服务 |
 | `test-cli.mjs` | **命令行 `cli/pgs.mjs`** 全部子命令 + 错误路径(约 85 条断言) | 对已运行的服务 |
 | `test-hd.mjs` | 高清预览(HD):令牌/水印/缓存/限流/异常批量访问封禁、**游客水印成品缓存**(命中/权限重校验/Key 隔离/伪造 Host/登录用户不串用/替换与删除失效)、BMP 高清预览、**静态/动态 WebP 高清预览**(多帧缩放/透明通道/帧延迟/循环次数/首帧水印/旧缓存升级/截断动图首帧抢救与安全降级,约 92 条断言) | 对已运行的服务,需要 `DATA_DIR` 与 `SESSION_SECRET`;水印成品缓存要求服务配置 `ALLOWED_HOSTS` 或 `PUBLIC_BASE_URL`(matrix/docker 脚本已配置,未配置时相关断言降级为校验「不缓存」);水印成品是**异步落盘**,凡涉及「磁盘成品数量」的断言一律用收敛后计数(连续两次统计一致才算稳定),避免慢机器/高负载下误报 |
-| `test-media.mjs` | 媒体内存治理:`/status` 观测字段、超像素上限 → `[LIMIT]`、自动清理绝不删 `[LIMIT]` 原文件、重处理幂等、预算归零 | 服务须以 `MEDIA_MAX_INPUT_MP=10` 启动(matrix/docker 脚本自动处理) |
+| `test-media.mjs` | 媒体内存治理:`/status` 观测字段、超像素上限 → `[LIMIT]`(文案提示可「重新处理」)、自动清理绝不删 `[LIMIT]` 原文件、**手动重新处理放宽上限后流式大图强制重试成功(v1.6.6)**、`/system/reprocess` 返回 `limited` 计数、预算归零 | 服务须以 `MEDIA_MAX_INPUT_MP=10 MEDIA_MAX_STREAM_MP=10` 启动(matrix/docker 脚本自动处理) |
 | `test-matrix.mjs` | **一键编排**:对 PostgreSQL 与 SQLite 各起一个全新服务,依次跑 e2e → cli → hd → 重启持久化检查,并扫描服务日志里的未处理异常 | 本机全链路入口 |
 | `test-docker.sh` | **容器镜像测试**:用 docker 起真实镜像(Postgres/SQLite 各一轮),宿主机跑 e2e/cli/hd,再检查应用进程 uid、ffmpeg、jemalloc、数据目录可写、**无前缀环境变量真正进容器并生效**、cgroup 观测与预算推导、重启持久化、HEALTHCHECK;最后单起一个容器跑 `test-media`。`RUN_AS=1000`/任意 uid 可模拟「平台以非 root 直接启动镜像」,`MEM_LIMIT`/`CPUS` 带 cgroup 限制运行 | 需要 Docker;**宿主机用户也不必是 root**(`DOCKER="sudo docker"` 即可;容器写出的文件用一次性 root 容器清理) |
 | `test-compose.sh` | **compose 变量传递校验**:`docker compose config` 展开不同 `.env`,验证无前缀名直接生效、`PGS_*` 旧名兼容且无前缀优先、不设置时传空串(默认值交还 `config.ts`)、必填项缺失即报错、镜像默认 tag = `package.json` 版本;并跑 `check-config` | 只需 `docker compose` CLI,**不启动容器、不需要守护进程、不需要 root** |

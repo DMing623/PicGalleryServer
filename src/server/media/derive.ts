@@ -15,7 +15,8 @@ import { invalidateVideoCache, prewarmVideoFastStart } from "./faststart";
 import { invalidateHd } from "../hd/cache";
 import { getSite } from "../settings";
 import { decodeBmp, isBmp } from "./bmp";
-import { estimateMemory, limitMessage } from "./estimate";
+import { estimateMemory, limitMessage, pixelLimitMessage } from "./estimate";
+import { clearForce, hardLimitMB, inputOptions, isForced, physicalCeilingMB, pixelCapMp } from "./limits";
 import { rasterInfoFile } from "./headers";
 import { isHeic } from "./types";
 import { limiter } from "../queue";
@@ -59,9 +60,10 @@ export async function dropLocalHint(id: string) {
 }
 
 /** 解压炸弹防护 + 顺序读(降低内存峰值);不要从原图 clone 两次,见 issue §10.3 */
-const INPUT_OPTS = { failOn: "none" as const, limitInputPixels: config.media.maxInputMp * 1_000_000, sequentialRead: true };
+const INPUT_OPTS = inputOptions(config.media.maxInputMp);
 
-async function makeDerived(id: string, input: string | Buffer) {
+/** `opts`:原图输入选项(像素上限随「流式安全 / 手动强制重试」变化,见 limits.ts);第二步以预览图为输入,恒用默认选项 */
+async function makeDerived(id: string, input: string | Buffer, opts: ReturnType<typeof inputOptions> = INPUT_OPTS) {
   const previewDst = derivedPath(id, "preview");
   const thumbDst = derivedPath(id, "thumb");
   await fs.mkdir(path.dirname(previewDst), { recursive: true });
@@ -69,7 +71,7 @@ async function makeDerived(id: string, input: string | Buffer) {
   const previewTmp = `${previewDst}.${suffix}.tmp`;
   const thumbTmp = `${thumbDst}.${suffix}.tmp`;
   try {
-    await sharp(input, INPUT_OPTS)
+    await sharp(input, opts)
       .rotate()
       .resize({ width: config.previewWidth, height: config.previewWidth, fit: "inside", withoutEnlargement: true })
       .webp({ quality: 84 }) // 不调用 keepMetadata/withMetadata:输出不含 EXIF/XMP/ICC 等元数据
@@ -159,6 +161,7 @@ async function isBlankFrame(file: string): Promise<boolean> {
 
 /** 超限拒绝(探测阶段发现):不解码、不重试,以 [LIMIT] 前缀标记失败;corrupt.ts 绝不自动清理这类记录 */
 export async function rejectMedia(id: string, reason: string): Promise<void> {
+  clearForce(id);
   await db.update(media).set({ status: "failed", processingStartedMs: null, error: reason.slice(0, 500) }).where(eq(media.id, id));
   await dropLocalHint(id);
 }
@@ -185,6 +188,10 @@ export async function processMedia(id: string): Promise<void> {
   // 会 mmap 源文件,文件在读取途中被截断会让整个 Node 进程收到 SIGBUS 直接崩溃,
   // 所以 ext 图片先复制一份私有副本再交给 sharp(支持 reflink 的文件系统上几乎零成本)。
   let privateCopy: string | null = null;
+  // 用户手动「重新处理」→ 放宽像素 / 内存上限(limits.ts);下面记录实际生效的像素上限,供失败文案使用
+  const force = isForced(id);
+  let capUsed = pixelCapMp(false, force);
+  let streamUsed = false;
   let bmpCleanup: (() => Promise<void>) | null = null;
   try {
     mat = hint
@@ -217,25 +224,31 @@ export async function processMedia(id: string): Promise<void> {
         input = b.input;
         bmpCleanup = b.cleanup;
       }
-      const m = await sharp(input, INPUT_OPTS).metadata();
+      // 先按文件头判定「是否流式安全」(决定像素上限与内存估算口径),再读元数据
+      const ri = !isHeic(row.filename) && !isBmp(row.filename) && typeof input === "string" ? await rasterInfoFile(input) : null;
+      capUsed = pixelCapMp(ri?.streamSafe, force);
+      streamUsed = !!ri?.streamSafe;
+      const opts = inputOptions(capUsed);
+      const m = await sharp(input, opts).metadata();
       const swap = (m.orientation ?? 1) >= 5 && (m.orientation ?? 1) <= 8;
       const width = (swap ? m.height : m.width) ?? 0;
       const height = (swap ? m.width : m.height) ?? 0;
       // 探测阶段读不出尺寸的文件(只能按文件大小反推,不会被拒绝)到这里才第一次知道真实尺寸与编码布局:
-      // 用真实估算再把关。超限在解码之前以 [LIMIT] 失败(不重试、不判为损坏);已校验流式解码的大图则放行
-      const hardMax = config.media.hardMaxMB;
+      // 用真实估算再把关。超限在解码之前以 [LIMIT] 失败(不重试、不判为损坏);已校验流式解码的大图则放行。
+      // 手动重试放宽到物理内存上限(hardLimitMB(true))
+      const hardMax = hardLimitMB(force);
+      if (width > 0 && height > 0 && (width * height) / 1e6 > capUsed) throw new Error(pixelLimitMessage(width, height, capUsed, { streamSafe: streamUsed, force }));
       if (hardMax > 0 && !isHeic(row.filename) && !isBmp(row.filename)) {
-        const ri = typeof input === "string" ? await rasterInfoFile(input) : null;
         const est = estimateMemory(
           { format: m.format, width, height, progressive: !!m.isProgressive, depth: m.depth, space: m.space, channels: m.channels, streamSafe: ri?.streamSafe },
           "derive",
           { filename: row.filename },
         );
-        if (est.estMB > hardMax) throw new Error(limitMessage(est, hardMax));
+        if (est.estMB > hardMax) throw new Error(limitMessage(est, hardMax, { force, ceilingMB: physicalCeilingMB() }));
       }
       patch.width = width;
       patch.height = height;
-      patch.color = await makeDerived(id, input);
+      patch.color = await makeDerived(id, input, opts);
       const r = await extractImageMeta(file, {
         format: isHeic(row.filename) ? "heic" : isBmp(row.filename) ? "bmp" : m.format,
         width, height, space: m.space, depth: m.depth, hasAlpha: m.hasAlpha, density: m.density,
@@ -287,18 +300,22 @@ export async function processMedia(id: string): Promise<void> {
       .update(media)
       .set({ ...patch, meta, status: "ready", error: null, attempts: 0, processingStartedMs: null, searchText: buildSearchText(row.filename, meta) })
       .where(eq(media.id, id));
+    clearForce(id); // 成功:这次手动重试的放宽标记用完即弃
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
     // 触发输入像素上限(例如探测阶段读不到尺寸的格式):属于「超限」而非「损坏」,
     // 以 [LIMIT] 标记、不重试,并保证 corrupt.ts 不会自动物理删除原文件
     if (msg.startsWith("[LIMIT]")) {
+      clearForce(id);
       await db.update(media).set({ status: "failed", processingStartedMs: null, error: msg.slice(0, 500) }).where(eq(media.id, id));
       return;
     }
     if (/pixel limit/i.test(msg)) {
+      clearForce(id);
+      const knob = streamUsed ? "MEDIA_MAX_STREAM_MP" : "MEDIA_MAX_INPUT_MP";
       await db
         .update(media)
-        .set({ status: "failed", processingStartedMs: null, error: `[LIMIT] 图片超过输入像素上限 ${config.media.maxInputMp}MP(可调大 MEDIA_MAX_INPUT_MP 后点击「重新处理」)` })
+        .set({ status: "failed", processingStartedMs: null, error: force ? `[LIMIT] 图片超过手动重试的像素上限 ${capUsed}MP,已无法再放宽` : `[LIMIT] 图片超过输入像素上限 ${capUsed}MP(可调大 ${knob},或点击「重新处理」放宽后再试一次)` })
         .where(eq(media.id, id));
       return;
     }

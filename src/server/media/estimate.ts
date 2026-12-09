@@ -71,13 +71,19 @@ export const COEFS: Record<"derive" | "hd-miss", Record<Layout, Coef>> = {
 };
 /**
  * 流式大图低内存通道:已校验逐行流式解码的输入 + `sequentialRead` + 一次性缩放到目标宽度(libvips 只缓存少量扫描行)。
- * 实测(sharp 0.35 / libvips 8.18,线程 2,噪声素材=不可压缩最坏情况,峰值 RSS 含 Node 基线 ≈85MB):
- *   基线 JPEG 140MP ≈178MB、300MP ≈272MB;PNG 140MP ≈168MB、300MP(935MB 文件)≈208MB;
- *   LZW 条带 / 瓦片 TIFF 140MP(550MB 文件)≈170~182MB;带 EXIF 旋转(orientation=6)无额外开销。
- * 实测斜率 ≤0.6MB/MP,这里取 1.0MB/MP + 固定 40MB(约 2 倍余量)。
+ * 内存与像素数几乎无关:v1.6.6 在 sharp 0.35 / libvips 8.18(线程 2)上用真实 158MB 艺术扫描 JPEG(16325×30000=490MP)与
+ * 合成 200MP JPEG 复测——峰值 RSS(含 Node 基线 ≈70MB)分别为 239MB 与 234MB,两者相差不到 3%,像素数相差 2.4 倍;
+ * 输出放大到 HD 上限 4096×4096 时 ≈290MB。此前版本按「1MB/MP」估算,490MP 被估成 530MB(远高于实测的一倍多),
+ * 在 512MB~1GB 的小容器里被硬限制误拒为 [LIMIT]。
+ * 现改为「固定部分(Node 基线 + libvips 线程缓冲,随输出尺寸增长)+ 极小的每 MP 斜率」,峰值 RSS 约 1.3~1.4 倍余量:
+ *   derive   :210MB + 0.25MB/MP(490MP ≈ 333MB,实测 239MB;300MP ≈ 285MB,实测 272MB 的旧合成噪声素材)
+ *   hd-miss  :330MB + 0.25MB/MP(HD 输出最宽 4096,峰值更高)
  * 与旧「流式」系数取较小值,所以小图的估算与准入完全不变。渐进 JPEG / 隔行 PNG / CMYK 等不能流式的编码不适用。
  */
-export const LARGE_STREAM_COEF: Coef = { fixed: 40, perMp: 1.0, source: "measured-synthetic", confidence: "medium" };
+export const LARGE_STREAM_COEFS: Record<"derive" | "hd-miss", Coef> = {
+  derive: { fixed: 210, perMp: 0.25, source: "measured-synthetic", confidence: "medium" },
+  "hd-miss": { fixed: 330, perMp: 0.25, source: "measured-synthetic", confidence: "medium" },
+};
 
 /** HD 水印合成阶段(基图 + 水印层 + 合成 + 编码):以 2560×1707 约 54MB 的观测为参照,按 12 B/px 外推 */
 export const WM_COEF: Coef = { fixed: 8, perMp: 12, source: "calculated", confidence: "medium" };
@@ -159,21 +165,39 @@ export function estimateMemory(meta: ProbeMeta, stage: EstStage, opts: { filenam
   const normal = pack(coef, mp, layout, reason, deep);
   // 已校验为逐行流式解码的大图:取「流式大图通道」与旧系数中较小者(两者都是上界,取小只会让大图不再被误杀)
   if (meta.streamSafe && known && layout === "stream" && multiFrame === false && (pages === 1 || stage === "derive")) {
-    const fast = pack(LARGE_STREAM_COEF, mp, layout, `${reason}、已校验逐行流式解码(低内存大图通道)`, deep);
+    const fast = pack(LARGE_STREAM_COEFS[stage], mp, layout, `${reason}、已校验逐行流式解码(低内存大图通道)`, deep);
     if (fast.estMB < normal.estMB) return { ...fast, streamSafe: true };
     return { ...normal, streamSafe: true };
   }
   return normal;
 }
 
-/** 硬限制拒绝时的说明(写入 media.error,前缀 [LIMIT] 固定,corrupt.ts 据此绝不自动清理) */
-export function limitMessage(est: MediaMemoryEstimate, hardMaxMB: number): string {
-  const hint = est.streamSafe ? "" : "该编码无法逐行流式解码(渐进/隔行/CMYK 等),内存随像素数增长;";
-  return `[LIMIT] 超出内存上限:${est.reason},估算需要约 ${est.estMB}MB,超过上限 ${hardMaxMB}MB(${hint}可调大 MEDIA_MAX_EST_MB 或容器内存后点击「重新处理」)`;
+export interface LimitMsgOpts {
+  /** 这次是用户手动重试(已放宽到物理内存上限)仍然装不下 */
+  force?: boolean;
+  /** 物理内存上限(MB),force 时写进说明 */
+  ceilingMB?: number;
 }
 
-export function pixelLimitMessage(width: number, height: number, maxMp: number): string {
-  return `[LIMIT] 图片 ${width}×${height}(${((width * height) / 1e6).toFixed(0)}MP)超过输入像素上限 ${maxMp}MP(可调大 MEDIA_MAX_INPUT_MP 后点击「重新处理」)`;
+/** 硬限制拒绝时的说明(写入 media.error,前缀 [LIMIT] 固定,corrupt.ts 据此绝不自动清理) */
+export function limitMessage(est: MediaMemoryEstimate, hardMaxMB: number, opts: LimitMsgOpts = {}): string {
+  const hint = est.streamSafe ? "" : "该编码无法逐行流式解码(渐进/隔行/CMYK 等),内存随像素数增长;";
+  if (opts.force) {
+    return `[LIMIT] 超出物理内存:${est.reason},估算需要约 ${est.estMB}MB,已按手动重试放宽到 ${hardMaxMB}MB(容器内存的 90% 扣除基础占用${opts.ceilingMB ? `,约 ${opts.ceilingMB}MB` : ""})仍装不下(${hint}需要更大内存的容器,或把该图另存为基线 JPEG / 非隔行 PNG / 条带 TIFF 后重新上传)`;
+  }
+  return `[LIMIT] 超出内存上限:${est.reason},估算需要约 ${est.estMB}MB,超过自动处理上限 ${hardMaxMB}MB(${hint}点击「重新处理」会放宽到物理内存上限并独占处理一次;也可调大 MEDIA_MAX_EST_MB 或容器内存)`;
+}
+
+export interface PixelMsgOpts {
+  streamSafe?: boolean;
+  force?: boolean;
+}
+
+export function pixelLimitMessage(width: number, height: number, maxMp: number, opts: PixelMsgOpts = {}): string {
+  const mp = ((width * height) / 1e6).toFixed(0);
+  if (opts.force) return `[LIMIT] 图片 ${width}×${height}(${mp}MP)超过手动重试的像素上限 ${maxMp}MP,已无法再放宽`;
+  const knob = opts.streamSafe ? "MEDIA_MAX_STREAM_MP" : "MEDIA_MAX_INPUT_MP";
+  return `[LIMIT] 图片 ${width}×${height}(${mp}MP)超过输入像素上限 ${maxMp}MP(可调大 ${knob},或点击「重新处理」放宽后再试一次)`;
 }
 
 /** error 前缀:非损坏类失败,绝不进入「疑似损坏文件」自动物理删除流程 */

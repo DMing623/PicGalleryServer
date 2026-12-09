@@ -3,15 +3,15 @@
 /**
  * 媒体内存治理的黑盒测试 —— 对一个【正在运行】的服务做验证(不需要 root、不需要 Docker)。
  *
- * 被测服务必须用 `MEDIA_MAX_INPUT_MP=10`(最小值)启动,test-matrix.mjs 的 media 阶段会自动这样做;
+ * 被测服务必须用 `MEDIA_MAX_INPUT_MP=10` + `MEDIA_MAX_STREAM_MP=10`(最小值)启动,test-matrix.mjs 的 media 阶段会自动这样做;
  * 单独运行:
- *   MEDIA_MAX_INPUT_MP=10 SHARP_CONCURRENCY=1 ADMIN_PASSWORD=test-pass-123 SESSION_SECRET=test-secret \
+ *   MEDIA_MAX_INPUT_MP=10 MEDIA_MAX_STREAM_MP=10 SHARP_CONCURRENCY=1 ADMIN_PASSWORD=test-pass-123 SESSION_SECRET=test-secret \
  *     DATA_DIR=/tmp/pgs-m DB_DRIVER=sqlite PORT=3300 node node_modules/next/dist/bin/next start -p 3300 &
  *   BASE=http://127.0.0.1:3300 ADMIN_PASSWORD=test-pass-123 DATA_DIR=/tmp/pgs-m node scripts/test-media.mjs
  *
  * 覆盖:/status 观测字段(external/arrayBuffers/cgroup/sharp/闸门/事件循环/类别队列/准入)、
  *       超过输入像素上限 → [LIMIT](不解码、不重试)、「疑似损坏文件」清理绝不删除 [LIMIT] 的原文件、
- *       重新处理幂等、批量小图全部 ready 且预算归零、普通图 HD 正常、非 root 下的数据目录可写。
+ *       手动「重新处理」放宽像素上限(流式安全大图强制重试成功,v1.6.6)、批量小图全部 ready 且预算归零、普通图 HD 正常、非 root 下的数据目录可写。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -66,7 +66,8 @@ const done = await waitProcessed(admin, [smallId, bigId], { timeout: 90_000 });
 t.eq(done[smallId].status, "ready", "正常图片 ready");
 t.eq(done[bigId].status, "failed", `${bigW}×${bigH}(>${maxMp}MP)被拒绝`);
 t.ok(String(done[bigId].error || "").startsWith("[LIMIT]"), "错误信息以 [LIMIT] 开头", String(done[bigId].error));
-t.ok(/MEDIA_MAX_INPUT_MP/.test(String(done[bigId].error || "")), "错误信息告诉用户该调哪个配置");
+t.ok(/MEDIA_MAX_(INPUT|STREAM)_MP/.test(String(done[bigId].error || "")), "错误信息告诉用户该调哪个配置");
+t.ok(/重新处理/.test(String(done[bigId].error || "")), "错误信息告诉用户可以点「重新处理」放宽上限再试");
 {
   const th = await admin.get(`/media/${smallId}/thumb`);
   t.eq(th.status, 200, "正常图片缩略图可取");
@@ -89,16 +90,22 @@ t.section("3. [LIMIT] 不是「疑似损坏」:不计入清理列表、清理不
   } else t.skip("磁盘上原文件仍在", "未提供 DATA_DIR");
 }
 
-t.section("4. 重新处理超限文件:幂等、不陷入重试循环");
+t.section("4. 手动重新处理超限文件:放宽上限后强制重试成功(v1.6.6)、不陷入重试循环");
 {
+  // 该图是基线 JPEG(流式安全,内存与像素数无关),只是超过了自动处理的像素上限;手动重新处理放宽到 20000MP 后应当成功
   const r = await admin.post(`/media/${bigId}/reprocess`);
   t.ok(r.status === 200, "reprocess 接口 200");
-  const d = (await waitProcessed(admin, [bigId], { timeout: 60_000 }))[bigId];
-  t.eq(d.status, "failed", "仍超限 → 再次以 failed 结束");
-  t.ok(String(d.error).startsWith("[LIMIT]"), "仍是 [LIMIT]");
+  const d = (await waitProcessed(admin, [bigId], { timeout: 90_000 }))[bigId];
+  t.eq(d.status, "ready", "强制重试后超限的流式大图处理成功");
+  t.ok(d.width * d.height > maxMp * 1e6, "原图确实超过自动处理上限", `${d.width}x${d.height}`);
+  const th = await admin.get(`/media/${bigId}/thumb`);
+  t.eq(th.status, 200, "强制重试后缩略图可取");
   await sleep(2500); // 若误入重试(退避 1s/4s/16s),这里会再次变化或 /status 的 retrying>0
   const s = await stat();
-  t.eq(s.queue.retrying, 0, "没有重试中的任务(超限不重试)");
+  t.eq(s.queue.retrying, 0, "没有重试中的任务");
+  // 全局「重新处理失败/待处理」接口:返回 limited / interrupted 计数
+  const g = await admin.post("/system/reprocess");
+  t.ok(g.status === 200 && typeof g.data.queued === "number" && typeof g.data.limited === "number", "/system/reprocess 返回 queued / limited / interrupted", JSON.stringify(g.data));
 }
 
 t.section("5. 批量小图:全部 ready,准入预算归零");

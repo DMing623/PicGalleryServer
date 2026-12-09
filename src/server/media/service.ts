@@ -8,6 +8,7 @@ import { config } from "../config";
 import { applyCompatRetention, compatRetentionInfo, describePlayback, parseRetentionDays } from "./compat";
 import { E } from "../http";
 import { enqueue } from "../queue";
+import { markForce } from "./limits";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
 
 /** 媒体查询、DTO 与更新。所有读取都经过可见性过滤。 */
@@ -380,6 +381,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       return { affected: results.filter((r) => r.ok).length, results };
     }
     case "reprocess":
+      markForce(ids); // 用户手动重新处理:放宽像素 / 内存上限,独占处理一次(media/limits.ts)
       await db.update(media).set({ status: "pending", error: null, attempts: 0, processingStartedMs: null }).where(inArray(media.id, ids));
       ids.forEach((i) => enqueue(i, true));
       return { affected: ids.length };
@@ -388,10 +390,32 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
   }
 }
 
-export async function reprocessFailed(): Promise<number> {
-  const rows = await db.select({ id: media.id }).from(media).where(inArray(media.status, ["failed", "pending"]));
+export interface ReprocessSummary {
+  /** 本次重新入队的文件总数 */
+  total: number;
+  /** 其中此前因 [LIMIT] 超限失败、本次按放宽上限强制尝试的文件数 */
+  limited: number;
+  /** 其中此前因 [INTERRUPTED] 多次中断而停止重试的文件数 */
+  interrupted: number;
+}
+
+/**
+ * 「重新处理失败/待处理文件」:
+ *  - 先读出失败原因再清空 error,否则无法区分哪些是 [LIMIT] 超限(它们要按放宽后的上限强制尝试一次)
+ *  - 只对 [LIMIT] / [INTERRUPTED] 的文件标记 force:这两类是「保守策略挡住的正常文件」,值得放宽重试;
+ *    普通失败(文件损坏、格式不支持)按常规流程重试即可,不应放宽安全阀
+ *  - 强制重试的任务会在队列里独占启动(其他图片任务跑完才开始),装得进物理内存才真正解码,否则仍以 [LIMIT] 失败并说明需要多大内存
+ */
+export async function reprocessFailed(): Promise<ReprocessSummary> {
+  const rows = await db.select({ id: media.id, status: media.status, error: media.error }).from(media).where(inArray(media.status, ["failed", "pending"]));
+  const limited = rows.filter((r) => r.status === "failed" && String(r.error ?? "").startsWith("[LIMIT]")).map((r) => r.id);
+  const interrupted = rows.filter((r) => r.status === "failed" && String(r.error ?? "").startsWith("[INTERRUPTED]")).map((r) => r.id);
+  markForce([...limited, ...interrupted]);
   // 用户主动「重新处理」:清零中断计数,[INTERRUPTED] / [LIMIT] 的文件也给一次机会
   await db.update(media).set({ status: "pending", error: null, attempts: 0, processingStartedMs: null }).where(inArray(media.status, ["failed"]));
-  rows.forEach((r) => enqueue(r.id));
-  return rows.length;
+  // 强制重试的大图排在最后:普通文件先快速处理完,大图再独占内存逐张处理
+  const forcedSet = new Set([...limited, ...interrupted]);
+  rows.filter((r) => !forcedSet.has(r.id)).forEach((r) => enqueue(r.id));
+  rows.filter((r) => forcedSet.has(r.id)).forEach((r) => enqueue(r.id));
+  return { total: rows.length, limited: limited.length, interrupted: interrupted.length };
 }

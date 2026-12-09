@@ -12,6 +12,7 @@ import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
 import { downloadToTmp } from "../media/fetch-url";
 import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
+import { markForce } from "../media/limits";
 import { batchAction, getVisible, listMedia, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
@@ -111,12 +112,17 @@ route("DELETE", "/media/frame/:token", "upload", async (ctx) => {
 
 route("POST", "/media/:id/reprocess", "media.edit", async (ctx) => {
   await getVisible(ctx.params.id, ctx.user);
+  markForce([ctx.params.id]); // 手动重新处理:放宽像素 / 内存上限,独占处理一次(media/limits.ts)
   await db.update(media).set({ status: "pending", error: null, attempts: 0, processingStartedMs: null }).where(eq(media.id, ctx.params.id));
   enqueue(ctx.params.id, true);
   return { queued: true };
 });
 
-route("POST", "/system/reprocess", "media.edit", async () => ({ queued: await reprocessFailed() }));
+route("POST", "/system/reprocess", "media.edit", async () => {
+  const r = await reprocessFailed();
+  // queued 保持原含义(入队总数);limited / interrupted 是其中按放宽上限强制重试的文件数
+  return { queued: r.total, limited: r.limited, interrupted: r.interrupted };
+});
 
 /** 重新生成全部缩略图/预览图(升级到更高清的无元数据 WebP);不改变状态,生成完成前仍显示旧图 */
 route("POST", "/system/regenerate-derived", "media.edit", async () => {

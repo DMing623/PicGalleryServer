@@ -120,11 +120,11 @@ for (const driver of a.drivers.split(",")) {
       results.push({ name: `${label}:hd`, ok: code === 0 });
     }
     if (suites.has("media")) {
-      // 媒体内存治理:单独起一个 MEDIA_MAX_INPUT_MP=10、SHARP_CONCURRENCY=1 的服务,验证 [LIMIT] 与观测字段
+      // 媒体内存治理:单独起一个 MEDIA_MAX_INPUT_MP=10、MEDIA_MAX_STREAM_MP=10、SHARP_CONCURRENCY=1 的服务,验证 [LIMIT] 与观测字段
       let msrv;
       try {
         const mData = path.join(root, "media-data");
-        msrv = await startServer({ driver, port: port + 10, dataDir: mData, pgDb: pgDb + "_media", tag: driver + "-media", env: { ...env, MEDIA_MAX_INPUT_MP: "10", SHARP_CONCURRENCY: "1" } });
+        msrv = await startServer({ driver, port: port + 10, dataDir: mData, pgDb: pgDb + "_media", tag: driver + "-media", env: { ...env, MEDIA_MAX_INPUT_MP: "10", MEDIA_MAX_STREAM_MP: "10", SHARP_CONCURRENCY: "1" } });
         const code = await run(process.execPath, ["scripts/test-media.mjs"], { BASE: msrv.base, ADMIN_PASSWORD: PASS, DATA_DIR: mData, EXPECT_MAX_INPUT_MP: "10" });
         results.push({ name: `${label}:media`, ok: code === 0 });
       } catch (e) {

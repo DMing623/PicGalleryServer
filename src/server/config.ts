@@ -152,6 +152,12 @@ export const config = {
      * 内存与像素数基本无关(300MP 实测峰值 ≈270MB),渐进 / 隔行 / CMYK 等不能流式的大图则会被内存硬限制拦下。
      */
     maxInputMp: int("MEDIA_MAX_INPUT_MP", 1000, 10, 5000),
+    /**
+     * 流式安全大图(基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF)的像素上限(MP)。这类编码内存与像素数基本无关
+     * (490MP 实测峰值 RSS ≈240MB),只多花 CPU 时间,所以上限比 MEDIA_MAX_INPUT_MP 宽得多;实际取两者较大者。
+     * 仍保留上限是为了挡住「几 MB 的文件声明 10 万×10 万像素」之类的解压炸弹。
+     */
+    maxStreamMp: int("MEDIA_MAX_STREAM_MP", 4000, 10, 20_000),
     /** 软预算(MB):并发任务估算内存之和的上限;0 = 关闭预算,只按并发数 */
     budgetMB: budgetMb,
     /** 硬限制(MB):单任务估算超过它直接拒绝(0 = 不设) */
