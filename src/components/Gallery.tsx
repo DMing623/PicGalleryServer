@@ -638,7 +638,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       {loading && <p className="muted py-4 text-center text-xs">加载中…</p>}
       {error && <p className="py-4 text-center text-sm text-red-600">{error}</p>}
       {!loading && !error && items.length === 0 && (
-        <div className="glass mx-auto mt-10 max-w-md rounded-3xl p-8 text-center">
+        <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-8 text-center">
           <div className="text-4xl">🖼️</div>
           <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : "这里还没有内容"}</p>
           <p className="muted mt-1 text-sm">

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { deferWhileScrolling } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
@@ -49,7 +50,7 @@ interface CorruptSummary {
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="glass min-w-0 rounded-xl p-3">
+    <div className="panel min-w-0 rounded-xl p-3">
       <div className="muted text-xs">{label}</div>
       <div className="mt-0.5 break-words text-lg font-semibold">{value}</div>
     </div>
@@ -95,7 +96,7 @@ function CorruptCard({ data, onPurged }: { data: CorruptSummary; onPurged: () =>
   }
 
   return (
-    <div className="glass relative min-w-0 rounded-xl p-3">
+    <div className="panel relative min-w-0 rounded-xl p-3">
       <div className="muted text-xs">疑似损坏文件</div>
       <div className="mt-0.5 break-words text-lg font-semibold">{data.count}</div>
       <div className="muted mt-0.5 text-[11px] leading-tight">
@@ -152,14 +153,14 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    const load = () => {
+    const load = deferWhileScrolling(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       api<Status>("/status").then((r) => alive && setS(r)).catch((e) => alive && setMsg(e.message));
-    };
-    const loadCorruptVisible = () => {
+    });
+    const loadCorruptVisible = deferWhileScrolling(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void loadCorrupt();
-    };
+    });
     void load();
     void loadCorrupt();
     const onVis = () => {
@@ -217,7 +218,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="min-w-0 space-y-4">
-      <section className="glass rounded-2xl p-4 text-sm">
+      <section className="panel rounded-2xl p-4 text-sm">
         <h3 className="mb-1 font-semibold">时区</h3>
         <p className="muted mb-2 text-xs">
           通知的发布时间、日期分组都按该时区换算;修改后历史通知的显示时间会同步变化。
@@ -260,7 +261,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           />
         )}
       </div>
-      <section className="glass rounded-2xl p-5 text-sm">
+      <section className="panel rounded-2xl p-5 text-sm">
         <h3 className="mb-2 font-semibold">运行环境</h3>
         <ul className="grid gap-1 sm:grid-cols-2">
           <li>版本:{s.app} {s.version}</li>
@@ -296,7 +297,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           </>
         )}
         <h3 className="mb-1 mt-4 font-semibold">当前配置</h3>
-        <pre className="glass overflow-auto rounded-lg p-3 text-xs">{JSON.stringify(s.config, null, 2)}</pre>
+        <pre className="panel overflow-auto rounded-lg p-3 text-xs">{JSON.stringify(s.config, null, 2)}</pre>
       </section>
       {can("media.edit") && (
         /* 按钮允许换行:窄屏下两个按钮各占一行,提示信息独占一行,

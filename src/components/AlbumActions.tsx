@@ -327,7 +327,7 @@ function MoveAlbumDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1" style={{ WebkitOverflowScrolling: "touch" }}>
-          <div className="glass rounded-2xl p-2">
+          <div className="panel rounded-2xl p-2">
             {/* 顶层根目录选项 */}
             <div
               className={`flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-sm transition ${

@@ -361,7 +361,7 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 | `VIDEO_CONCURRENCY` / `HEIC_CONCURRENCY` | 视频与 HEIC 解码的独立并发上限(默认 2 / 1) |
 | `VIDEO_TRANSCODE` / `VIDEO_TRANSCODE_CONCURRENCY` | 视频兼容播放开关(默认 `true`)/ 同时转码任务数(默认 1)。浏览器解不了的视频(MKV 容器、HEVC 10-bit、DivX、AC-3 音轨等)首次播放时由服务端转成 H.264+AAC 的 MP4 并缓存,转换期间显示进度 |
 | `MEDIA_BUDGET_MB` / `MEDIA_MAX_EST_MB` | 媒体处理内存预算(软,按容器内存自动推导,0 = 关闭)/ 单任务估算硬上限(超过以 `[LIMIT]` 拒绝) |
-| `MEDIA_MAX_INPUT_MP` / `SHARP_CONCURRENCY` | 派生图输入像素上限(默认 268MP,超过以 `[LIMIT]` 拒绝,不会删除原文件)/ 单个 libvips 任务的内部线程数(默认 2,低内存机器设 1) |
+| `MEDIA_MAX_INPUT_MP` / `SHARP_CONCURRENCY` | 派生图输入像素上限(默认 1000MP,超过以 `[LIMIT]` 拒绝,不会删除原文件;数百 MB 的基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF 艺术扫描图走流式低内存通道,不再被误判超限)/ 单个 libvips 任务的内部线程数(默认 2,低内存机器设 1) |
 | `MEDIA_PRESSURE_GUARD` | 动态内存压力保护,默认开启 |
 | `SCAN_MAX_DEPTH` | 挂载目录递归扫描的最大深度,默认 32 |
 | `MAX_UPLOAD_MB` | 单文件上传上限,默认 2048,0 = 不限 |

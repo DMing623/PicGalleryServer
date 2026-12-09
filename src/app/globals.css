@@ -35,20 +35,42 @@ body::before {
     linear-gradient(160deg, var(--bg), var(--bg2));
 }
 
-/* 毛玻璃 */
+/* 毛玻璃:仅用于「悬浮在滚动内容之上」的少量常驻外壳(顶栏 / 底栏 / 吸顶条 / 弹窗 / 回顶按钮)。
+   backdrop-filter 每帧都要对背后内容重新模糊,滚动列表里成排使用会让手机(60/120Hz)明显掉帧,
+   所以列表卡片、设置分区这类「随页面滚动的内容」一律改用下面的 .panel(无 backdrop-filter、无大半径阴影)。 */
 .glass {
-  background: color-mix(in srgb, var(--surface) 58%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
   border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  box-shadow: 0 8px 32px -12px color-mix(in srgb, var(--fg) 25%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent);
+  box-shadow: 0 4px 16px -8px color-mix(in srgb, var(--fg) 25%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 35%, transparent);
 }
 .glass-strong {
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(1.6);
-  backdrop-filter: blur(28px) saturate(1.6);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
+/* 扁平半透明面板:视觉上与毛玻璃一致(背景是静态渐变,模糊本来就几乎看不出),但滚动时零额外开销 */
+.panel {
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 10%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent);
+}
+/* 长列表条目:离屏时跳过布局与绘制(只约束块方向尺寸,宽度仍由网格 / flex 拉伸;auto = 渲染过一次后记住真实高度) */
+.cv-card { content-visibility: auto; contain-intrinsic-block-size: auto 200px; }
+.cv-row { content-visibility: auto; contain-intrinsic-block-size: auto 64px; }
+.cv-item { content-visibility: auto; contain-intrinsic-block-size: auto 96px; }
+/* 相册封面悬停放大:只在真正有悬停能力的设备启用(触屏上 :hover 会粘住,且每张图都带 transition 会增加合成层) */
+.cover-zoom { backface-visibility: hidden; }
+@media (hover: hover) and (pointer: fine) {
+  .cover-zoom { transition: transform .4s ease; }
+  .tile:hover .cover-zoom { transform: scale(1.05); }
+}
+/* 滚动期间(lib/perf.ts 在 <html> 上设置 data-scrolling)暂停无限动画,避免与滚动抢帧 */
+html[data-scrolling] .crumb::after,
+html[data-scrolling] .bell-dot,
+html[data-scrolling] .notice-date.unread { animation-play-state: paused; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   padding: .45rem .9rem; border-radius: .75rem; font-size: .875rem; line-height: 1.25rem;
@@ -85,7 +107,7 @@ select.field { appearance: auto; }
 .masonry-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 1mm; }
 .mtile { position: relative; display: block; width: 100%; overflow: hidden; border-radius: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; contain: layout paint style; }
 .mtile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 0; transition: filter .15s ease; backface-visibility: hidden; }
-.mtile:hover img { filter: brightness(1.07); }
+@media (hover: hover) and (pointer: fine) { .mtile:hover img { filter: brightness(1.07); } }
 .mtile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* ---------- 顶部搜索栏 / 底部毛玻璃工具栏 ---------- */

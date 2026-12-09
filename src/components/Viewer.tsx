@@ -857,7 +857,7 @@ export default function Viewer({
 
               {/* 视频兼容格式(转码 MP4)留存时间:仅视频、服务器可转码且有编辑权限时显示 */}
               {d?.kind === "video" && d.compatRetention && d.playback?.compat && (
-                <section className="glass rounded-2xl p-3">
+                <section className="panel rounded-2xl p-3">
                   <h4 className="mb-1 text-sm font-semibold">兼容格式留存时间</h4>
                   <p className="muted mb-2 text-xs">
                     浏览器无法直接解码的视频会由服务器转成可播放的 MP4 缓存。默认在最近一次播放 {d.compatRetention.defaultDays} 天后自动删除,可在此单独设置;选「永久」则不会自动删除(删除源视频时一并清除)。
@@ -893,7 +893,7 @@ export default function Viewer({
               )}
 
               {d && (
-                <section className="glass rounded-2xl p-3">
+                <section className="panel rounded-2xl p-3">
                   <h4 className="mb-2 text-sm font-semibold">文件链接</h4>
                   <div className="space-y-1.5">
                     <CopyLine label="直链" value={d.links.file} />

@@ -15,6 +15,8 @@ import { invalidateVideoCache, prewarmVideoFastStart } from "./faststart";
 import { invalidateHd } from "../hd/cache";
 import { getSite } from "../settings";
 import { decodeBmp, isBmp } from "./bmp";
+import { estimateMemory, limitMessage } from "./estimate";
+import { rasterInfoFile } from "./headers";
 import { isHeic } from "./types";
 import { limiter } from "../queue";
 
@@ -197,9 +199,16 @@ export async function processMedia(id: string): Promise<void> {
       let src = file;
       if (row.storage === "ext" && !isHeic(row.filename) && !isBmp(row.filename)) {
         await fs.mkdir(dirs.tmp, { recursive: true });
-        privateCopy = path.join(dirs.tmp, `src-${randomBytes(6).toString("hex")}`);
-        await fs.copyFile(file, privateCopy, fsConstants.COPYFILE_FICLONE);
-        src = privateCopy;
+        // 数百 MB 的艺术扫描图复制一份私有副本要占同样大的临时空间:剩余空间不够、且是按 read() 逐行流式读取的格式
+        // (JPEG / PNG / TIFF,libvips 不对它们 mmap)时,直接读原文件,不让「复制失败」把大图判为失败
+        const st = await fs.statfs(dirs.tmp).catch(() => null);
+        const free = st ? Number(st.bavail) * Number(st.bsize) : null;
+        const noRoom = free !== null && free < row.size + config.minFreeDiskMb * 1048576;
+        if (!(noRoom && /\.(jpe?g|png|tiff?)$/i.test(row.filename))) {
+          privateCopy = path.join(dirs.tmp, `src-${randomBytes(6).toString("hex")}`);
+          await fs.copyFile(file, privateCopy, fsConstants.COPYFILE_FICLONE);
+          src = privateCopy;
+        }
       }
       let input: string | Buffer = src;
       if (isHeic(row.filename)) input = await heicToJpeg(file);
@@ -212,6 +221,18 @@ export async function processMedia(id: string): Promise<void> {
       const swap = (m.orientation ?? 1) >= 5 && (m.orientation ?? 1) <= 8;
       const width = (swap ? m.height : m.width) ?? 0;
       const height = (swap ? m.width : m.height) ?? 0;
+      // 探测阶段读不出尺寸的文件(只能按文件大小反推,不会被拒绝)到这里才第一次知道真实尺寸与编码布局:
+      // 用真实估算再把关。超限在解码之前以 [LIMIT] 失败(不重试、不判为损坏);已校验流式解码的大图则放行
+      const hardMax = config.media.hardMaxMB;
+      if (hardMax > 0 && !isHeic(row.filename) && !isBmp(row.filename)) {
+        const ri = typeof input === "string" ? await rasterInfoFile(input) : null;
+        const est = estimateMemory(
+          { format: m.format, width, height, progressive: !!m.isProgressive, depth: m.depth, space: m.space, channels: m.channels, streamSafe: ri?.streamSafe },
+          "derive",
+          { filename: row.filename },
+        );
+        if (est.estMB > hardMax) throw new Error(limitMessage(est, hardMax));
+      }
       patch.width = width;
       patch.height = height;
       patch.color = await makeDerived(id, input);
@@ -270,6 +291,10 @@ export async function processMedia(id: string): Promise<void> {
     const msg = String((e as Error)?.message ?? e);
     // 触发输入像素上限(例如探测阶段读不到尺寸的格式):属于「超限」而非「损坏」,
     // 以 [LIMIT] 标记、不重试,并保证 corrupt.ts 不会自动物理删除原文件
+    if (msg.startsWith("[LIMIT]")) {
+      await db.update(media).set({ status: "failed", processingStartedMs: null, error: msg.slice(0, 500) }).where(eq(media.id, id));
+      return;
+    }
     if (/pixel limit/i.test(msg)) {
       await db
         .update(media)

@@ -195,7 +195,7 @@ export default function PermissionsTab() {
 
   return (
     <div className="space-y-4 pb-24">
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold">权限管理</h2>
@@ -219,7 +219,7 @@ export default function PermissionsTab() {
       </section>
 
       {GROUP_DEFS.map((g) => (
-        <section key={g.id} className="glass rounded-2xl p-5">
+        <section key={g.id} className="panel rounded-2xl p-5">
           <h3 className="font-semibold">{g.title}</h3>
           <p className="muted mb-1 text-xs">{g.brief}</p>
           <ul>

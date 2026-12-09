@@ -112,7 +112,9 @@ const gate = limiter(config.hd.concurrency, "hd");
 const inflight = new Map<string, Promise<ConvertResult>>();
 
 async function convertStatic(input: string | Buffer, width: number): Promise<Buffer> {
-  const out = await sharp(input, { failOn: "none", limitInputPixels: config.hd.maxInputMp * 1_000_000 })
+  // sequentialRead:逐行流式读取。大图(艺术扫描、数百 MP)不会被 libvips 整张载入内存或落临时盘;
+  // 像素上限的第一道闸在 convert 之前(按估算与 streamSafe 判定),这里取 HD 与派生图两个上限中较大者作为兜底
+  const out = await sharp(input, { failOn: "none", limitInputPixels: Math.max(config.hd.maxInputMp, config.media.maxInputMp) * 1_000_000, sequentialRead: true })
     .rotate()
     .resize({ width, height: config.hd.maxHeight, fit: "inside", withoutEnlargement: true })
     .webp({ quality: config.hd.quality }) // 不保留任何元数据(EXIF/XMP/ICC/GPS 全部剥离)
@@ -539,8 +541,11 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
           const singleMeta = { ...meta, pages: 1 };
           const singleEst = estimateMemory(singleMeta, heic ? "heic" : bmp ? "bmp" : "hd-miss", { filename: row.filename });
           const hard = config.media.hardMaxMB;
-          if (meta.width && meta.height && (meta.width * meta.height) / 1e6 > config.hd.maxInputMp) {
-            throw new ApiError(413, "hd_too_large", pixelLimitMessage(meta.width, meta.height, config.hd.maxInputMp));
+          // 已校验逐行流式解码的大图(艺术扫描等)内存与像素数基本无关:像素上限放宽到派生图上限(MEDIA_MAX_INPUT_MP),
+          // 其余编码(渐进 / 隔行 / CMYK / 未知)仍按 HD_MAX_INPUT_MP 与内存硬限制把关
+          const pixelCap = singleEst.streamSafe ? Math.max(config.hd.maxInputMp, config.media.maxInputMp) : config.hd.maxInputMp;
+          if (meta.width && meta.height && (meta.width * meta.height) / 1e6 > pixelCap) {
+            throw new ApiError(413, "hd_too_large", pixelLimitMessage(meta.width, meta.height, pixelCap));
           }
           if (hard > 0 && singleEst.estMB > hard) throw new ApiError(413, "hd_too_large", limitMessage(singleEst, hard));
 

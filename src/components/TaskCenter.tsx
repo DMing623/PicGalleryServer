@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
+import { deferWhileScrolling } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
@@ -82,7 +83,8 @@ export default function TaskCenter() {
     window.addEventListener("pgs:jobs", onEvt);
     window.addEventListener("focus", onEvt);
     document.addEventListener("visibilitychange", onVis);
-    const t = setInterval(() => document.visibilityState === "visible" && void loadBanners(), 20_000);
+    const tickBanners = deferWhileScrolling(() => document.visibilityState === "visible" && void loadBanners());
+    const t = setInterval(tickBanners, 20_000);
     return () => {
       window.removeEventListener("pgs:jobs", onEvt);
       window.removeEventListener("focus", onEvt);
@@ -95,7 +97,8 @@ export default function TaskCenter() {
   const anyActive = active.length > 0;
   useEffect(() => {
     if (!uid) return;
-    const t = setInterval(() => document.visibilityState === "visible" && void loadJobs(), anyActive ? 2000 : 15_000);
+    const tickJobs = deferWhileScrolling(() => document.visibilityState === "visible" && void loadJobs());
+    const t = setInterval(tickJobs, anyActive ? 2000 : 15_000);
     return () => clearInterval(t);
   }, [uid, anyActive, loadJobs]);
 

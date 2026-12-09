@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { Fragment, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "@/lib/api";
+import { keepStable } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
 import PackDialog from "./PackDialog";
@@ -110,7 +111,7 @@ function useScrolledPast(ref: React.RefObject<HTMLElement | null>, enabled: bool
 const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
   const href = `/albums/${a.code}`;
   return (
-    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="tile glass group block overflow-hidden rounded-2xl">
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="tile panel cv-card group block overflow-hidden rounded-2xl">
       <div className="relative aspect-[4/3] w-full overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -120,7 +121,7 @@ const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: bo
             loading="lazy"
             decoding="async"
             draggable={false}
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+            className="cover-zoom h-full w-full object-cover"
           />
         ) : (
           <div className="flex h-full items-center justify-center text-4xl opacity-60">📁</div>
@@ -185,7 +186,7 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode
 const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
   const href = `/albums/${a.code}`;
   return (
-    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="glass flex items-center gap-3 overflow-hidden rounded-xl p-2 transition hover:brightness-105">
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="panel cv-row flex items-center gap-3 overflow-hidden rounded-xl p-2">
       <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -211,7 +212,7 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
 });
 
 const UnsortedRow = ({ count }: { count: number }) => (
-  <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="glass flex items-center gap-3 overflow-hidden rounded-xl p-2 transition hover:brightness-105">
+  <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="panel cv-row flex items-center gap-3 overflow-hidden rounded-xl p-2">
     <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-xl opacity-80" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>📥</div>
     <div className="min-w-0 flex-1">
       <div className="truncate font-medium">未归类</div>
@@ -251,7 +252,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
             });
           }
         }
-        setDetail(d);
+        setDetail((prev) => keepStable(prev, d));
       } else {
         const r = await api<{ albums: AlbumDto[]; unsorted: number | null }>("/albums?parent=root");
         rootCache = { userId, albums: r.albums, unsorted: r.unsorted };
@@ -260,7 +261,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
             detailCache.set(a.code, { ...a, breadcrumbs: [{ code: a.code, name: a.name }], children: [] });
           }
         }
-        setList(r.albums);
+        setList((prev) => keepStable(prev, r.albums)); // 数据没变就沿用旧引用,memo 卡片不重渲染
         setUnsorted(r.unsorted);
       }
       setErr("");
@@ -292,7 +293,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
 
   if (err) {
     return (
-      <div className="glass mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
+      <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
         <p className="font-medium">{err}</p>
         <Link href="/albums" onClick={(e) => onAlbumLinkClick(e, "/albums")} className="btn mt-4">返回相册列表</Link>
       </div>
@@ -329,7 +330,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         {viewMode === "grid" ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
             {unsorted !== null && (
-              <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="tile glass group block overflow-hidden rounded-2xl">
+              <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="tile panel cv-card group block overflow-hidden rounded-2xl">
                 <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
                   <span className="text-4xl opacity-60">📥</span>
                 </div>
@@ -348,7 +349,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
           </div>
         )}
         {list && list.length === 0 && (
-          <div className="glass mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
+          <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
             <div className="text-4xl">📁</div>
             <p className="mt-2 font-medium">暂无可见相册</p>
             <p className="muted mt-1 text-sm">{me?.user ? "点击「新建相册」或到设置中挂载服务器目录" : "管理员尚未开放任何相册"}</p>
@@ -368,7 +369,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
           <AlbumTitleRow detail={detail} showManage={showManage} compact />
         </div>
       )}
-      <div ref={headRef} className="glass mx-2 mb-3 overflow-hidden rounded-2xl p-3">
+      <div ref={headRef} className="panel mx-2 mb-3 overflow-hidden rounded-2xl p-3">
         <Crumbs crumbs={detail.breadcrumbs} />
         <AlbumTitleRow
           detail={detail}

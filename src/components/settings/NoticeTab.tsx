@@ -109,7 +109,7 @@ export default function NoticeTab() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <section className="glass rounded-2xl p-4">
+      <section className="panel rounded-2xl p-4">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold">{editing ? "编辑通知" : "发布新通知"}</h3>
           <span className="muted text-xs">支持 Markdown;时间按站点时区({tz})显示</span>
@@ -153,7 +153,7 @@ export default function NoticeTab() {
         </div>
       </section>
 
-      <section className="glass rounded-2xl p-4">
+      <section className="panel rounded-2xl p-4">
         <h3 className="mb-2 text-sm font-semibold">已发布({sorted.length})</h3>
         {!sorted.length && <p className="muted text-xs">还没有发布过通知。</p>}
         <ul className="space-y-2">

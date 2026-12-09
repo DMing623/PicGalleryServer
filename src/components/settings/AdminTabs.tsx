@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
+import { deferWhileScrolling, keepStable } from "@/lib/perf";
 import { ACTOR_DEFS, type Actor } from "@/lib/perms";
 import { bytes, dateTime } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "../AlbumActions";
@@ -195,7 +196,8 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      setAlbums((await api<{ albums: AlbumDto[] }>("/albums")).albums);
+      const next = (await api<{ albums: AlbumDto[] }>("/albums")).albums;
+      setAlbums((prev) => keepStable(prev, next)); // 轮询拿到相同数据时保持引用,整张列表不重渲染
       setErr("");
     } catch (e) {
       setErr((e as Error).message);
@@ -214,9 +216,9 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
 
   useEffect(() => {
     if (!active) return;
-    const h = () => {
+    const h = deferWhileScrolling(() => {
       if (typeof document === "undefined" || document.visibilityState !== "hidden") void load();
-    };
+    });
     document.addEventListener("visibilitychange", h);
     const t = setInterval(h, 5000);
     return () => {
@@ -309,7 +311,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
       {err && <p className="text-sm text-red-600">{err}</p>}
 
       {/* 文件夹式导航:只显示当前层级的相册,子相册需点击文件夹图标进入 */}
-      <div className="glass flex flex-wrap items-center gap-1 overflow-hidden rounded-2xl px-3 py-2 text-sm">
+      <div className="panel flex flex-wrap items-center gap-1 overflow-hidden rounded-2xl px-3 py-2 text-sm">
         <button className="shrink-0 hover:underline" onClick={() => setPath([])}>全部相册</button>
         {crumbs.map((c, i) => (
           <span key={c.code} className="flex min-w-0 items-center gap-1">
@@ -326,7 +328,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
         {current.map((a) => {
           const kids = childCount(a.code);
           return (
-            <div key={a.code} className="glass overflow-hidden rounded-2xl p-3">
+            <div key={a.code} className="panel cv-item overflow-hidden rounded-2xl p-3">
               <div className="flex flex-wrap items-center gap-2">
                 {kids > 0 ? (
                   <button
@@ -399,7 +401,7 @@ export function KeysTab() {
 
   return (
     <div className="space-y-4">
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-1 font-semibold">设置下载密钥</h2>
         <p className="muted mb-3 text-xs">游客通过文件链接只能获得缩略图/预览图;在链接后追加 <code>?key=密钥</code> 才能下载服务器原图/原分辨率视频。选择 24 小时后过期的密钥会被自动删除。全局密钥对所有文件有效;如只想分享某一个文件,请在该文件详情页的「文件链接」里生成<b>单文件临时链接</b>(下方列表中标为「单文件」)。全局密钥不能与有效期内的单文件密钥相同。</p>
         <div className="grid gap-3 sm:grid-cols-4">
@@ -434,7 +436,7 @@ export function KeysTab() {
           </div>
         )}
       </section>
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-2 font-semibold">已有密钥</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -492,7 +494,7 @@ export function UsersTab() {
 
   return (
     <div className="space-y-4">
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-3 font-semibold">添加用户</h2>
         <div className="grid gap-3 sm:grid-cols-4">
           <input className="field" placeholder="用户名" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} />
@@ -504,7 +506,7 @@ export function UsersTab() {
         <p className="muted mt-2 text-xs">每个称号具体拥有哪些功能,由管理员在「权限管理」中勾选。</p>
         {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       </section>
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="muted text-xs"><tr><th className="py-1">用户名</th><th>角色</th><th>来源</th><th>最近登录</th><th /></tr></thead>
@@ -594,9 +596,10 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
   // 服务器每 10 分钟会自动清除「源文件已不存在」的记录;页面可见时每 60 秒同步一次列表
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => {
+    const tick = deferWhileScrolling(() => {
       if (document.visibilityState === "visible") void load();
-    }, 60_000);
+    });
+    const t = setInterval(tick, 60_000);
     return () => clearInterval(t);
   }, [load, active]);
 
@@ -674,7 +677,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="space-y-3">
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-1 font-semibold">删除黑名单</h2>
         <p className="muted text-xs leading-relaxed">
           在图片/视频详情页删除时,若未勾选「同时删除服务器上的原文件」,记录会出现在这里:源文件仍保留在服务器上,但被本项目排除,挂载目录重新扫描也不会再入库。
@@ -695,7 +698,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
 
       <div className="space-y-2">
         {shown.map((it) => (
-          <div key={it.id} className="glass overflow-hidden rounded-2xl p-3">
+          <div key={it.id} className="panel cv-item overflow-hidden rounded-2xl p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 font-medium break-all">{it.filename}</span>
               <span className="chip">{it.folder ? "📁 文件夹" : it.kind === "video" ? "视频" : "图片"}</span>

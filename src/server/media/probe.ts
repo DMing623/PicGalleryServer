@@ -10,6 +10,7 @@ import { driverFor } from "../storage";
 import { localHintFor } from "./derive";
 import { isBmp } from "./bmp";
 import { estimateMemory, limitMessage, pixelLimitMessage, type ProbeMeta } from "./estimate";
+import { rasterInfoFile } from "./headers";
 import { isHeic } from "./types";
 import { probeApngFile } from "./apng";
 import { isGifHeader, probeGifFile } from "./gif";
@@ -90,6 +91,12 @@ async function headerMeta(file: string, ext: boolean, filename: string): Promise
     if (a.isApng && a.valid && a.width > 0 && a.height > 0) {
       return { format: "png", width: a.width, height: a.height, pages: a.pages, progressive: a.ihdr[12] === 1, depth: a.ihdr[8] === 16 ? "ushort" : "uchar", channels: a.hasAlpha ? 4 : 3 };
     }
+  }
+  // JPEG / PNG / 经典 TIFF:按段链 / IHDR / IFD 精确取宽高与编码布局(不受 256KB 文件头限制,也不 mmap 源文件),
+  // 同时判定是否逐行流式解码(streamSafe)——艺术扫描大图(数百 MB)据此走低内存通道而不是被误判超限
+  const ri = await rasterInfoFile(file);
+  if (ri) {
+    return { format: ri.format, width: ri.width, height: ri.height, pages: 1, progressive: ri.progressive, depth: ri.depth, space: ri.space, channels: ri.channels, streamSafe: ri.streamSafe };
   }
   try {
     const m = await sharp(head, { failOn: "none", limitInputPixels: false }).metadata();
@@ -188,14 +195,18 @@ export async function probeMedia(id: string): Promise<ProbeResult | null> {
   const est = estimateMemory(meta, heic ? "heic" : bmp ? "bmp" : "derive", { filename: row.filename });
   const cls = heic ? "heic" : "image";
 
+  const known = !!(meta.width && meta.height);
   // 硬限制 1:输入像素上限(只在确实知道宽高时判断,不拿「按大小反推」的估计去误杀)
-  if (meta.width && meta.height && (meta.width * meta.height) / 1e6 > config.media.maxInputMp) {
-    return { cls, estMB: est.estMB, confidence: est.confidence, reject: pixelLimitMessage(meta.width, meta.height, config.media.maxInputMp) };
+  if (known && (meta.width! * meta.height!) / 1e6 > config.media.maxInputMp) {
+    return { cls, estMB: est.estMB, confidence: est.confidence, reject: pixelLimitMessage(meta.width!, meta.height!, config.media.maxInputMp) };
   }
-  // 硬限制 2:单任务估算内存(「按文件大小反推」的低置信度估算同样适用:估算已 ×1.5,超限即拒绝)
+  // 硬限制 2:单任务估算内存。尺寸已知时按估算拒绝;尺寸未知(头部读不出宽高,只能按文件大小反推)时
+  // 绝不据此拒绝——数百 MB 的艺术扫描图按大小反推必然「估成上千 MP」,属于误杀。此时改为独占启动(估算压到软预算),
+  // 由 processMedia 读到真实尺寸后用真实估算再把关(超限同样以 [LIMIT] 失败,且不会真的解码)
   const hard = config.media.hardMaxMB;
   if (hard > 0 && est.estMB > hard) {
-    return { cls, estMB: est.estMB, confidence: est.confidence, reject: limitMessage(est, hard) };
+    if (known) return { cls, estMB: est.estMB, confidence: est.confidence, reject: limitMessage(est, hard) };
+    return { cls, estMB: Math.min(est.estMB, config.media.budgetMB || hard), confidence: "low" };
   }
   return { cls, estMB: est.estMB, confidence: est.confidence };
 }

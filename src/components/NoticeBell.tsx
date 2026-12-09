@@ -315,7 +315,7 @@ export default function NoticeBell() {
                   </button>
                 </div>
                 {dropOpen && (
-                  <div className="notice-dates glass mt-1 max-h-52 overflow-y-auto overscroll-contain rounded-xl p-1">
+                  <div className="notice-dates panel mt-1 max-h-52 overflow-y-auto overscroll-contain rounded-xl p-1">
                     <button
                       className={`notice-date ${sel === PRIVACY_KEY ? "on" : ""}`}
                       onClick={() => {

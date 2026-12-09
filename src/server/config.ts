@@ -146,8 +146,12 @@ export const config = {
   media: {
     /** libvips 每个任务内部的线程数(低内存机器设 1);总并行度由队列控制 */
     sharpConcurrency: int("SHARP_CONCURRENCY", 2, 1, 16),
-    /** 派生图输入像素上限(MP);超过的文件以 [LIMIT] 拒绝(不进入解码,也不会被自动清理删除原图) */
-    maxInputMp: int("MEDIA_MAX_INPUT_MP", 268, 10, 2000),
+    /**
+     * 派生图输入像素上限(MP);超过的文件以 [LIMIT] 拒绝(不进入解码,也不会被自动清理删除原图)。
+     * 默认 1000:内存安全由「估算 + 硬限制」负责——已校验逐行流式解码的大图(基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF)
+     * 内存与像素数基本无关(300MP 实测峰值 ≈270MB),渐进 / 隔行 / CMYK 等不能流式的大图则会被内存硬限制拦下。
+     */
+    maxInputMp: int("MEDIA_MAX_INPUT_MP", 1000, 10, 5000),
     /** 软预算(MB):并发任务估算内存之和的上限;0 = 关闭预算,只按并发数 */
     budgetMB: budgetMb,
     /** 硬限制(MB):单任务估算超过它直接拒绝(0 = 不设) */

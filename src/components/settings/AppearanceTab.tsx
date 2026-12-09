@@ -120,7 +120,7 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="space-y-4">
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-3 font-semibold">站点</h2>
         <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
           <label className="text-sm">
@@ -142,7 +142,7 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
         </label>
       </section>
 
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-3 font-semibold">主题配色</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {Object.entries(PRESETS).map(([id, p]) => (
@@ -185,7 +185,7 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
         <p className="muted mt-2 text-xs">修改会立即预览,点击底部「保存」后对所有访问者生效。</p>
       </section>
 
-      <section className="glass rounded-2xl p-5">
+      <section className="panel rounded-2xl p-5">
         <h2 className="mb-3 font-semibold">启动页</h2>
         <label className="mb-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={s.splash.enabled} onChange={(e) => setS({ ...s, splash: { ...s.splash, enabled: e.target.checked } })} /> 启用启动页(每个浏览器标签页会话只显示一次)

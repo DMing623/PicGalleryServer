@@ -151,7 +151,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
                   <div className="muted mb-0.5 flex items-center gap-2 text-[12px]">
                     {label} <Copy text={String(ai[k])} />
                   </div>
-                  <pre className="glass max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 text-[12px]">{String(ai[k])}</pre>
+                  <pre className="panel max-h-40 overflow-auto whitespace-pre-wrap rounded-lg p-2 text-[12px]">{String(ai[k])}</pre>
                 </div>
               ))}
             {aiRows.length > 0 && (
@@ -169,7 +169,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
         <section>
           <Title>原始元数据</Title>
           {textEntries.length > 0 && (
-            <details className="glass mb-1.5 rounded-lg px-3 py-1.5">
+            <details className="panel mb-1.5 rounded-lg px-3 py-1.5">
               <summary className="cursor-pointer text-[13px]">PNG 文本块 ({textEntries.length})</summary>
               <dl className="mt-1">
                 {textEntries.map(([k, v]) => (
@@ -182,7 +182,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
             </details>
           )}
           {rawEntries.map(([sec, fields]) => (
-            <details key={sec} className="glass mb-1.5 rounded-lg px-3 py-1.5">
+            <details key={sec} className="panel mb-1.5 rounded-lg px-3 py-1.5">
               <summary className="cursor-pointer text-[13px]">{sec} ({Object.keys(fields).length})</summary>
               <dl className="mt-1">
                 {Object.entries(fields).map(([k, v]) => (

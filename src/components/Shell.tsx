@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
+import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
 import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } from "./AppProvider";
 import Gallery from "./Gallery";
@@ -129,6 +130,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   const isGallery = isHome || !!scope;
 
   const [upload, setUpload] = useState(false);
+  // 滚动期间暂停无限动画、推迟后台轮询的 setState,让滚动只剩合成器工作(见 lib/perf.ts 与 globals.css)
+  useEffect(() => installScrollWatcher(), []);
   /** 按下瞬间(pointerdown)即切换按钮高亮,消除等待松手/路由提交的视觉延迟 */
   const [pressingHref, setPressingHref] = useState<string | null>(null);
   /** 已挂载的主标签页:SSR 与首屏水合仅挂载当前页,水合完成后空闲预热其余标签页并常驻保活 */

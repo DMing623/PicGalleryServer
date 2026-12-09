@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { deferWhileScrolling } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { EXPIRY_CHOICES, type JobDto, absUrl, copyText, jobActive, jobFraction } from "@/lib/jobs";
 import { useApp } from "../AppProvider";
@@ -40,7 +41,7 @@ function Share({ j, tz, onChanged }: { j: JobDto; tz: string; onChanged: () => v
   const chipCls = j.status === "done" ? "" : j.status === "failed" ? "text-red-600" : "muted";
 
   return (
-    <div className="glass rounded-2xl p-3">
+    <div className="panel rounded-2xl p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 break-all font-medium">🗜️ {j.title}</span>
         <span className={`chip ${chipCls}`}>{chip}</span>
@@ -187,7 +188,8 @@ export default function ShareTab({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), anyRunning ? 1000 : 6000);
+    const tick = deferWhileScrolling(() => document.visibilityState === "visible" && void load());
+    const t = setInterval(tick, anyRunning ? 1000 : 6000);
     const onJobs = () => void load();
     window.addEventListener("pgs:jobs", onJobs);
     return () => {
@@ -198,7 +200,7 @@ export default function ShareTab({ active }: { active: boolean }) {
 
   return (
     <div className="space-y-3 py-3">
-      <div className="glass rounded-2xl p-3 text-sm">
+      <div className="panel rounded-2xl p-3 text-sm">
         <div className="font-medium">🗜️ 打包分享</div>
         <p className="muted mt-1 text-xs">
           在相册页顶部的压缩包图标、或图库多选球里的压缩包图标发起打包。这里是只打包、不压缩的 ZIP(不浪费 CPU / 内存);完成后给出免登录直链,可随时复制,

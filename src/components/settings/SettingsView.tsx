@@ -37,7 +37,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   if (loading) return <p className="muted py-10 text-center text-sm">加载中…</p>;
   if (!me?.user || !tabs.length) {
     return (
-      <div className="glass mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
+      <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
         <p className="font-medium">需要管理员权限</p>
         <Link href="/login" prefetch className="btn btn-primary mt-4">去登录</Link>
       </div>

@@ -187,7 +187,7 @@ export default function DirTree({
   const volumes = roots?.filter((r) => r.kind === "volume") ?? [];
 
   return (
-    <div ref={scroller} className="glass max-h-64 min-h-28 overflow-y-auto overscroll-contain rounded-xl p-1.5">
+    <div ref={scroller} className="panel max-h-64 min-h-28 overflow-y-auto overscroll-contain rounded-xl p-1.5">
       {roots === null && <p className="muted p-2 text-xs">正在探测服务器目录…</p>}
       {rootErr && <p className="p-2 text-xs text-red-600">{rootErr}</p>}
       {roots && !rootErr && roots.length === 0 && (

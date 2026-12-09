@@ -25,7 +25,7 @@ node scripts/bench/bench-memory.mjs --dir /tmp/pgs-bench --save /tmp/new.json
 node scripts/bench/bench-memory.mjs --dir /tmp/pgs-bench --compare scripts/bench/baseline-synthetic-quick.json
 ```
 
-可调参数:`--sharp-concurrency`(默认 2,与项目一致)、`--settle`(静置秒数,默认 3;想看「回落值」建议 20)、`--limit-mp`(输入像素上限,默认 268)、`--scen derive,hd`。
+可调参数:`--sharp-concurrency`(默认 2,与项目一致)、`--settle`(静置秒数,默认 3;想看「回落值」建议 20)、`--limit-mp`(输入像素上限,默认 268;与服务端 `MEDIA_MAX_INPUT_MP` 默认值 1000 无关,基准沿用旧值以保证历史基线可比)、`--scen derive,hd`。
 
 ### 黑盒基准(HD / 队列):自启动或连接已有服务
 
