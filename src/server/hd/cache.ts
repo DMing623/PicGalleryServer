@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { config, dirs } from "../config";
+import { pruneOrigCache, removeOrigFor } from "./origcache";
 
 /**
  * 高清预览临时磁盘缓存(与永久派生图 DATA_DIR/derived 完全分离)。
@@ -195,6 +196,7 @@ export async function invalidateHd(id: string): Promise<void> {
   if (!ID_RE.test(id)) return;
   st.gen.set(id, genOf(id) + 1);
   if (st.gen.size > 5000) st.gen.clear(); // 防止无限增长
+  void removeOrigFor(id).catch(() => undefined); // 原图原画切片缓存一并失效(admin 原图预览)
   try {
     await ensureIndex();
     for (const e of [...st.index.values()]) {
@@ -215,6 +217,7 @@ export async function invalidateHd(id: string): Promise<void> {
 
 /** 定时清理:过期、超量、遗留临时文件。不触碰原图/缩略图/普通预览图 */
 export async function sweepHdCache(): Promise<void> {
+  void pruneOrigCache().catch(() => undefined); // 顺带清理原图原画切片缓存(独立的容量/TTL,见 origcache.ts)
   await ensureIndex();
   const now = Date.now();
   for (const e of [...st.index.values()]) {

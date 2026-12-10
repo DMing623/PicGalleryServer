@@ -9,8 +9,10 @@ import { useDialog } from "./DialogProvider";
 import FileKeyPanel from "./FileKeyPanel";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
+import OriginalView from "./OriginalView";
 import { useHd } from "./useHd";
 import VideoFrameCapture from "./VideoFrameCapture";
+import ZoomStage from "./ZoomStage";
 import { useVideoPlayback, variantLabel, type PlaybackInfo } from "./useVideoPlayback";
 
 interface CompatRetention {
@@ -104,284 +106,6 @@ function CopyChip({ value, className = "chip" }: { value: string; className?: st
 }
 
 /* ------------------------------------------------------------------ */
-/* 缩放舞台:滚轮缩放 / 双击(双击触屏)放大 / 鼠标拖动 / 触屏双指缩放 / 触屏滑动切换   */
-/* ------------------------------------------------------------------ */
-
-interface View {
-  s: number;
-  x: number;
-  y: number;
-}
-
-const MAX_SCALE = 8;
-
-function applyTransform(el: HTMLDivElement | null, v: View, animate: boolean) {
-  if (!el) return;
-  el.style.transition = animate ? "transform .2s cubic-bezier(0.22, 1, 0.36, 1)" : "none";
-  el.style.transform = `translate3d(-50%, -50%, 0) translate3d(${v.x}px, ${v.y}px, 0) scale(${v.s})`;
-}
-
-function ZoomStage({
-  src, natW, natH, zoomable, alt, onSwipe, children,
-}: {
-  src: string;
-  natW: number | null;
-  natH: number | null;
-  zoomable: boolean;
-  alt: string;
-  onSwipe: (dir: 1 | -1) => void;
-  children?: ReactNode;
-}) {
-  const stage = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const rectRef = useRef<{ left: number; top: number; width: number; height: number }>({ left: 0, top: 0, width: 0, height: 0 });
-  const viewRef = useRef<View>({ s: 1, x: 0, y: 0 });
-  const [zoomed, setZoomed] = useState(false);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  const [nat, setNat] = useState({ w: natW ?? 0, h: natH ?? 0 });
-  const ptrs = useRef(new Map<number, { x: number; y: number }>());
-  const gest = useRef<{ kind: "none" | "pan" | "pinch"; sx: number; sy: number; v: View; dist: number; cx: number; cy: number; moved: number; t: number; type: string }>({
-    kind: "none", sx: 0, sy: 0, v: { s: 1, x: 0, y: 0 }, dist: 0, cx: 0, cy: 0, moved: 0, t: 0, type: "mouse",
-  });
-  const lastTap = useRef({ t: 0, x: 0, y: 0 });
-  const [grabbing, setGrabbing] = useState(false);
-  const grabbingRef = useRef(false);
-
-  const setGrabState = useCallback((next: boolean) => {
-    if (grabbingRef.current === next) return;
-    grabbingRef.current = next;
-    setGrabbing(next);
-  }, []);
-
-  const setContentNode = useCallback((node: HTMLDivElement | null) => {
-    contentRef.current = node;
-    if (node) applyTransform(node, viewRef.current, false);
-  }, []);
-
-  const commit = useCallback((v: View, animate = false) => {
-    const prevZoomed = viewRef.current.s > 1.001;
-    const nextZoomed = v.s > 1.001;
-    viewRef.current = v;
-    applyTransform(contentRef.current, v, animate);
-    if (prevZoomed !== nextZoomed) setZoomed(nextZoomed);
-  }, []);
-
-  useEffect(() => {
-    const el = stage.current;
-    if (!el) return;
-    const syncRect = () => {
-      const r = el.getBoundingClientRect();
-      rectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
-      setSize((prev) => (prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight }));
-    };
-    const ro = new ResizeObserver(syncRect);
-    ro.observe(el);
-    syncRect();
-    return () => ro.disconnect();
-  }, []);
-
-  // 适配尺寸:占满舞台的大部分(四周留 8px),极小图最多放大 3 倍
-  const pad = 8;
-  const fit = nat.w && nat.h && size.w ? Math.min(3, Math.max(0.01, Math.min((size.w - pad * 2) / nat.w, (size.h - pad * 2) / nat.h))) : 0;
-  const baseW = nat.w * fit;
-  const baseH = nat.h * fit;
-
-  const clamp = useCallback(
-    (v: View): View => {
-      const s = Math.min(MAX_SCALE, Math.max(1, v.s));
-      const mx = Math.max(0, (baseW * s - size.w) / 2);
-      const my = Math.max(0, (baseH * s - size.h) / 2);
-      return { s, x: Math.min(mx, Math.max(-mx, v.x)), y: Math.min(my, Math.max(-my, v.y)) };
-    },
-    [baseW, baseH, size.w, size.h],
-  );
-
-  /** 以舞台坐标 (px,py)(相对舞台中心)为不动点缩放到 newS */
-  const zoomAt = useCallback(
-    (newS: number, px: number, py: number, animate = false) => {
-      const v = viewRef.current;
-      const s = Math.min(MAX_SCALE, Math.max(1, newS));
-      const r = s / v.s;
-      commit(clamp({ s, x: px - r * (px - v.x), y: py - r * (py - v.y) }), animate);
-    },
-    [clamp, commit],
-  );
-
-  /** factor=0 表示还原到 1× */
-  const zoomBy = (factor: number) => zoomAt(factor === 0 ? 1 : viewRef.current.s * factor, 0, 0, true);
-
-  const rel = (e: { clientX: number; clientY: number }) => {
-    let r = rectRef.current;
-    if (!r.width && stage.current) {
-      const b = stage.current.getBoundingClientRect();
-      r = rectRef.current = { left: b.left, top: b.top, width: b.width, height: b.height };
-    }
-    return { x: e.clientX - r.left - r.width / 2, y: e.clientY - r.top - r.height / 2 };
-  };
-
-  // 滚轮缩放(需要非被动监听才能 preventDefault)
-  useEffect(() => {
-    const el = stage.current;
-    if (!el || !zoomable) return;
-    const h = (e: WheelEvent) => {
-      e.preventDefault();
-      const p = rel(e);
-      const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018));
-      zoomAt(viewRef.current.s * k, p.x, p.y, false);
-    };
-    el.addEventListener("wheel", h, { passive: false });
-    return () => el.removeEventListener("wheel", h);
-  }, [zoomable, zoomAt]);
-
-  // 键盘 + / - / 0
-  useEffect(() => {
-    if (!zoomable) return;
-    const h = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t?.tagName === "TEXTAREA" || t?.tagName === "INPUT") return;
-      if (e.key === "+" || e.key === "=") zoomAt(viewRef.current.s * 1.4, 0, 0, true);
-      else if (e.key === "-") zoomAt(viewRef.current.s / 1.4, 0, 0, true);
-      else if (e.key === "0") zoomAt(1, 0, 0, true);
-    };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [zoomable, zoomAt]);
-
-  function down(e: React.PointerEvent) {
-    if ((e.target as HTMLElement).closest("[data-nodrag]")) return;
-    if (stage.current) {
-      const b = stage.current.getBoundingClientRect();
-      rectRef.current = { left: b.left, top: b.top, width: b.width, height: b.height };
-      stage.current.setPointerCapture(e.pointerId);
-    }
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (contentRef.current) contentRef.current.style.transition = "none";
-    const g = gest.current;
-    g.type = e.pointerType;
-    if (ptrs.current.size === 1) {
-      Object.assign(g, { kind: "pan", sx: e.clientX, sy: e.clientY, v: viewRef.current, moved: 0, t: Date.now() });
-    } else if (ptrs.current.size === 2 && zoomable) {
-      const [a, b] = [...ptrs.current.values()];
-      const c = rel({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
-      Object.assign(g, { kind: "pinch", dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, cx: c.x, cy: c.y, v: viewRef.current, moved: 99 });
-    }
-  }
-
-  function move(e: React.PointerEvent) {
-    if (!ptrs.current.has(e.pointerId)) return;
-    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const g = gest.current;
-    if (g.kind === "pinch" && ptrs.current.size >= 2 && zoomable) {
-      const [a, b] = [...ptrs.current.values()];
-      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-      const c = rel({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
-      const s = Math.min(MAX_SCALE, Math.max(1, g.v.s * (dist / g.dist)));
-      const r = s / g.v.s;
-      // 以起始双指中心为不动点缩放,再叠加双指中心的平移
-      commit(clamp({ s, x: g.cx - r * (g.cx - g.v.x) + (c.x - g.cx), y: g.cy - r * (g.cy - g.v.y) + (c.y - g.cy) }), false);
-      setGrabState(true);
-    } else if (g.kind === "pan") {
-      const dx = e.clientX - g.sx;
-      const dy = e.clientY - g.sy;
-      g.moved = Math.max(g.moved, Math.hypot(dx, dy));
-      if (zoomable && g.v.s > 1.001) {
-        setGrabState(true);
-        commit(clamp({ s: g.v.s, x: g.v.x + dx, y: g.v.y + dy }), false);
-      }
-    }
-  }
-
-  function up(e: React.PointerEvent) {
-    const g = gest.current;
-    const had = ptrs.current.delete(e.pointerId);
-    if (!had) return;
-    if (ptrs.current.size === 1 && g.kind === "pinch") {
-      // 双指变单指:以剩余手指继续拖动
-      const [rest] = [...ptrs.current.values()];
-      Object.assign(g, { kind: "pan", sx: rest.x, sy: rest.y, v: viewRef.current, moved: 99 });
-      return;
-    }
-    if (ptrs.current.size > 0) return;
-    const wasPan = g.kind === "pan";
-    g.kind = "none";
-    setGrabState(false);
-    if (!wasPan) return;
-    const dx = e.clientX - g.sx;
-    const dy = e.clientY - g.sy;
-    const isTap = g.moved < 8 && Date.now() - g.t < 350;
-    if (isTap && zoomable) {
-      const now = Date.now();
-      const lt = lastTap.current;
-      if (now - lt.t < 320 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40) {
-        // 双击 / 双击触屏:1× ↔ 2.5×
-        const p = rel(e);
-        zoomAt(viewRef.current.s > 1.05 ? 1 : 2.5, p.x, p.y, true);
-        lastTap.current = { t: 0, x: 0, y: 0 };
-      } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
-      return;
-    }
-    // 未放大时,触屏横滑切换上/下一张
-    if (g.type === "touch" && viewRef.current.s <= 1.001 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) onSwipe(dx < 0 ? 1 : -1);
-  }
-
-  return (
-    <div
-      ref={stage}
-      className="viewer-stage absolute inset-0 overflow-hidden"
-      style={{ cursor: zoomable ? (zoomed ? (grabbing ? "grabbing" : "grab") : "zoom-in") : "default" }}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      {fit > 0 && (
-        <div
-          ref={setContentNode}
-          style={{
-            position: "absolute",
-            left: "50%",
-            top: "50%",
-            width: baseW,
-            height: baseH,
-            transformOrigin: "center",
-            willChange: "transform",
-          }}
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={src}
-            alt={alt}
-            decoding="async"
-            draggable={false}
-            onLoad={(e) => {
-              const im = e.currentTarget;
-              if (im.naturalWidth && (!nat.w || zoomable)) {
-                setNat((prev) => (prev.w === im.naturalWidth && prev.h === im.naturalHeight ? prev : { w: im.naturalWidth, h: im.naturalHeight }));
-              }
-            }}
-            className="fade-in h-full w-full select-none object-fill shadow-2xl"
-          />
-        </div>
-      )}
-      {/* 尺寸未知时先用隐藏图片取得天然尺寸 */}
-      {fit === 0 && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt="" className="invisible absolute" onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
-      )}
-      {children}
-      {zoomable && (
-        <div data-nodrag className="absolute bottom-3 right-3 flex flex-col gap-1">
-          <button className="grid h-8 w-8 place-items-center rounded-full bg-black/45 text-sm text-white backdrop-blur hover:bg-black/65" onClick={() => zoomBy(1.5)} aria-label="放大">＋</button>
-          <button className="grid h-8 w-8 place-items-center rounded-full bg-black/45 text-sm text-white backdrop-blur hover:bg-black/65" onClick={() => zoomBy(1 / 1.5)} aria-label="缩小">－</button>
-          <button className="grid h-8 w-8 place-items-center rounded-full bg-black/45 text-sm text-white backdrop-blur hover:bg-black/65" onClick={() => zoomBy(0)} aria-label="还原">⤢</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -393,7 +117,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function Viewer({
-  items, index, setIndex, onClose, onRemoved, onRenamed, hasMore,
+  items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore,
 }: {
   items: MediaItem[];
   index: number;
@@ -402,6 +126,8 @@ export default function Viewer({
   onRemoved: (id: string) => void;
   /** 重命名成功后通知列表同步新文件名(不整页刷新,保持详情面板打开) */
   onRenamed?: (id: string, filename: string) => void;
+  /** 备注保存后静默同步列表里的「有备注」标记(不刷新列表、不触发重新加载) */
+  onNoteChanged?: (id: string, hasNote: boolean) => void;
   hasMore: boolean;
 }) {
   const dlg = useDialog();
@@ -425,6 +151,12 @@ export default function Viewer({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [full, setFull] = useState(false);
+  /** 原图原画模式(仅 admin;服务端对每个请求都会再判定称号,这里只是不展示入口) */
+  const [rawMode, setRawMode] = useState(false);
+  const curIdRef = useRef(cur.id);
+  useEffect(() => {
+    curIdRef.current = cur.id;
+  }, [cur.id]);
   const hd = useHd(items, index);
   /** 视频截图已保存:关闭查看器时通知图库刷新(查看器打开期间刷新会重置列表并关掉查看器) */
   const frameSaved = useRef(false);
@@ -474,6 +206,7 @@ export default function Viewer({
     setRenaming(false);
     setRenameErr("");
     setRetentionMsg("");
+    setRawMode(false);
     void load();
   }, [cur.id, load]);
 
@@ -532,17 +265,41 @@ export default function Viewer({
     else void root.current?.requestFullscreen?.().catch(() => undefined);
   }
 
+  /**
+   * 保存备注(静默):先在本地乐观更新并立刻收起编辑框,PATCH 在后台提交,返回后只对账本详情;
+   * 不重新拉取详情、不派发 pgs:changed(那会让瀑布流清空重载而闪烁),列表里的「有备注」标记由 onNoteChanged 就地更新。
+   * 失败则回滚并把草稿放回编辑框,不丢内容。
+   */
   async function saveNote() {
-    setBusy(true);
-    try {
-      await api(`/media/${cur.id}`, { method: "PATCH", json: { note } });
+    if (!d) return;
+    const id = cur.id;
+    const text = note;
+    const before = d;
+    if (text === before.note) {
       setEditing(false);
-      await load(true);
-      window.dispatchEvent(new Event("pgs:changed"));
+      return;
+    }
+    const optimistic: Detail = { ...before, note: text };
+    detailCache.current.set(id, optimistic);
+    setD(optimistic);
+    setEditing(false);
+    setErr("");
+    onNoteChanged?.(id, text.length > 0);
+    try {
+      const x = await api<Detail>(`/media/${id}`, { method: "PATCH", json: { note: text } });
+      detailCache.current.set(id, x);
+      setD((prev) => (prev && prev.id === id ? x : prev));
     } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
+      detailCache.current.set(id, before);
+      onNoteChanged?.(id, before.note.length > 0);
+      setD((prev) => (prev && prev.id === id ? before : prev));
+      if (curIdRef.current === id) {
+        setNote(text);
+        setEditing(true);
+        setErr(`备注保存失败:${(e as Error).message}`);
+      } else {
+        void dlg.alert(`「${before.filename}」的备注保存失败:${(e as Error).message}`, "备注保存失败");
+      }
     }
   }
 
@@ -618,10 +375,12 @@ export default function Viewer({
   const format = (d?.meta?.summary?.file?.format as string | undefined) ?? d?.mime ?? cur.filename.split(".").pop() ?? "";
   const resolution = (d?.width ?? cur.width) && (d?.height ?? cur.height) ? `${d?.width ?? cur.width} × ${d?.height ?? cur.height}` : d?.status === "pending" || cur.status === "pending" ? "处理中…" : "未知";
 
-  const circle = "grid h-9 w-9 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:bg-black/70 disabled:opacity-35";
+  // 不用 backdrop-blur:按钮悬在随缩放/平移变化的大图之上,模糊要逐帧重算,手机上会拖慢手势与滚动
+  const circle = "grid h-9 w-9 place-items-center rounded-full bg-black/55 text-white transition hover:bg-black/75 disabled:opacity-35";
+  const canRaw = !isVideo && can("original.view");
 
   return (
-    <div ref={root} className="fixed inset-0 z-50 flex flex-col text-white" style={{ background: "rgba(10,10,10,.96)" }}>
+    <div ref={root} className="fixed inset-0 z-50 flex flex-col text-white" style={{ background: "#0a0a0a" }}>
       <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* ===== 舞台:高清图占据屏幕主体 ===== */}
         <div className="relative min-h-0 min-w-0 flex-1">
@@ -690,6 +449,14 @@ export default function Viewer({
                 </div>
               )}
             </div>
+          ) : rawMode && canRaw ? (
+            <OriginalView
+              key={cur.id + "-raw"}
+              id={cur.id}
+              alt={cur.filename}
+              hdUrl={hdReady ? hd.state!.url! : null}
+              onSwipe={(dir) => (dir > 0 ? next() : prev())}
+            />
           ) : hdReady ? (
             <ZoomStage
               key={cur.id + "-hd"}
@@ -703,7 +470,7 @@ export default function Viewer({
               {hd.state?.animated === "degraded" && (
                 <div
                   data-nodrag
-                  className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] text-amber-200 backdrop-blur"
+                  className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-black/55 px-2.5 py-1 text-[11px] text-amber-200"
                   title={hd.state.degradedReason ?? "已降级"}
                 >
                   已安全降级为首帧静态高清预览
@@ -752,6 +519,17 @@ export default function Viewer({
                   }}
                 />
               )}
+              {canRaw && (
+                <button
+                  className={`${circle} text-[11px] font-semibold ${rawMode ? "!bg-white !text-black" : ""}`}
+                  onClick={() => setRawMode((r) => !r)}
+                  aria-label={rawMode ? "切换回高清预览" : "切换到原图原画"}
+                  aria-pressed={rawMode}
+                  title={rawMode ? "当前:原图原画(点击回到高清预览)" : "当前:高清预览(点击查看原图原画,仅管理员)"}
+                >
+                  {rawMode ? "HD" : "原"}
+                </button>
+              )}
               <button className={`${circle} ${panel ? "!bg-white !text-black" : ""}`} onClick={() => setPanel((p) => !p)} aria-label="图片详情" title="图片详情 (I)">ⓘ</button>
             </div>
           </div>
@@ -760,14 +538,13 @@ export default function Viewer({
         {/* ===== 详情页:桌面端并排(不遮盖图片),手机端自下而上的页面 ===== */}
         {panel && (
           <aside
-            className="glass-strong absolute inset-x-0 bottom-0 top-[14vh] z-10 flex flex-col overflow-hidden rounded-t-2xl text-[var(--fg)] shadow-2xl lg:static lg:inset-auto lg:w-[420px] lg:shrink-0 lg:rounded-none"
-            style={{ background: "color-mix(in srgb, var(--surface) 94%, transparent)" }}
+            className="viewer-panel absolute inset-x-0 bottom-0 top-[14vh] z-10 flex flex-col overflow-hidden rounded-t-2xl text-[var(--fg)] lg:static lg:inset-auto lg:w-[420px] lg:shrink-0 lg:rounded-none"
           >
             <div className="flex items-center gap-2 border-b border-line/50 px-4 py-2">
               <h3 className="flex-1 text-sm font-semibold">图片详情</h3>
               <button className="btn !px-2.5 !py-1 text-xs" onClick={() => setPanel(false)}>关闭 ✕</button>
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+            <div className="viewer-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               {err && <p className="text-sm text-red-600">{err}</p>}
               {!d && !err && <p className="muted text-sm">加载中…</p>}
               {d?.status === "pending" && <p className="text-xs" style={{ color: "var(--accent)" }}>正在生成缩略图与元数据…</p>}
@@ -857,7 +634,7 @@ export default function Viewer({
 
               {/* 视频兼容格式(转码 MP4)留存时间:仅视频、服务器可转码且有编辑权限时显示 */}
               {d?.kind === "video" && d.compatRetention && d.playback?.compat && (
-                <section className="panel rounded-2xl p-3">
+                <section className="panel cv-item rounded-2xl p-3">
                   <h4 className="mb-1 text-sm font-semibold">兼容格式留存时间</h4>
                   <p className="muted mb-2 text-xs">
                     浏览器无法直接解码的视频会由服务器转成可播放的 MP4 缓存。默认在最近一次播放 {d.compatRetention.defaultDays} 天后自动删除,可在此单独设置;选「永久」则不会自动删除(删除源视频时一并清除)。
@@ -893,7 +670,7 @@ export default function Viewer({
               )}
 
               {d && (
-                <section className="panel rounded-2xl p-3">
+                <section className="panel cv-item rounded-2xl p-3">
                   <h4 className="mb-2 text-sm font-semibold">文件链接</h4>
                   <div className="space-y-1.5">
                     <CopyLine label="直链" value={d.links.file} />

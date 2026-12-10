@@ -30,6 +30,7 @@ export const ACTOR_DEFS: Record<Actor, { label: string; brief: string }> = {
 export type Perm =
   | "browse.private"
   | "original"
+  | "original.view"
   | "share"
   | "upload"
   | "media.edit"
@@ -92,6 +93,16 @@ export const PERM_DEFS: PermDef[] = [
     min: "manager",
     visitorAllowed: true,
     risk: "授予游客等于原文件保护失效",
+  },
+  {
+    id: "original.view",
+    group: "browse",
+    label: "原图原画预览",
+    summary: "在查看器里切换到未压缩、不加水印的原图原画(大图自动切片渐进加载)",
+    detail:
+      "固定只属于管理员,不能分配给其他称号。包含:详情查看器里的「原图」切换按钮,以及 /media/:id/original-info、/original-tile、/original-file 三个接口;每次请求都在服务端校验称号,下载密钥与「免密钥获取原文件」都不能绕过。",
+    min: "admin",
+    adminOnly: true,
   },
   {
     id: "share",

@@ -596,6 +596,57 @@ async function main() {
     ok(truncHd.res.headers.get("x-pgs-degraded-reason") === "corrupt_animated_webp", "截断动态 WebP 降级原因 corrupt_animated_webp");
   }
 
+  // 10. 原图原画预览:仅 admin;其它称号(含默认拥有 original 的 manager)、游客、下载密钥都不能绕过
+  section("10. 原图原画预览(original-info / original-tile / original-file)只有 admin");
+  const mgrName = `mgr_${stamp}`;
+  await call("POST", "/users", { token: admin, json: { username: mgrName, password: "manager-pass-123", role: "manager" } });
+  const mgr = await login(mgrName, "manager-pass-123");
+  for (const [who, tok, expect] of [["游客", undefined, 401], ["viewer", viewer, 403], ["manager", mgr, 403]]) {
+    for (const ep of ["original-info", "original-tile?l=1&x=0&y=0", "original-file"]) {
+      const rr = await call("GET", `/media/${pubId}/${ep}?key=whatever`, { token: tok });
+      ok(rr.status === expect, `${who} 访问 ${ep.split("?")[0]} → ${expect}`, String(rr.status));
+    }
+  }
+  const grant = await call("PUT", "/permissions", { token: admin, json: { matrix: { "original.view": ["manager"] } } });
+  ok(grant.status === 400, "权限矩阵不能把 original.view 授予 manager (400)", String(grant.status));
+  const meMgr = await data(await call("GET", "/auth/me", { token: mgr }));
+  ok(!meMgr.perms.includes("original.view") && meMgr.perms.includes("original"), "manager 的 perms 含 original 但不含 original.view");
+  const meAdm = await data(await call("GET", "/auth/me", { token: admin }));
+  ok(meAdm.perms.includes("original.view"), "admin 的 perms 含 original.view");
+  const smallId = await upload(admin, pub.code, await makeImage(640, 480), "orig-small.jpg");
+  await waitReady(admin, smallId);
+  let oi = await call("GET", `/media/${smallId}/original-info`, { token: admin });
+  const oiData = await data(oi);
+  ok(oi.status === 200 && oiData.mode === "direct" && oiData.state === "ready", "小图走 direct 模式", JSON.stringify(oiData));
+  const directRes = await call("GET", oiData.url.replace("/api/v1", ""), { token: admin });
+  ok(directRes.status === 200 && /^image\//.test(directRes.headers.get("content-type") || ""), "direct 模式的图片地址可取回原图字节", String(directRes.status));
+  let big = await call("GET", `/media/${pubId}/original-info`, { token: admin });
+  let bigData = await data(big);
+  ok(big.status === 200 && bigData.mode === "direct", "3000×2000 (6MP) 仍是 direct 模式", String(bigData?.mode));
+  const hugeBuf = await sharp({ create: { width: 5000, height: 4000, channels: 3, background: { r: 30, g: 90, b: 160 } } }).jpeg({ quality: 80 }).toBuffer();
+  const hugeId = await upload(admin, pub.code, hugeBuf, "huge.jpg");
+  await waitReady(admin, hugeId);
+  let hi = await data(await call("GET", `/media/${hugeId}/original-info`, { token: admin }));
+  ok(hi.mode === "tiles" && (hi.state === "preparing" || hi.state === "ready"), "20MP 大图走 tiles 模式并触发切片生成", JSON.stringify(hi));
+  for (let i = 0; i < 60 && hi.state !== "ready"; i++) {
+    await new Promise((r2) => setTimeout(r2, 500));
+    hi = await data(await call("GET", `/media/${hugeId}/original-info`, { token: admin }));
+  }
+  ok(hi.state === "ready" && hi.tiles?.tileSize === 512, "切片生成完成", JSON.stringify(hi));
+  if (hi.state === "ready") {
+    const tr = await call("GET", `/media/${hugeId}/original-tile?v=${hi.version}&l=${hi.tiles.maxLevel}&x=0&y=0`, { token: admin });
+    const tb = Buffer.from(await tr.arrayBuffer());
+    const tm = await sharp(tb).metadata();
+    ok(tr.status === 200 && tm.width === 512 && tm.height === 512, "最高层级切片 512×512", `${tr.status} ${tm.width}x${tm.height}`);
+    ok(/private/.test(tr.headers.get("cache-control") || "") && !/public/.test(tr.headers.get("cache-control") || ""), "切片仅允许私有缓存");
+    const edge = await call("GET", `/media/${hugeId}/original-tile?l=${hi.tiles.maxLevel}&x=99&y=0`, { token: admin });
+    ok(edge.status === 404, "越界切片 404", String(edge.status));
+    const bad = await call("GET", `/media/${hugeId}/original-tile?l=../../x&x=0&y=0`, { token: admin });
+    ok(bad.status === 400, "非法切片参数 400(不接收路径)", String(bad.status));
+    const noAuth = await call("GET", `/media/${hugeId}/original-tile?l=${hi.tiles.maxLevel}&x=0&y=0`, {});
+    ok(noAuth.status === 401, "未登录取切片 401", String(noAuth.status));
+  }
+
   console.log(`\n结果: ${passed} 通过, ${failed} 失败`);
   process.exit(failed ? 1 : 0);
 }

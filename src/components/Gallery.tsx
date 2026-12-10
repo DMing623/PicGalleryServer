@@ -4,6 +4,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
+import { keepStable } from "@/lib/perf";
 import AlbumPickerDialog from "./AlbumPickerDialog";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
@@ -215,7 +216,6 @@ export default function Gallery({ album, active = true }: { album?: string; acti
   const [open, setOpen] = useState<number | null>(null);
   const [width, setWidth] = useState(1000);
   const [cols, setCols] = useState(2);
-  const [version, setVersion] = useState(0);
   /** 当前应渲染的纵向范围(相对于瀑布流容器顶部的像素) */
   const [win, setWin] = useState({ top: -1e9, bottom: 1e9 });
   const box = useRef<HTMLDivElement>(null);
@@ -470,14 +470,70 @@ export default function Gallery({ album, active = true }: { album?: string; acti
     setItems([]);
     setCursor(null);
     void fetchPage(true);
-  }, [fetchPage, version, appLoading, me?.user?.id]);
+  }, [fetchPage, appLoading, me?.user?.id]);
 
-  // 上传完成/外部变更后刷新
+  /**
+   * 静默刷新:外部变更(上传完成、截图入库、相册操作等)后在后台重新拉取「已加载的这一段」,
+   * 拿到结果再一次性对账替换(未变化的项保持原引用,瓦片不重渲染)。
+   * 不清空列表、不触发 loading、不改变滚动位置,瀑布流不会闪。
+   */
+  const silentRefresh = useCallback(async () => {
+    if (appLoading) return;
+    const id = ++reqId.current; // 使在途的普通分页请求作废,避免旧数据覆盖
+    busy.current = true;
+    try {
+      const want = Math.min(2000, Math.max(params.limit, itemsRef.current.length));
+      const acc: MediaItem[] = [];
+      let cur: string | null = null;
+      for (let guard = 0; guard < 40 && acc.length < want; guard++) {
+        const page: Page = await api<Page>(`/media${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`);
+        if (id !== reqId.current) return;
+        acc.push(...page.items);
+        cur = page.nextCursor;
+        if (!cur) break;
+      }
+      if (id !== reqId.current) return;
+      setItems((prev) => keepStable(prev, acc));
+      cursorRef.current = cur;
+      setCursor(cur);
+      setError("");
+    } catch {
+      /* 静默刷新失败不打扰用户,下一次变更或手动刷新会再试 */
+    } finally {
+      if (id === reqId.current) {
+        busy.current = false;
+        setLoading(false);
+      }
+    }
+  }, [appLoading, params]);
+  const silentRef = useRef(silentRefresh);
   useEffect(() => {
-    const h = () => setVersion((v) => v + 1);
+    silentRef.current = silentRefresh;
+  }, [silentRefresh]);
+  const openRef = useRef<number | null>(null);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const pendingRefresh = useRef(false);
+
+  // 上传完成/外部变更后静默刷新;查看器打开期间先记账,关闭后再刷新(避免正在看的图被替换)
+  useEffect(() => {
+    const h = () => {
+      if (openRef.current !== null) {
+        pendingRefresh.current = true;
+        return;
+      }
+      void silentRef.current();
+    };
     window.addEventListener("pgs:changed", h);
     return () => window.removeEventListener("pgs:changed", h);
   }, []);
+  useEffect(() => {
+    if (open === null && pendingRefresh.current) {
+      pendingRefresh.current = false;
+      void silentRef.current();
+    }
+  }, [open]);
 
   // 无限滚动(仅当当前标签页可见时触发追加)
   useEffect(() => {
@@ -692,6 +748,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
             window.dispatchEvent(new Event("pgs:albums"));
           }}
           onRenamed={(id, filename) => setItems((p) => p.map((x) => (x.id === id ? { ...x, filename } : x)))}
+          onNoteChanged={(id, hasNote) => setItems((p) => p.map((x) => (x.id === id && x.hasNote !== hasNote ? { ...x, hasNote } : x)))}
           hasMore={!!cursor}
         />
       )}

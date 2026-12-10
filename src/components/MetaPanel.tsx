@@ -112,7 +112,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
   return (
     <div className="space-y-4">
       {groups.map((g) => (
-        <section key={g.gk}>
+        <section key={g.gk} className="cv-item">
           <Title>
             {g.title}
             {g.gk === "gps" && mapsLink && (
@@ -128,7 +128,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
       ))}
 
       {videoRows.length > 0 && (
-        <section>
+        <section className="cv-item">
           <Title>视频流</Title>
           <dl>
             {videoRows.map((r) => (
@@ -139,7 +139,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
       )}
 
       {ai && (
-        <section>
+        <section className="cv-item">
           <Title>
             AI 生成信息 <span className="chip normal-case">{String(ai.tool)}</span>
           </Title>
@@ -166,7 +166,7 @@ export default memo(function MetaPanel({ meta, kind }: { meta: Meta | null; kind
       )}
 
       {(textEntries.length > 0 || rawEntries.length > 0) && (
-        <section>
+        <section className="cv-item">
           <Title>原始元数据</Title>
           {textEntries.length > 0 && (
             <details className="panel mb-1.5 rounded-lg px-3 py-1.5">

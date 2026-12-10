@@ -37,7 +37,7 @@ const HD_COLS = {
   id: media.id, albumId: media.albumId, kind: media.kind, filename: media.filename, mime: media.mime, size: media.size,
   hash: media.hash, storage: media.storage, storageKey: media.storageKey, width: media.width, height: media.height, missingAt: media.missingAt,
 };
-type Row = Pick<typeof media.$inferSelect, "id" | "albumId" | "kind" | "filename" | "mime" | "size" | "hash" | "storage" | "storageKey" | "width" | "height" | "missingAt">;
+export type Row = Pick<typeof media.$inferSelect, "id" | "albumId" | "kind" | "filename" | "mime" | "size" | "hash" | "storage" | "storageKey" | "width" | "height" | "missingAt">;
 
 /** 允许的输出宽度档位(客户端按屏幕分辨率选择,服务端吸附到档位以提高缓存命中) */
 export function hdWidths(): number[] {
@@ -82,7 +82,7 @@ export function checkHdToken(token: string | null, mediaId: string, user: AuthUs
 
 /* ---------- 权限 ---------- */
 
-async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row | null> {
+export async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row | null> {
   if (!ID_RE.test(id)) return null;
   const [row] = await db.select(HD_COLS).from(media).where(eq(media.id, id)).limit(1);
   if (!row) return null;
@@ -390,7 +390,7 @@ function animTagOf(row: Row): string {
   return "";
 }
 
-async function versionOf(row: Row): Promise<string | null> {
+export async function versionOf(row: Row): Promise<string | null> {
   const driver = await driverFor(row.storage);
   const info = await driver.stat(row.storageKey);
   if (!info) return null;

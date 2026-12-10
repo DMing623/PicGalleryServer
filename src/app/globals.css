@@ -214,6 +214,19 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 
 /* 查看器 */
 .viewer-stage { touch-action: none; user-select: none; -webkit-user-select: none; }
+/* 详情面板(查看器右侧 / 手机底部抽屉)的滚动性能:
+   ① 不用 backdrop-filter —— 面板盖在会缩放/平移的大图或 <video> 上,毛玻璃每帧都要重新取背景模糊,是手机上上下滑动卡顿的主因;
+      背景本来就是 94% 不透明,改为完全不透明,视觉几乎一致;
+   ② 不透明背景 + 独立滚动容器,浏览器可以用合成器线程滚动(不占主线程,60/120Hz 都跟手);
+   ③ contain 把面板的布局/绘制隔离在自身内部,滚动与外部大图互不触发重绘。 */
+.viewer-panel {
+  background: var(--surface);
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  contain: layout paint style;
+  box-shadow: 0 -6px 18px -10px rgba(0,0,0,.45);
+}
+@media (min-width: 1024px) { .viewer-panel { border-top: 0; border-left: 1px solid var(--border); box-shadow: none; } }
+.viewer-scroll { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .hd-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

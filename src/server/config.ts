@@ -299,6 +299,8 @@ export const dirs = {
   branding: path.join(config.dataDir, "branding"),
   /** 高清预览临时缓存(独立于永久派生图,不通过任何静态 URL 暴露) */
   hdCache: config.hd.cacheDir,
+  /** 原图原画切片金字塔缓存(仅 admin 的原图预览使用;独立于 hdCache,LRU + TTL,常量见 hd/origcache.ts) */
+  origCache: path.join(config.dataDir, "cache", "orig"),
   /** 视频 Fast Start 派生缓存(独立于原文件与永久派生图,LRU+TTL 管理) */
   videoCache: path.join(config.dataDir, "cache", "video"),
   /** Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存目录写权限) */

@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.6.6`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.6.7`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -94,6 +94,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsVideoCompat` | `server/media/compat.ts` | 兼容播放派生缓存索引、进行中/排队任务 `jobs`(含 ffmpeg 子进程句柄与进度)、失败退避表 `failed`、统计 | 重启后索引按目录重扫重建;进行中的转码随进程丢失(临时文件下次启动清理),需客户端重新触发;多实例会重复转码 |
 | `__pgsFrames` | `server/media/frame.ts` | 视频截图任务表 `jobs`(token → 所属用户、`tmp/frame-<token>.png` 路径、ffmpeg 子进程句柄、阶段 running/ready、30 分钟过期定时器)与取消墓碑 `tombs`(取消请求先于任务登记到达时使用) | 重启后任务丢失(`tmp/` 启动时全清);多实例会找不到彼此的 token |
 | `__pgsPlayback` | `server/media/playback.ts` | stream 请求总数、媒体元素请求数、缺 Range 次数与最近时间、告警限频时间戳 | 重启清零;仅观测,不影响响应 |
+| `__pgsOrigJobs` / `__pgsOrigBusy` / `__pgsOrigInfo` / `__pgsOrigTouch` | `server/hd/original.ts`、`server/hd/origcache.ts` | 原图原画切片任务表(key=`<id>.<ver>`,running/failed,失败保留 10 分钟)、生成中的目录集合(清理时跳过)、`info.json` 内存副本、LRU 触碰节流表 | 重启后任务丢失(未完成的 `.tmp-*` 目录 30 分钟后被清);已完成的金字塔仍在磁盘上有效;多实例会重复切片 |
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
@@ -136,6 +137,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ derived/<id前2位>/<id>.thumb.webp|.preview.webp   永久派生图
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.webp          HD 无水印基图缓存(LRU+TTL,可随时删除)
 │   ├─ cache/hd/<id前2位>/<id>.<ver12>.<宽>.<wmFp8>.webp     游客水印成品缓存(与基图同目录,以 `.<wmFp8>` 后缀区分)(与基图共享容量上限与失效代数)
+│   ├─ cache/orig/<id前2位>/<id>.<ver12>/{info.json,p_files/<层级>/<列>_<行>.jpeg|png}   原图原画切片金字塔(仅 admin 的原图预览使用;DeepZoom 512px;硬编码 8GB / 3 天 LRU+TTL,可随时删除)
 │   ├─ cache/video/<id前2位>/<id>.<ver12>.faststart.mp4   MP4 Fast Start 无损重封装派生缓存(moov 前置,LRU+TTL 管理)
 │   ├─ cache/video/<id前2位>/<id>.<ver12>.compat-remux|h264.mp4   兼容播放派生缓存(无损转封装 / H.264 转码;与 Fast Start 缓存各自计容,按最近访问 LRU+TTL)
 │   ├─ cache/fontconfig/              Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存写权限)
@@ -195,6 +197,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
    │   │   ├─ cache.ts                无水印基图 + 游客水印成品磁盘缓存(LRU+TTL+版本号)、失效代数、统计
+   │   │   ├─ original.ts             原图原画预览(仅 admin):模式判定(direct / tiles)、后台切片任务(串行 + 内存准入)、切片/转 PNG 输出、`requireOriginalView`
+   │   │   ├─ origcache.ts            原图切片金字塔磁盘缓存(`cache/orig/`):info.json、LRU+TTL 清理、按图失效(`invalidateHd` 会顺带调用)
    │   │   ├─ watermark.ts            水印层生成(平铺旋转文字,raw 画布直裁 PNG)、合成、水印指纹、用户动态标识 U-XXXXXX
    │   │   └─ guard.ts                HD 专用限流 / 批量访问检测 / 封禁 / 安全日志
    │   ├─ media/
@@ -255,6 +259,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ ScopeChip.tsx               顶栏搜索框右侧的范围标签:不在相册内显示「全局」,在相册内显示相册名(长名省略号截断,`.scope-chip` 限宽);点击弹出相册文件夹树(复用 `AlbumPickerDialog` 浏览模式:只读相册可选、顶部「全局(所有相册)」根项),选中后点「打开」→ `navigateApp(/albums/<code>)`(选全局回 `/`,在 `/albums` 页则回 `/albums`);相册名按 code 取 `GET /albums/:code` 并缓存,`pgs:albums` 事件刷新
        ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
+       ├─ ZoomStage.tsx               缩放舞台(从 Viewer 抽出):滚轮/双击/拖动/双指缩放/滑动切换;支持 `overlay`(随图缩放的覆盖层)、`onViewChange`(视图回调)、`maxPixelRatio`(超大图放大上限)、`lockNat`、`crisp`
+       ├─ OriginalView.tsx            原图原画查看(仅 admin 入口):读取 original-info → direct 整图加载 / tiles 按视野 + 缩放层级只请求需要的方块(低层级底图 → 逐级细化,旧层级垫底,视野外卸载)
        ├─ VideoFrameCapture.tsx       视频查看器顶栏「截图」按钮 + 抽帧中蒙版(可取消并清残留)+ 抽帧成功后的相册选择(复用 AlbumPickerDialog);读取 `<video>.currentTime` 并在抽帧期间暂停播放
        ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
@@ -344,6 +350,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 |---|---|:-:|:-:|
 | `browse.private` | 浏览私有相册 / 未归类收件箱 | viewer | ✓ |
 | `original` | 免密钥取原文件(含视频原画质截图) | manager | ✓ |
+| `original.view` | 查看器里「原图原画」模式(`/media/:id/original-info`、`original-tile`、`original-file`);**adminOnly**,不可分配,下载密钥与 `original` 都不能替代 | admin | ✗ |
 | `share` | 相册/多选文件「压缩包」打包、设置页「分享」(进度、直链、有效期、删除);直链免登录开放,只会打包该用户可见的内容 | manager | ✗ |
 | `upload` | 上传(网页/CLI/链接/分片)、视频截图入库 | uploader | ✗ |
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
@@ -542,6 +549,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
     4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`、`x-pgs-animated`(`0` 静态 / `1` 动图:WebP、GIF、APNG / `degraded` 动画安全降级,降级时附 `x-pgs-degraded-reason`)。
   - **`convert`(静态图片与动态 WebP 分流)**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → 通过 `media/webp.ts#probeWebpFile` 区分静态 WebP(`pages=1`,继续走原有 `sharp().rotate().resize().webp()`)与多帧动态 WebP(`pages>1`,走 `convertAnimatedWebp`:`sharp(src,{animated:true}).resize()` 作用于全部帧并保留帧数/帧延迟/循环次数/透明通道,`watermark.ts#applyWatermark` 在第一帧 `top:0,left:0` 合成水印);当动态图超出动画安全边界(帧数 `>300`、多帧总像素 `>HD_MAX_INPUT_MP`、多帧估算内存 `>MEDIA_MAX_EST_MB`、多帧编码失败)时,安全降级为带水印首帧静态预览(`x-pgs-animated: degraded`,且不污染正常 HD 缓存)。
   - **GIF / APNG 与动态 WebP 同样输出多帧动态 WebP**(按文件**内容**识别,不看扩展名):`media/gif.ts#probeGifFile` / `media/apng.ts#probeApngFile` 统计帧数与每帧延迟(≤10ms 规整为 100ms,与浏览器一致),多帧时走 `animatedOrDegrade`(与 WebP 相同的帧数 / 总像素 / 内存降级与 `anim_process_failed` 兜底)。GIF 由 libvips `animated:true` 整体缩放后编码;**APNG** 因 libvips 只读首帧,由 `convertAnimatedApng` 自行合成每帧完整画面(`renderApngFrames`,逐帧缩放后堆叠为 raw + `pageHeight` 编码,相邻近似帧被合并时同样回退无损 + 1LSB 微调保帧数)。`probe.ts#headerMeta` 对 GIF / APNG 用同一套块扫描给出真实 `pages`,所以内存估算与硬限制与动态 WebP 一致。`versionOf` 对 gif / png / apng 加缓存代数标签(`gif-anim-v1` / `apng-anim-v1`),升级后旧版「只有首帧」的 HD 缓存自动失效重建。
+- `original.ts` + `origcache.ts`(**原图原画预览,v1.6.7,仅 admin**,流程见 §7.6.1):`requireOriginalView(user)` 是唯一的权限判定入口(`can(user,"original.view")`,该 perm 为 adminOnly,矩阵里不可授予);`originalInfo / serveOriginalTile / serveOriginalFile` 三个入口都先判称号再走 `loadVisibleImage` + `versionOf`。**不使用令牌、不接受下载密钥**,每个请求都按登录称号校验。大图切片由后台任务(`gate = limiter(1)` 串行 + `Scheduler.withHd` 内存准入 + `hardLimitMB(true)` 物理内存上限)用 sharp `tile({layout:"dz"})` 逐行流式生成到 `cache/orig/`;`origcache.ts` 负责缓存目录、`info.json`、LRU+TTL、按图失效。
 - `cache.ts`:管理基图(`cache/hd/<id前2位>/`)与游客水印成品(与基图同在 `cache/hd/<id前2位>/`,文件名多一段 `.<wmFp8>`),共享 `HD_CACHE_MAX_MB` 容量上限、`HD_CACHE_TTL_DAYS` 过期时间与失效代数 `gen`(`invalidateHd(id)` 同步清理两类缓存)。
 - `watermark.ts`:`buildLayer` 在常规尺寸下直接将旋转文字瓦片合成到 `W×H` 画布并单次编码 PNG;极小图(`W<pad` 或 `H<pad`)先在 `CW×CH` 画布合成,再 `extract` 裁回 `W×H`,避免 sharp 合成瓦片尺寸超过底图;`layerFor` 缓存 ≤24 个水印层(FIFO);登录用户奇数行叠加 `userMarkCode(userId)`(`U-XXXXXX`)。
 - `guard.ts`:1 分钟滑动窗口限流 + 批量访问检测 + 封禁 + `logs/security.log`。
@@ -655,6 +663,23 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 - **缓存的是处理结果,不是访问权限**:无论命中基图还是游客水印成品缓存,每次请求都先完整执行令牌、限流、可见性与 `missingAt` 校验;登录用户因含动态标识 `U-XXXXXX` 不读写游客成品缓存。
 - 失效:`processMedia` 开头、`removeDerived`、文件被删/不存在、`versionOf` 变化(大小/mtime/hash 任一改变)、水印配置或 `host` 变化(`wmFingerprint` 改变自动 miss)。
 - 运维接口:`GET /security/events`(最近事件)、`GET /security/watermark?code=U-XXXXXX`(由水印反查用户,需 `users` 权限)、`/status` 里的 `hd` 块(命中/未命中/合并/淘汰/过期/失效/转换次数 + 缓存文件数与字节)。
+
+#### 7.6.1 原图原画预览(仅 admin)
+
+```
+查看器顶栏「原 / HD」按钮(仅 can("original.view") 即 admin 可见;切换图片自动回到 HD)
+  GET /media/:id/original-info   → requireOriginalView → loadVisibleImage → versionOf → 判定模式
+     direct (≤16MP 且 ≤48MB,或多帧动图):{url}  浏览器原生格式 = /media/:id/file(原字节);HEIC/BMP/TIFF 等 = /media/:id/original-file(无损 PNG)
+     tiles  (其余大图):缓存命中 → {state:"ready", tiles:{tileSize:512,maxLevel,ext}};否则启动后台任务,返回 {state:"preparing",startedAt},前端每 1.5s 轮询
+  GET /media/:id/original-tile?v=&l=&x=&y=   → 仅数字参数拼路径 cache/orig/<id2>/<id>.<ver>/p_files/<l>/<x>_<y>.<ext>,越界 404、非数字 400
+前端 OriginalView/ZoomStage:
+  底图 = 最低清层级(整图 ≤512px 一块);按「设备像素 / 原图像素」选层级 cur = maxLevel - floor(log2(1/ppp)+0.25);
+  只请求视野(+15% 边距)内的方块;更粗层级里已加载的方块垫底,放大时先看到模糊图再被细化;视野外的方块立即卸载;
+  视图回调节流 100ms;放大上限放宽到「2 倍 1:1」(≤400×),内容盒不加 will-change 以便放大后重新栅格化
+```
+- **切片**:libvips `dzsave`(sharp `.tile()`),512px、无重叠;有损来源(JPEG/HEIC/AVIF/WebP)输出 q95 4:4:4 JPEG,无损来源或带透明通道输出 PNG;`rotate()` 校正 EXIF 方向;顺序读失败(5~8 方向)自动退回随机读。生成在 `<id>.<ver>.tmp-*` 里完成后一次 rename,失败/文件中途变化(`genOf` 变化)则丢弃。
+- **缓存与失效**:目录名含 `versionOf`(大小/mtime/hash),文件变化自动换新;`invalidateHd(id)`(重处理/删除/替换)同步 `removeOrigFor`;容量 8GB / 3 天未访问由 `pruneOrigCache` 清理(每次生成后与 `sweepHdCache` 定时器各调用一次)。
+- **安全**:`original.view` 是 adminOnly(`normalizeMatrix` 拒绝授予任何其他称号);三个路由 access 即 `original.view`,handler 内再判一次;瓦片响应 `cache-control: private, max-age=600`(URL 含版本号),direct 转 PNG 响应 `no-store`;任务启动写 `original_prepare` 安全日志。
 
 ### 7.7 压缩包上传 → 解压入库
 ```
@@ -844,6 +869,9 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 |---|---|---|---|
 | GET `/media/:id/hd-token` | public | `w`(期望宽度,服务端吸附到档位) | `{id, token, expiresIn, width}`;媒体不可见 → 404(并计入异常检测);非图片 → 400;被限流 → 429 + `retry-after` |
 | GET `/media/:id/hd` | public | `t`(令牌,必填)、`w` | 带水印的 `image/webp`;令牌无效/过期/跨媒体 → 403 `hd_token_invalid`;超估算硬限制 → 413 `hd_too_large`;预算等待超时 → 503 `hd_busy`(带 `retry-after`);`cache-control: private, no-store`;头 `x-pgs-cache`(`hit` / `miss` / `coalesced`)、`x-pgs-wm-cache`(`hit` / `miss` / `off` / `skip-user` / `untrusted-host`)、`x-pgs-wm`(`0` / `1`)、`x-pgs-hd-width`、`x-pgs-animated`(`0` / `1` / `degraded`,降级时附 `x-pgs-degraded-reason`) |
+| GET `/media/:id/original-info` | original.view(仅 admin) | `retry=1`(失败后重新触发切片) | 原图原画信息:`{id, version, mode:"direct"\|"tiles", state:"ready"\|"preparing"\|"failed", width, height, size, format, url?, tiles?:{tileSize,maxLevel,ext,bytes}, startedAt?, error?}`;大图首次调用会启动后台切片;非图片 400,不可见/不存在 404 |
+| GET `/media/:id/original-tile` | original.view(仅 admin) | `l`(层级)、`x`、`y`(均为非负整数)、`v`(版本,仅用于浏览器缓存键) | 一块原图切片(`image/jpeg` 或 `image/png`,512px);切片未生成 404 `original_not_ready`,越界 404,参数非法 400;`cache-control: private, max-age=600` |
+| GET `/media/:id/original-file` | original.view(仅 admin) | — | 小图中浏览器不能直接显示的格式(HEIC/BMP/TIFF…)转成的无损 PNG(`no-store`);大图 413 `original_use_tiles` |
 | GET `/security/events` | status | `limit`(≤300,默认 100) | `{events[]}`:内存中最近的安全事件(`hd_denied / hd_rate_limited / hd_scan_detected / hd_blocked / hd_abuse_blocked`),落盘在 `DATA_DIR/logs/security.log` |
 | GET `/security/watermark` | users | `code=U-XXXXXX` | `{matches:[{id,username,role}]}`:由水印里的动态标识反查用户(遍历全部用户计算 HMAC) |
 
@@ -957,6 +985,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 缓存 TTL | 相册树 10s、相册统计 5s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
 | 流式大图低内存通道 | `LARGE_STREAM_COEFS`:derive = 210MB + 0.25MB/MP,hd-miss = 330MB + 0.25MB/MP(v1.6.6 按 490MP 真实扫描图实测重标定,此前 40MB + 1.0MB/MP 在 512MB~1GB 容器里把 490MP 估成 530MB 而误拒);`streamSafe` 判定:JPEG SOF0/1·8 位·1/3 分量、PNG 非隔行、TIFF 条带/瓦片未压缩块 ≤32MB(`TIFF_STREAM_BLOCK_BYTES`)·非 CMYK·8/16 位 | `media/estimate.ts` / `media/headers.ts` | 数百 MB 艺术扫描图不再被误判超限 |
 | 软删除宽限期 `MISSING_GRACE_MS` | 7 天 | `albums.ts` | — |
+| 原图原画预览(仅 admin) | 切片 512px;direct 阈值 ≤16MP 且 ≤48MB(多帧动图一律 direct);切片缓存 `cache/orig/` ≤8GB、3 天未访问过期、遗留 `.tmp-*` 30 分钟清除;失败任务保留 10 分钟;生成串行(`limiter(1,"orig")`)并按 `hardLimitMB(true)` 做内存准入、等待 ≤180s | `hd/original.ts` / `hd/origcache.ts` | 调整需同步 §7.6.1 |
 | 黑名单失效记录自动清理 | 每 10 分钟检测,连续 2 次确认源文件缺失才删(`BLOCKLIST_PRUNE_INTERVAL_MS` / `BLOCKLIST_PRUNE_STRIKES`) | `blocklist.ts` / `ready.ts` | — |
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
 | 登录失败限流 | IP 10 次 / 用户名 20 次 / 10 分钟 | `auth.ts` | — |
@@ -1052,6 +1081,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改数据库驱动 | `src/db/index.ts`(驱动选择 + `rawQuery` + `nullSafeEq`)、`bootstrap.ts`(两套 DDL);SQL 里禁止 pg 专有语法 |
 | 改端口 / 管理员 / 并发 | `.env`,无需改代码 |
 | 改 HD 宽度档位 / 令牌 / 流程 | `server/hd/service.ts`(`hdWidths`、`convert`、`serveHd`);前端 `components/useHd.ts` |
+| 改原图原画预览(权限 / direct 阈值 / 切片格式与大小 / 缓存容量 / 前端层级选择与手势) | 权限 `lib/perms.ts` 的 `original.view`(adminOnly);服务端 `server/hd/original.ts`(模式判定 `prepare`、`buildPyramid`、`serveOriginalTile`)、`server/hd/origcache.ts`(容量/TTL/失效)、路由 `server/api/hd.ts`;前端 `components/OriginalView.tsx`(`visibleTiles` 层级与方块计算)、`components/ZoomStage.tsx`(缩放上限 `maxPixelRatio`)、入口按钮在 `components/Viewer.tsx`(`rawMode`);测试 `scripts/test-hd.mjs` 第 10 节 |
+| 改详情页滚动性能(上下滑动卡顿) | `app/globals.css` 的 `.viewer-panel / .viewer-scroll`(不透明背景、`contain`、独立滚动层)、`components/Viewer.tsx` 的 `<aside>`;元数据分组用 `.cv-item`(`content-visibility`);查看器顶栏按钮与缩放按钮不要再加 `backdrop-blur` |
+| 改备注/重命名保存后的列表同步(静默刷新) | `components/Viewer.tsx#saveNote`(乐观更新 + 后台 PATCH + 失败回滚)、`Viewer` 的 `onNoteChanged` → `components/Gallery.tsx`(就地改 `hasNote`);外部变更事件 `pgs:changed` 在 Gallery 里走 `silentRefresh`(不清空列表) |
 | 改 HD 限流 / 封禁规则 | `config.hd.rate`、`server/hd/guard.ts`;安全日志在 `DATA_DIR/logs/security.log` |
 | 改 HD 缓存策略 | `server/hd/cache.ts`(基图 + 游客水印成品缓存,版本号在 `service.ts#versionOf`);容量/TTL 用 `HD_CACHE_*` |
 | 改队列 / 准入预算 / 内存估算 / 压力保护 | `server/admission.ts`、`server/queue.ts`、`server/pressure.ts`、`media/probe.ts`、`media/estimate.ts`;改动后重跑 `scripts/bench/*` 并对照 §16 |
@@ -1081,6 +1113,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **相册路径荧光下划线**:路径里每个层级名称(含首个「相册」)是 `.crumb` 链接,`::after` 绘制 2px 闪烁荧光下划线,颜色 `--crumb` 按层级在红/橙/黄/绿/青/蓝/紫七色中循环,`/` 分隔符不加下划线;`prefers-reduced-motion` 下停止闪烁。
 - **相册分类显示**:顶层相册列表与相册详情页的子相册都支持「卡片网格 / 列表」两种显示,偏好存 `localStorage["pgs-albums-view"]`(`grid|list`)。
 - 高清图查看:`Viewer.tsx` 在 HD 就绪前只显示转圈加载态,不先渲染无水印预览图;HD 响应本身已在服务端合成水印(`x-pgs-wm: 1`),客户端在生成 Blob URL 后先完成 `img.decode()` 异步预解码再挂载舞台,缩放/平移手势期间直接更新 DOM `transform`(`translate3d + scale`)避免逐帧触发 React 重渲染。
+- **原图原画(仅 admin)**:`Viewer` 顶栏对 `can("original.view")` 的用户显示「原 / HD」切换按钮(只是体验层;授权在服务端三个 `original-*` 路由)。切换图片自动回到 HD,避免连续翻页时批量拉原图。`ZoomStage` 已从 `Viewer.tsx` 抽成独立组件,供 HD 与原图两种模式复用。
+- **详情页滚动性能**:详情面板(`.viewer-panel`)盖在会缩放的大图 / `<video>` 之上,**不能用 `backdrop-filter`**(每帧重取背景模糊是手机上下滑动卡顿的主因),使用不透明背景 + `contain` + 独立滚动容器(`.viewer-scroll`),元数据分组用 `.cv-item`;查看器顶栏圆形按钮、缩放按钮同样不加 `backdrop-blur`;根容器背景不透明,浏览器可以剔除其后被完全遮挡的图库。
+- **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻收起编辑框,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。
 - 启动页每个标签页会话只显示一次(`sessionStorage["pgs-splash"]`),支持点击「跳过」或按 `Esc`/`Space` 立即关闭;内置模式针对可替换 `title`/`subtitle` 自动计算视觉宽度权重并做逐字 3D 快门翻转揭示、12 层纵深挤出与镜面反射;`url` 模式按扩展名选择 `<img>`/`<video>`/`<iframe sandbox="allow-scripts">`。

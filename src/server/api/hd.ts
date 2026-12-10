@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { json } from "../http";
 import { RateLimited, recentSecurityEvents } from "../hd/guard";
+import { originalInfo, serveOriginalFile, serveOriginalTile } from "../hd/original";
 import { requestHdToken, serveHd } from "../hd/service";
 import { userMarkCode } from "../hd/watermark";
 import { route } from "../router";
@@ -47,3 +48,11 @@ route("GET", "/security/watermark", "users", async (ctx) => {
   const rows = await db.select({ id: users.id, username: users.username, role: users.role }).from(users);
   return { matches: rows.filter((u) => userMarkCode(u.id) === code) };
 });
+
+/**
+ * 原图原画预览(仅管理员,perm `original.view` 为 adminOnly;handler 内 requireOriginalView 再判一次,双保险)。
+ * 与 HD 不同:不使用令牌(每次请求都按登录称号判定),不加水印,不接受下载密钥。
+ */
+route("GET", "/media/:id/original-info", "original.view", async (ctx) => originalInfo(ctx.params.id, ctx.user, ctx.ip, ctx.q.get("retry") === "1"));
+route("GET", "/media/:id/original-tile", "original.view", async (ctx) => serveOriginalTile(ctx.params.id, ctx.user, ctx.q));
+route("GET", "/media/:id/original-file", "original.view", async (ctx) => serveOriginalFile(ctx.params.id, ctx.user));
