@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { media } from "@/db/schema";
+import { favorites, media } from "@/db/schema";
 import { can, issueStreamToken, type AuthUser } from "../auth";
 import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
 import { config } from "../config";
 import { applyCompatRetention, compatRetentionInfo, describePlayback, parseRetentionDays } from "./compat";
 import { E } from "../http";
+import { favIdsOf } from "../favorites";
+import { addDaysYmd, daysInMonth, zonedDayStartMs } from "@/lib/tzday";
 import { enqueue } from "../queue";
 import { markForce } from "./limits";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
@@ -18,14 +20,15 @@ type Row = typeof media.$inferSelect;
 const listCols = {
   id: media.id, albumId: media.albumId, kind: media.kind, filename: media.filename, mime: media.mime, size: media.size,
   width: media.width, height: media.height, duration: media.duration, takenAt: media.takenAt, sortAt: media.sortAt,
-  status: media.status, color: media.color, note: media.note,
+  status: media.status, color: media.color, note: media.note, createdAt: media.createdAt,
 };
 type ListRow = Pick<Row, keyof typeof listCols>;
 
-export function mediaDto(r: ListRow, albumCode: string | null, showNote = true) {
+export function mediaDto(r: ListRow, albumCode: string | null, showNote = true, fav = false) {
   return {
     id: r.id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, width: r.width, height: r.height,
-    duration: r.duration, takenAt: r.takenAt, sortAt: r.sortAt, status: r.status, color: r.color,
+    duration: r.duration, takenAt: r.takenAt, sortAt: r.sortAt, createdAt: r.createdAt, status: r.status, color: r.color,
+    fav,
     album: albumCode, hasNote: showNote && !!r.note,
     thumbUrl: `/api/v1/media/${r.id}/thumb`, previewUrl: `/api/v1/media/${r.id}/preview`,
   };
@@ -70,6 +73,33 @@ export interface ListOptions {
   to?: string | null;
   /** 是否包含处理失败(疑似损坏)的记录。默认 false:这类文件没有缩略图也不可看,统一在系统状态页处理 */
   includeFailed?: boolean;
+  /**
+   * 排序/游标/时间范围所用的时间:`sort`(默认,拍摄时间优先,缺失用文件/上传时间)或 `upload`(入库/上传时间 created_at,
+   * 图库「上传时间」视图使用;from/to 也按它过滤)
+   */
+  by?: "sort" | "upload";
+}
+
+/** 列表与搜索共用的过滤条件(类型、软删除、失败记录、搜索词) */
+function pushCommonFilters(conds: SQL[], o: { user: AuthUser | null; kind?: string | null; q?: string | null; includeFailed?: boolean }) {
+  if (o.kind === "image" || o.kind === "video") conds.push(eq(media.kind, o.kind));
+  // 软删除(扫描时暂时消失)的记录不参与列表与搜索
+  conds.push(sql`${media.missingAt} IS NULL`);
+  // 处理失败的记录(损坏/伪造文件)默认不展示:没有缩略图、也打不开,
+  // 集中到「系统状态 → 疑似损坏文件」里一键清理(见 media/corrupt.ts)
+  if (!o.includeFailed) conds.push(sql`${media.status} <> 'failed'`);
+  const terms = (o.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  for (const term of terms) {
+    const pat = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+    // 备注只对登录用户参与匹配:公开搜索若包含 note 会形成逐字探测备注的侧信道(issue §11.3)
+    // 必须显式 ESCAPE '\':PostgreSQL 默认以反斜杠转义,而 SQLite 的 LIKE 默认没有转义符,
+    // 否则含 _ / % 的词(IMG_001)在 SQLite 下永远匹配不到
+    conds.push(
+      o.user
+        ? sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\')`
+        : sql`${media.searchText} LIKE ${pat} ESCAPE '\\'`,
+    );
+  }
 }
 
 export async function listMedia(o: ListOptions) {
@@ -90,48 +120,126 @@ export async function listMedia(o: ListOptions) {
     conds.push(inArray(media.albumId, [...allowed]));
   }
 
-  if (o.kind === "image" || o.kind === "video") conds.push(eq(media.kind, o.kind));
+  const tcol = o.by === "upload" ? media.createdAt : media.sortAt;
   const from = safeIso(o.from);
   const to = safeIso(o.to);
-  if (from) conds.push(sql`${media.sortAt} >= ${from}`);
-  if (to) conds.push(sql`${media.sortAt} <= ${to}`);
-  // 软删除(扫描时暂时消失)的记录不参与列表与搜索
-  conds.push(sql`${media.missingAt} IS NULL`);
-  // 处理失败的记录(损坏/伪造文件)默认不展示:没有缩略图、也打不开,
-  // 集中到「系统状态 → 疑似损坏文件」里一键清理(见 media/corrupt.ts)
-  if (!o.includeFailed) conds.push(sql`${media.status} <> 'failed'`);
-  const terms = (o.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
-  for (const term of terms) {
-    const pat = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
-    // 备注只对登录用户参与匹配:公开搜索若包含 note 会形成逐字探测备注的侧信道(issue §11.3)
-    // 必须显式 ESCAPE '\':PostgreSQL 默认以反斜杠转义,而 SQLite 的 LIKE 默认没有转义符,
-    // 否则含 _ / % 的词(IMG_001)在 SQLite 下永远匹配不到
-    conds.push(
-      o.user
-        ? sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\')`
-        : sql`${media.searchText} LIKE ${pat} ESCAPE '\\'`,
-    );
-  }
+  if (from) conds.push(sql`${tcol} >= ${from}`);
+  if (to) conds.push(sql`${tcol} <= ${to}`);
+  pushCommonFilters(conds, o);
 
   const asc_ = o.order === "asc";
   if (o.cursor) {
     const [ts, id] = dec(o.cursor);
-    conds.push(asc_ ? sql`(${media.sortAt}, ${media.id}) > (${ts}, ${id})` : sql`(${media.sortAt}, ${media.id}) < (${ts}, ${id})`);
+    conds.push(asc_ ? sql`(${tcol}, ${media.id}) > (${ts}, ${id})` : sql`(${tcol}, ${media.id}) < (${ts}, ${id})`);
   }
   const limit = Math.min(200, Math.max(1, o.limit ?? 60));
   const rows = await db
     .select(listCols)
     .from(media)
     .where(and(...conds))
-    .orderBy(asc_ ? asc(media.sortAt) : desc(media.sortAt), asc_ ? asc(media.id) : desc(media.id))
+    .orderBy(asc_ ? asc(tcol) : desc(tcol), asc_ ? asc(media.id) : desc(media.id))
+    .limit(limit + 1);
+  const more = rows.length > limit;
+  const page = more ? rows.slice(0, limit) : rows;
+  const last = page[page.length - 1];
+  const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
+  return {
+    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, !!o.user || config.guestNote, favSet?.has(r.id) ?? false)),
+    nextCursor: more && last ? enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id) : null,
+  };
+}
+
+export interface FavListOptions {
+  user: AuthUser;
+  /** 缺省 / "all" = 全部收藏;"_none" = 未分类;其它 = 分类 id */
+  folder?: string | null;
+  kind?: string | null;
+  q?: string | null;
+  order?: "asc" | "desc";
+  cursor?: string | null;
+  limit?: number;
+}
+
+/**
+ * 当前用户的收藏列表(按「收藏时间」排序,最近收藏在前)。
+ * 只返回当前仍存在、且该用户现在仍有权查看的媒体(可见性与普通列表一致);一个媒体归入多个分类时「全部」里只出现一次。
+ */
+export async function listFavoriteMedia(o: FavListOptions) {
+  const { t, allowed } = await visibleIds(o.user);
+  if (allowed && !allowed.size) return { items: [], nextCursor: null };
+  const conds: SQL[] = [];
+  if (allowed) conds.push(inArray(media.albumId, [...allowed]));
+  pushCommonFilters(conds, o);
+
+  const where = [eq(favorites.userId, o.user.id)];
+  if (o.folder === "_none") where.push(eq(favorites.folderId, ""));
+  else if (o.folder && o.folder !== "all") where.push(eq(favorites.folderId, o.folder));
+  const fav = db
+    .select({ mediaId: favorites.mediaId, favAt: sql<string>`max(${favorites.createdAt})`.as("fav_at") })
+    .from(favorites)
+    .where(and(...where))
+    .groupBy(favorites.mediaId)
+    .as("fav");
+
+  const asc_ = o.order === "asc";
+  if (o.cursor) {
+    const [ts, id] = dec(o.cursor);
+    conds.push(asc_ ? sql`(${fav.favAt}, ${media.id}) > (${ts}, ${id})` : sql`(${fav.favAt}, ${media.id}) < (${ts}, ${id})`);
+  }
+  const limit = Math.min(200, Math.max(1, o.limit ?? 60));
+  const rows = await db
+    .select({ ...listCols, favAt: fav.favAt })
+    .from(fav)
+    .innerJoin(media, eq(media.id, fav.mediaId))
+    .where(and(...conds))
+    .orderBy(asc_ ? asc(fav.favAt) : desc(fav.favAt), asc_ ? asc(media.id) : desc(media.id))
     .limit(limit + 1);
   const more = rows.length > limit;
   const page = more ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
-    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, !!o.user || config.guestNote)),
-    nextCursor: more && last ? enc(last.sortAt, last.id) : null,
+    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, true, true)),
+    nextCursor: more && last ? enc(new Date(last.favAt as unknown as string), last.id) : null,
   };
+}
+
+/**
+ * 某个月里每天的文件数(时间线日历用):「一天」按 tz 时区计算;by=upload 按上传时间,否则按 sort_at。
+ * 同时返回可见范围内最早/最晚的时间(用于限定日历可翻页的月份范围)。
+ */
+export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
+  if (!m || Number(m[1]) < 1970 || Number(m[1]) > 2999) throw E.badRequest("month 格式应为 YYYY-MM");
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const { allowed } = await visibleIds(user);
+  const empty = { month, days: {} as Record<string, number>, min: null as string | null, max: null as string | null };
+  if (allowed && !allowed.size) return empty;
+  const col = by === "upload" ? media.createdAt : media.sortAt;
+  const base: SQL[] = [sql`${media.missingAt} IS NULL`, sql`${media.status} <> 'failed'`];
+  if (allowed) base.push(inArray(media.albumId, [...allowed]));
+
+  const n = daysInMonth(y, mo);
+  const first = `${m[1]}-${m[2]}-01`;
+  const bounds: number[] = [];
+  for (let d = 1; d <= n + 1; d++) bounds.push(zonedDayStartMs(addDaysYmd(first, d - 1), tz));
+  const cols: Record<string, SQL<number>> = {};
+  for (let d = 1; d <= n; d++) {
+    const s0 = new Date(bounds[d - 1]).toISOString();
+    const e0 = new Date(bounds[d]).toISOString();
+    cols[`d${d}`] = sql<number>`CAST(coalesce(sum(CASE WHEN ${col} >= ${s0} AND ${col} < ${e0} THEN 1 ELSE 0 END), 0) AS INTEGER)`;
+  }
+  const monthStart = new Date(bounds[0]).toISOString();
+  const monthEnd = new Date(bounds[n]).toISOString();
+  const [row] = await db.select(cols).from(media).where(and(...base, sql`${col} >= ${monthStart}`, sql`${col} < ${monthEnd}`));
+  const days: Record<string, number> = {};
+  for (let d = 1; d <= n; d++) {
+    const c = Number((row as Record<string, unknown>)?.[`d${d}`] ?? 0);
+    if (c > 0) days[String(d).padStart(2, "0")] = c;
+  }
+  const [mm] = await db.select({ lo: sql<string>`min(${col})`, hi: sql<string>`max(${col})` }).from(media).where(and(...base));
+  const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+  return { month, days, min: iso(mm?.lo), max: iso(mm?.hi) };
 }
 
 /** 取媒体行并校验可见性 */
@@ -215,7 +323,7 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   const privileged = can(user, "album.mount");
   const isGuest = !user;
   return {
-    ...mediaDto(row, album?.code ?? null, !!user || config.guestNote),
+    ...mediaDto(row, album?.code ?? null, !!user || config.guestNote, user ? (await favIdsOf(user.id, [row.id])).has(row.id) : false),
     // 备注默认只对登录用户可见;错误信息可能含服务器路径,同样只给登录用户(issue §11.4)
     note: isGuest && !config.guestNote ? null : row.note,
     error: isGuest ? null : row.error,

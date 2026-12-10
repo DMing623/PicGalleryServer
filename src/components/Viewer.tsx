@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import { FavHeart } from "./Favorites";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { bytes, dateTime } from "@/lib/format";
@@ -131,7 +132,7 @@ export default function Viewer({
   hasMore: boolean;
 }) {
   const dlg = useDialog();
-  const { can } = useApp();
+  const { can, me } = useApp();
   const cur = items[index];
   const root = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -503,6 +504,7 @@ export default function Viewer({
               <div className="text-[11px] opacity-70 drop-shadow">{index + 1} / {items.length}{hasMore ? "+" : ""}</div>
             </div>
             <div className="pointer-events-auto flex gap-1.5">
+              {me?.user && <FavHeart id={cur.id} name={shownName} fav={cur.fav} className={`${circle} favcircle`} />}
               <button className={circle} onClick={prev} disabled={index === 0} aria-label="上一张">‹</button>
               <button className={circle} onClick={next} disabled={index >= items.length - 1} aria-label="下一张">›</button>
               {typeof document !== "undefined" && document.fullscreenEnabled && (

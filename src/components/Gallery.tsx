@@ -4,10 +4,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
+import { seedFavs } from "@/lib/favstore";
 import { keepStable } from "@/lib/perf";
 import AlbumPickerDialog from "./AlbumPickerDialog";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
+import { FavHeart } from "./Favorites";
 import PackDialog from "./PackDialog";
 import SelectionBall from "./SelectionBall";
 import Viewer from "./Viewer";
@@ -23,6 +25,9 @@ export interface MediaItem {
   status: string;
   color: string | null;
   hasNote: boolean;
+  /** 当前登录用户是否已收藏(游客恒为 false) */
+  fav?: boolean;
+  createdAt?: string | null;
   album: string | null;
   size: number;
   thumbUrl: string;
@@ -77,6 +82,7 @@ const MasonryTile = memo(function MasonryTile({
   ar,
   selecting,
   checked,
+  canFav,
   onSelect,
 }: {
   it: MediaItem;
@@ -85,11 +91,21 @@ const MasonryTile = memo(function MasonryTile({
   /** 多选模式:显示左上角圆圈选框,点击改为勾选 */
   selecting: boolean;
   checked: boolean;
+  /** 已登录:显示右上角收藏按钮(多选模式下隐藏) */
+  canFav: boolean;
   onSelect: (idx: number) => void;
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onSelect(idx)}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault();
+          onSelect(idx);
+        }
+      }}
       className={`mtile ${checked ? "checked" : ""}`}
       style={{ aspectRatio: String(ar), background: it.color ?? "var(--border)" }}
       title={it.filename}
@@ -127,7 +143,8 @@ const MasonryTile = memo(function MasonryTile({
           处理失败
         </span>
       )}
-    </button>
+      {canFav && !selecting && it.status !== "failed" && <FavHeart id={it.id} name={it.filename} fav={it.fav} className="favbtn" />}
+    </div>
   );
 });
 
@@ -194,7 +211,18 @@ function sameMediaRow(a: MediaItem, b: MediaItem): boolean {
   );
 }
 
-export default function Gallery({ album, active = true }: { album?: string; active?: boolean }) {
+/**
+ * 图库首页的数据源(与顶栏「选择相册」跳转不同:这里只是换一批纯媒体来展示,没有文件夹属性、没有多选球):
+ *  - upload:按上传时间(created_at)倒序/正序,可限定 [from, to](ISO,含端点,由「时间线」按站点时区的整天换算);
+ *  - album:某个相册里的文件(recursive=包含子相册);
+ *  - fav:当前用户的收藏夹(folder: all | _none | 分类 id)。
+ */
+export type GallerySource =
+  | { mode: "upload"; from?: string; to?: string }
+  | { mode: "album"; code: string; recursive: boolean }
+  | { mode: "fav"; folder: string };
+
+export default function Gallery({ album, active = true, source }: { album?: string; active?: boolean; source?: GallerySource }) {
   const { search } = useAppLocation();
   const [activeSearch, setActiveSearch] = useState(search);
 
@@ -232,7 +260,15 @@ export default function Gallery({ album, active = true }: { album?: string; acti
     if (!active) setOpen(null);
   }, [active]);
 
-  const params = useMemo(() => ({ album, q, kind, order, limit: 80 }), [album, q, kind, order]);
+  const listPath = source?.mode === "fav" ? "/favorites/media" : "/media";
+  const srcKey = source ? JSON.stringify(source) : "";
+  const params = useMemo(() => {
+    const src = srcKey ? (JSON.parse(srcKey) as GallerySource) : undefined;
+    if (src?.mode === "fav") return { folder: src.folder, q, kind, order, limit: 80 };
+    if (src?.mode === "album") return { album: src.code, recursive: src.recursive ? 1 : 0, q, kind, order, limit: 80 };
+    if (src?.mode === "upload") return { by: "upload", from: src.from, to: src.to, q, kind, order, limit: 80 };
+    return { album, q, kind, order, limit: 80 };
+  }, [album, q, kind, order, srcKey]);
 
   /* ---------- 多选 / 移动 / 删除(仅具体相册内;移动需 media.edit,删除需 media.delete) ---------- */
   const canMove = can("media.edit");
@@ -303,7 +339,8 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       busy.current = true;
       setLoading(true);
       try {
-        const page = await api<Page>(`/media${qs({ ...params, cursor: reset ? undefined : cursorRef.current })}`);
+        const page = await api<Page>(`${listPath}${qs({ ...params, cursor: reset ? undefined : cursorRef.current })}`);
+        seedFavs(page.items);
         if (id !== reqId.current) return;
         setError("");
         setItems((prev) => (reset ? page.items : [...prev, ...page.items]));
@@ -318,7 +355,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
         }
       }
     },
-    [params],
+    [params, listPath],
   );
 
   /** 全选:先把剩余分页全部加载(上限 2000 项,与批量接口一致),再选中全部 */
@@ -486,13 +523,14 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       const acc: MediaItem[] = [];
       let cur: string | null = null;
       for (let guard = 0; guard < 40 && acc.length < want; guard++) {
-        const page: Page = await api<Page>(`/media${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`);
+        const page: Page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`);
         if (id !== reqId.current) return;
         acc.push(...page.items);
         cur = page.nextCursor;
         if (!cur) break;
       }
       if (id !== reqId.current) return;
+      seedFavs(acc);
       setItems((prev) => keepStable(prev, acc));
       cursorRef.current = cur;
       setCursor(cur);
@@ -505,7 +543,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
         setLoading(false);
       }
     }
-  }, [appLoading, params]);
+  }, [appLoading, params, listPath]);
   const silentRef = useRef(silentRefresh);
   useEffect(() => {
     silentRef.current = silentRefresh;
@@ -528,6 +566,20 @@ export default function Gallery({ album, active = true }: { album?: string; acti
     window.addEventListener("pgs:changed", h);
     return () => window.removeEventListener("pgs:changed", h);
   }, []);
+  // 收藏夹视图:收藏/取消/归类变化后静默刷新(查看器打开期间先记账,关闭后再刷新)
+  const isFavView = source?.mode === "fav";
+  useEffect(() => {
+    if (!isFavView) return;
+    const h = () => {
+      if (openRef.current !== null) {
+        pendingRefresh.current = true;
+        return;
+      }
+      void silentRef.current();
+    };
+    window.addEventListener("pgs:favchanged", h);
+    return () => window.removeEventListener("pgs:favchanged", h);
+  }, [isFavView]);
   useEffect(() => {
     if (open === null && pendingRefresh.current) {
       pendingRefresh.current = false;
@@ -629,7 +681,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       if (!activeRef.current || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
       if (++n > 40) return clearInterval(t);
       try {
-        const page = await api<Page>(`/media${qs({ ...params, limit: 80 })}`);
+        const page = await api<Page>(`${listPath}${qs({ ...params, limit: 80 })}`);
         const map = new Map(page.items.map((i) => [i.id, i]));
         setItems((prev) => {
           let changed = false;
@@ -646,7 +698,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       }
     }, 3000);
     return () => clearInterval(t);
-  }, [pending, params, active]);
+  }, [pending, params, active, listPath]);
 
   /** 瀑布流分列:每张图放进当前最矮的列,所有列等宽;图片按真实宽高比显示;同时算出每张图在列内的位置(供窗口化) */
   const columns = useMemo(() => {
@@ -684,7 +736,7 @@ export default function Gallery({ album, active = true }: { album?: string; acti
             {segs.map((seg) => {
               if (seg.kind === "gap") return <div key={seg.key} aria-hidden style={{ height: seg.h, flex: "none" }} />;
               const { it, idx, ar } = seg.t;
-              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} selecting={selecting} checked={selecting && selected.has(it.id)} onSelect={handleSelect} />;
+              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} selecting={selecting} checked={selecting && selected.has(it.id)} canFav={!!me?.user} onSelect={handleSelect} />;
             })}
           </div>
         ))}
@@ -695,10 +747,24 @@ export default function Gallery({ album, active = true }: { album?: string; acti
       {error && <p className="py-4 text-center text-sm text-red-600">{error}</p>}
       {!loading && !error && items.length === 0 && (
         <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-8 text-center">
-          <div className="text-4xl">🖼️</div>
-          <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : "这里还没有内容"}</p>
+          <div className="text-4xl">{source?.mode === "fav" ? "♡" : "🖼️"}</div>
+          <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : source?.mode === "fav" ? "这个收藏夹还是空的" : source?.mode === "upload" && (source.from || source.to) ? "这段时间没有上传内容" : "这里还没有内容"}</p>
           <p className="muted mt-1 text-sm">
-            {q ? (album ? "搜索范围仅限当前相册(不含子相册)" : "已在全部可见相册中搜索") : me?.user ? "点击底部「上传」添加图片或视频" : "游客仅可浏览管理员开放的相册,可登录后查看更多"}
+            {q
+              ? album
+                ? "搜索范围仅限当前相册(不含子相册)"
+                : source?.mode === "fav"
+                  ? "仅在当前收藏范围内搜索"
+                  : source?.mode === "album"
+                    ? "仅在所选相册内搜索"
+                    : "已在全部可见相册中搜索"
+              : source?.mode === "fav"
+                ? "点击预览图右上角的 ♡ 即可收藏,还可以归入自己创建的分类"
+                : source?.mode === "upload" && (source.from || source.to)
+                  ? "换一个日期范围,或在右下角的视图球里选择「全部时间」"
+                  : me?.user
+                    ? "点击底部「上传」添加图片或视频"
+                    : "游客仅可浏览管理员开放的相册,可登录后查看更多"}
           </p>
         </div>
       )}

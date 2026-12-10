@@ -147,6 +147,24 @@ html[data-pgs-selecting] .scrolltop { opacity: 0; pointer-events: none; }
 .mtile .selmark { position: absolute; z-index: 2; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid #fff; background: rgba(0,0,0,.28); box-shadow: 0 1px 4px rgba(0,0,0,.5); color: transparent; transition: background .12s ease, transform .12s ease, color .12s ease; pointer-events: none; }
 .mtile.checked .selmark { background: var(--accent); color: var(--accent-fg); border-color: #fff; transform: scale(1.05); }
 .mtile.checked img { filter: brightness(.72); }
+/* 瓦片右上角收藏按钮:触屏常显,鼠标悬停显示;已收藏恒显红心 */
+.mtile .favbtn { position: absolute; z-index: 3; top: 5px; right: 5px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; padding: 0; border: 1px solid rgba(255,255,255,.28); background: rgba(0,0,0,.38); color: #fff; cursor: pointer; opacity: .92; transition: transform .12s ease, background .12s ease, opacity .15s ease; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.mtile .favbtn:active { transform: scale(.88); }
+.mtile .favbtn.on { background: rgba(0,0,0,.28); color: #ff5a63; opacity: 1; }
+@media (hover: hover) and (pointer: fine) { .mtile .favbtn:not(.on) { opacity: 0; } .mtile:hover .favbtn, .mtile .favbtn:focus-visible { opacity: 1; } .mtile .favbtn:hover { background: rgba(0,0,0,.6); } }
+.favcircle.on { color: #ff5a63; }
+/* 时间线日历 */
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.cal-day { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; aspect-ratio: 1 / 1; border-radius: 10px; border: 1px solid transparent; font-size: 13px; line-height: 1.1; cursor: pointer; background: transparent; color: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background .12s ease, transform .1s ease; }
+.cal-day small { font-size: 9px; opacity: .7; margin-top: 1px; }
+.cal-day.empty { opacity: .38; }
+.cal-day:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.cal-day:active { transform: scale(.94); }
+.cal-day.in { background: color-mix(in srgb, var(--accent) 24%, transparent); border-radius: 4px; }
+.cal-day.edge { background: var(--accent); color: var(--accent-fg); opacity: 1; }
+.cal-day.today:not(.edge) { border-color: var(--accent); }
+.cal-day.pad { visibility: hidden; pointer-events: none; }
+
 .mtile.checked { outline: 3px solid var(--accent); outline-offset: -3px; }
 @media (prefers-reduced-motion: reduce) { .selball-item, .selball-btn, .mtile .selmark { transition: none; } }
 .subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }

@@ -13,7 +13,8 @@ import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } 
 import { downloadToTmp } from "../media/fetch-url";
 import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
 import { markForce } from "../media/limits";
-import { batchAction, getVisible, listMedia, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
+import { batchAction, getVisible, listMedia, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
+import { getSite, isValidTimezone } from "../settings";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
 import { deleteMediaByIds } from "../albums";
@@ -37,6 +38,7 @@ route("GET", "/media", "public", async (ctx) => {
     order: ctx.q.get("order") === "asc" ? "asc" : "desc",
     from: ctx.q.get("from"),
     to: ctx.q.get("to"),
+    by: ctx.q.get("by") === "upload" ? "upload" : "sort",
     // 仅管理员/管理者可显式查看失败记录(用于排查);普通浏览默认过滤掉
     includeFailed: boolParam(ctx.q.get("includeFailed"), false) && can(ctx.user, "media.edit"),
   });
@@ -336,4 +338,15 @@ route("GET", "/media-timeline", "public", async (ctx) => {
     sql`SELECT ${month} AS m, CAST(count(*) AS INTEGER) AS n FROM pgs_media WHERE ${cond} AND missing_at IS NULL GROUP BY 1 ORDER BY 1 DESC`,
   );
   return { months: rows.rows };
+});
+
+/**
+ * 时间线日历:某月每天的文件数(以天为最小单位)。month=YYYY-MM;by=upload(上传时间)|sort;
+ * tz 缺省取站点时区(设置 → 系统状态 → 时区),必须是合法 IANA 时区。返回 {month, days:{"01":n,...}, min, max}。
+ */
+route("GET", "/media-days", "public", async (ctx) => {
+  let tz = ctx.q.get("tz") || (await getSite()).timezone;
+  if (!isValidTimezone(tz)) throw E.badRequest("tz 不是合法的 IANA 时区");
+  tz = tz.trim();
+  return mediaDays(ctx.user, ctx.q.get("month") ?? "", tz, ctx.q.get("by") === "sort" ? "sort" : "upload");
 });

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import { deleteFavoritesForMedia } from "./favorites";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
@@ -689,6 +690,7 @@ export async function deleteMediaByIds(
     });
     cancelRetry(chunk); // 退避重试中的已删除媒体不再入队
     await deleteKeysForMedia(chunk).catch(() => undefined); // 该文件的单文件密钥随之失效
+    await deleteFavoritesForMedia(chunk).catch(() => undefined); // 各用户收藏夹里指向它的标识随之清除
     // 2) 事务提交后再动物理文件:失败只记录并返回,不再"静默继续"(issue §2.4)
     for (const r of rows) {
       if (purge) {

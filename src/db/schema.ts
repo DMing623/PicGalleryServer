@@ -261,3 +261,35 @@ export const banners = pgTable(
   },
   (t) => [index("pgs_banners_user_idx").on(t.userId, t.createdAt)],
 );
+
+/**
+ * 收藏夹分类(按用户隔离,每个用户只能看到/改动自己的分类)。
+ * 收藏只是「标识指向」:不复制、不移动源文件,删除分类也不会影响文件本身。
+ */
+export const favFolders = pgTable(
+  "pgs_fav_folders",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pgs_fav_folders_user_idx").on(t.userId, t.sortOrder)],
+);
+
+/**
+ * 收藏记录:(用户, 媒体, 分类) 三元组,一个媒体可同时归入多个分类。
+ * folder_id = '' 表示「未分类」;不变量:同一 (用户, 媒体) 要么只有一行 folder_id=''(未分类),要么只有若干真实分类行。
+ * 「已收藏」= 该用户对该媒体至少有一行。
+ */
+export const favorites = pgTable(
+  "pgs_favorites",
+  {
+    userId: text("user_id").notNull(),
+    mediaId: text("media_id").notNull(),
+    folderId: text("folder_id").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.mediaId, t.folderId] }), index("pgs_favorites_user_idx").on(t.userId, t.createdAt), index("pgs_favorites_media_idx").on(t.mediaId)],
+);

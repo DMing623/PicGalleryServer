@@ -127,6 +127,20 @@ CREATE TABLE IF NOT EXISTS "pgs_notice_reads" (
   "read_at" timestamp with time zone DEFAULT now() NOT NULL,
   CONSTRAINT "pgs_notice_reads_pk" PRIMARY KEY("user_id","notice_id")
 );
+CREATE TABLE IF NOT EXISTS "pgs_fav_folders" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "name" text NOT NULL,
+  "sort_order" integer DEFAULT 0 NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "pgs_favorites" (
+  "user_id" text NOT NULL,
+  "media_id" text NOT NULL,
+  "folder_id" text DEFAULT '' NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  CONSTRAINT "pgs_favorites_pk" PRIMARY KEY("user_id","media_id","folder_id")
+);
 CREATE TABLE IF NOT EXISTS "pgs_jobs" (
   "id" text PRIMARY KEY NOT NULL,
   "kind" text NOT NULL,
@@ -193,6 +207,9 @@ CREATE INDEX IF NOT EXISTS "pgs_jobs_owner_idx" ON "pgs_jobs" USING btree ("owne
 CREATE INDEX IF NOT EXISTS "pgs_jobs_status_idx" ON "pgs_jobs" USING btree ("status");
 CREATE INDEX IF NOT EXISTS "pgs_jobs_fp_idx" ON "pgs_jobs" USING btree ("fingerprint");
 CREATE INDEX IF NOT EXISTS "pgs_banners_user_idx" ON "pgs_banners" USING btree ("user_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_fav_folders_user_idx" ON "pgs_fav_folders" USING btree ("user_id","sort_order");
+CREATE INDEX IF NOT EXISTS "pgs_favorites_user_idx" ON "pgs_favorites" USING btree ("user_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_favorites_media_idx" ON "pgs_favorites" USING btree ("media_id");
 `;
 
 /**
@@ -319,6 +336,20 @@ CREATE TABLE IF NOT EXISTS "pgs_notice_reads" (
   "read_at" text NOT NULL,
   PRIMARY KEY("user_id","notice_id")
 );
+CREATE TABLE IF NOT EXISTS "pgs_fav_folders" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "name" text NOT NULL,
+  "sort_order" integer DEFAULT 0 NOT NULL,
+  "created_at" text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "pgs_favorites" (
+  "user_id" text NOT NULL,
+  "media_id" text NOT NULL,
+  "folder_id" text DEFAULT '' NOT NULL,
+  "created_at" text NOT NULL,
+  PRIMARY KEY("user_id","media_id","folder_id")
+);
 CREATE TABLE IF NOT EXISTS "pgs_jobs" (
   "id" text PRIMARY KEY NOT NULL,
   "kind" text NOT NULL,
@@ -374,6 +405,9 @@ CREATE INDEX IF NOT EXISTS "pgs_jobs_owner_idx" ON "pgs_jobs" ("owner_id","creat
 CREATE INDEX IF NOT EXISTS "pgs_jobs_status_idx" ON "pgs_jobs" ("status");
 CREATE INDEX IF NOT EXISTS "pgs_jobs_fp_idx" ON "pgs_jobs" ("fingerprint");
 CREATE INDEX IF NOT EXISTS "pgs_banners_user_idx" ON "pgs_banners" ("user_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_fav_folders_user_idx" ON "pgs_fav_folders" ("user_id","sort_order");
+CREATE INDEX IF NOT EXISTS "pgs_favorites_user_idx" ON "pgs_favorites" ("user_id","created_at");
+CREATE INDEX IF NOT EXISTS "pgs_favorites_media_idx" ON "pgs_favorites" ("media_id");
 `;
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */

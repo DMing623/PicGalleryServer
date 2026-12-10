@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import { deleteFavoritesForUser } from "../favorites";
 import { hdCacheInfo } from "../hd/cache";
 import { compatInfo } from "../media/compat";
 import { videoCacheInfo } from "../media/faststart";
@@ -154,6 +155,7 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
   assertAdminTarget(ctx.user, row.role);
   if (row.source === "env" || row.id === ctx.user!.id) throw E.badRequest("不能删除该账户");
   await db.delete(users).where(eq(users.id, row.id));
+  await deleteFavoritesForUser(row.id).catch(() => undefined); // 其收藏夹与分类一并清除
   invalidateUserCache();
   return { deleted: true };
 });

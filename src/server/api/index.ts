@@ -9,5 +9,6 @@ import "./blocklist";
 import "./notices";
 import "./jobs";
 import "./permissions";
+import "./favorites";
 
 export { dispatch } from "../router";
