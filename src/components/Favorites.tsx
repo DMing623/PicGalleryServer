@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { favChanged, favToast, unfav, useFav, toggleFav } from "@/lib/favstore";
+import { useDialog } from "./DialogProvider";
 
 export interface FolderInfo {
   id: string;
@@ -48,7 +49,7 @@ export function FavHeart({ id, name, fav, className = "" }: { id: string; name: 
 }
 
 /** 居中毛玻璃弹窗外壳(Portal 到 body;点击蒙版关闭) */
-export function Sheet({ title, onClose, children, footer, z = 300, wide = false }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; z?: number; wide?: boolean }) {
+export function Sheet({ title, onClose, children, footer, z = 250, wide = false }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; z?: number; wide?: boolean }) {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setShown(true));
@@ -280,3 +281,81 @@ function PickerBody({ target, onClose }: { target: { id: string; name: string; a
   );
 }
 
+
+/**
+ * 「管理分类」弹窗(图库收藏夹视图):新建 / 重命名 / 删除自己的分类。
+ * 删除分类只删除「标识」:里面的收藏若不在其它分类中会退回「未分类」,原文件不受任何影响。
+ */
+export function FolderManager({ folders, onClose, onChanged }: { folders: FolderInfo[]; onClose: () => void; onChanged: () => void }) {
+  const dlg = useDialog();
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+
+  async function rename(f: FolderInfo) {
+    const name = await dlg.prompt({
+      title: "重命名分类",
+      label: "分类名称",
+      defaultValue: f.name,
+      confirmText: "保存",
+      validate: (v) => (v ? ([...v].length > 30 ? "名称最长 30 个字符" : null) : "请输入分类名称"),
+    });
+    if (!name || name === f.name) return;
+    setBusy(f.id);
+    try {
+      await api(`/favorites/folders/${encodeURIComponent(f.id)}`, { method: "PATCH", json: { name } });
+      setErr("");
+      favChanged();
+      onChanged();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove(f: FolderInfo) {
+    const ok = await dlg.confirm({
+      title: `删除分类「${f.name}」?`,
+      message: "只会删除这个分类标签,不会删除任何图片或视频;里面的收藏若不在其它分类中,将回到「未分类」。",
+      confirmText: "删除分类",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(f.id);
+    try {
+      await api(`/favorites/folders/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+      setErr("");
+      favChanged();
+      onChanged();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <Sheet title="管理收藏分类" onClose={onClose} footer={<button className="btn btn-primary ml-auto text-sm" onClick={onClose}>完成</button>}>
+      <p className="muted text-xs">分类只属于你自己,其他用户看不到。删除分类不会删除文件。</p>
+      <div className="mt-2 space-y-1">
+        {folders.length === 0 && <p className="muted py-3 text-center text-xs">还没有分类,在下方新建一个吧</p>}
+        {folders.map((f) => (
+          <div key={f.id} className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sm" style={{ background: "color-mix(in srgb, var(--fg) 5%, transparent)" }}>
+            <span className="min-w-0 flex-1 truncate">{f.name}</span>
+            <span className="muted text-xs">{f.count}</span>
+            <button className="btn !px-2 !py-0.5 text-xs" disabled={busy === f.id} onClick={() => void rename(f)}>
+              重命名
+            </button>
+            <button className="btn btn-danger !px-2 !py-0.5 text-xs" disabled={busy === f.id} onClick={() => void remove(f)}>
+              删除
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3">
+        <NewFolderRow onCreated={() => onChanged()} />
+      </div>
+      {err && <p className="mt-2 break-words text-xs text-red-600">{err}</p>}
+    </Sheet>
+  );
+}

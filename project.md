@@ -160,6 +160,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
    │   ├─ zipscan.ts                  浏览器端读取 ZIP 中央目录(上传前提示嵌套文件夹)
    │   ├─ perf.ts                     滚动流畅度工具:installScrollWatcher(滚动中给 <html> 置 data-scrolling)、deferWhileScrolling(轮询回调滚动中不执行、结束后补跑)、keepStable(数据未变保持引用)
+   │   ├─ favstore.ts                 收藏状态的前端共享仓库(模块级 Map + `useSyncExternalStore`):瓦片/查看器的「♥」读同一份状态,乐观更新失败回滚;`toggleFav / unfav / seedFavs`;事件 `pgs:favchanged / pgs:favpick / pgs:favtoast`
+   │   ├─ tzday.ts                    按 IANA 时区做「日历日」换算的纯函数(前后端共用):`dayRangeIso`(YYYY-MM-DD 闭区间→UTC ISO 区间)、`zonedDayStartMs`、`ymdOfInstant`;时间线以站点时区的整天为最小单位
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
    │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
@@ -181,6 +183,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
    │   ├─ albums.ts                   相册树缓存、可见性、统计、创建/挂载/改/删、目录扫描、文件搬迁(1100+ 行,最大的单文件)
    │   ├─ blocklist.ts                删除黑名单:写入/列出/解除(恢复记录+重生成派生图)/彻底删除
+   │   ├─ favorites.ts                收藏夹(按用户隔离):分类增删改、收藏/改归类/取消、列表计数 `listFolders`、`favIdsOf`(给列表打 `fav` 标记)、媒体/用户删除时清理;列表查询在 `media/service.ts#listFavoriteMedia`
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
    │   ├─ files.ts                    serveMedia():thumb/preview/file/stream 的授权与输出(Range/ETag;无效密钥限流走 clientIp)
@@ -234,9 +237,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │       ├─ auth.ts                 /auth/*  /site  /branding/icon  /settings*
    │       ├─ permissions.ts          /permissions(权限矩阵读取/保存/恢复默认,仅 admin)
    │       ├─ albums.ts               /albums*  /fs/browse  /fs/roots
-   │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream|stream.mp4)  /system/reprocess  /system/regenerate-derived  /media-timeline
+   │       ├─ media.ts                /media*  /media/:id/(thumb|preview|file|stream|stream.mp4)  /system/reprocess  /system/regenerate-derived  /media-timeline  /media-days
    │       ├─ hd.ts                   /media/:id/hd-token  /media/:id/hd  /security/events  /security/watermark
    │       ├─ blocklist.ts            /blocklist*  (删除黑名单)
+   │       ├─ favorites.ts            /favorites/*  (收藏夹分类与收藏,§8.13)
    │       ├─ notices.ts              /notices*
    │       └─ admin.ts                /keys*  /users*  /health*  /status*
    ├─ app/
@@ -259,6 +263,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ ScopeChip.tsx               顶栏搜索框右侧的范围标签:不在相册内显示「全局」,在相册内显示相册名(长名省略号截断,`.scope-chip` 限宽);点击弹出相册文件夹树(复用 `AlbumPickerDialog` 浏览模式:只读相册可选、顶部「全局(所有相册)」根项),选中后点「打开」→ `navigateApp(/albums/<code>)`(选全局回 `/`,在 `/albums` 页则回 `/albums`);相册名按 code 取 `GET /albums/:code` 并缓存,`pgs:albums` 事件刷新
        ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
+       ├─ GalleryHome.tsx             图库首页(底栏「图库」)的外壳:持有展示方式 `HomeView`(upload 上传时间[可限日期区间] / album 相册[可含子相册] / fav 收藏夹[全部|未分类|分类]),记在 localStorage `pgs:homeView:v1`;渲染 `Gallery source=…` + 顶部 `.subbar` 状态条 + `ViewBall` + 时间线/相册/分类管理弹窗。不跳转相册页、无文件夹属性、无多选球
+       ├─ ViewBall.tsx                图库首页右下角「视图球」(复用 `.selball` 样式与位置):分裂出 上传时间 / 相册 / 收藏夹 三个球;只切换展示批次,没有多选/移动/删除;Portal 到 body
+       ├─ TimelinePicker.tsx          「上传时间」日历弹窗:月历每天显示当日上传数(`GET /media-days`),点两下选区间,今天/近 7 天/近 30 天/本月/全部时间快捷项;按站点时区以天为最小单位
+       ├─ Favorites.tsx               收藏相关 UI:`FavHeart`(瓦片/查看器「♥」)、`Sheet`(居中毛玻璃弹窗外壳,z=250,低于 `DialogProvider` 的 300)、`FavPickerHost`(Shell 挂一次,响应 `pgs:favpick` 弹出归类面板,多选分类立即保存)、`NewFolderRow`、`FolderManager`(新建/重命名/删除分类)
        ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
        ├─ ZoomStage.tsx               缩放舞台(从 Viewer 抽出):滚轮/双击/拖动/双指缩放/滑动切换;支持 `overlay`(随图缩放的覆盖层)、`onViewChange`(视图回调)、`maxPixelRatio`(超大图放大上限)、`lockNat`、`crisp`
        ├─ OriginalView.tsx            原图原画查看(仅 admin 入口):读取 original-info → direct 整图加载 / tiles 按视野 + 缩放层级只请求需要的方块(低层级底图 → 逐级细化,旧层级垫底,视野外卸载)
@@ -401,6 +409,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 **pgs_jobs**(后台任务,`kind=extract|pack`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
 
 **pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
+
+**pgs_fav_folders**(收藏夹分类,**按用户隔离**):`id`(12 位随机,PK) `user_id` `name`(≤30 字符,同一用户内不区分大小写唯一,由服务端校验) `sort_order` `created_at`;索引 `(user_id, sort_order)`。每个用户最多 100 个分类;所有读写都带 `user_id` 条件,用户之间互不可见,删除用户时一并清除。
+
+**pgs_favorites**(收藏标识,**只是指向,不复制也不移动源文件**):`user_id` + `media_id` + `folder_id` 复合主键 `created_at`;索引 `(user_id, created_at)`、`media_id`。`folder_id=''` 表示「未分类」。不变量:同一 (用户, 媒体) 要么只有一行 `''`,要么只有若干真实分类行(一个媒体可同时归入多个分类);「已收藏」= 至少有一行。删除分类 → 其下仅属于该分类的收藏退回「未分类」;媒体被删除(`albums.ts#deleteMediaByIds`)→ 清除所有用户对它的标识;列表只返回「仍存在且该用户当前有权查看」的媒体(相册被设为私有后,无权用户的收藏会自动隐藏,恢复可见后重新出现)。
 
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
@@ -751,7 +763,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`from`/`to`(ISO 时间) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
+| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
 | GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 默认置空、`error` 置空 |
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
@@ -773,6 +785,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/media/exists` | upload | `{hashes[]}`(≤5000) | 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传) |
 | POST `/media/import` | album.mount | `{paths[]\|path, album\|dir\|storage, recursive?=true, concurrency?, duplicate?, note?}` | 把**服务器本地**文件/目录**复制**导入目标;返回统计与前 200 条失败项 |
 | GET `/media-timeline` | public | — | 按月统计 `{months:[{m:"YYYY-MM",n}]}` |
+| GET `/media-days` | public | `month=YYYY-MM`、`by=upload\|sort`(默认 upload)、`tz`(IANA,缺省站点时区) | **时间线日历**:该月每天的文件数 `{month, days:{"01":n,…}, min, max}`(只含有文件的日子;`min/max` 为可见范围内最早/最晚时间,用于限定可翻页月份);「一天」按 `tz` 的 00:00~24:00 计算,只统计当前身份可见的文件 |
 
 文件输出(见 §4.3):
 
@@ -900,6 +913,23 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | POST `/banners/:id/ack` | user | — | 确认(之后才消失) |
 
 直链:`GET /s/<token>/<文件名>.zip`(公开,免登录,支持 HEAD / Range)。
+
+### 8.13 收藏夹(定义在 `server/api/favorites.ts`,**全部需要登录,数据按用户隔离**)
+
+收藏只记录「用户 → 媒体(→ 分类)」的指向,不复制也不移动源文件。媒体列表项(`GET /media`、`GET /favorites/media`)带 `fav:boolean`(游客恒为 false)。
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/favorites/folders` | user | — | 我的分类 `{folders:[{id,name,count}], total, uncategorized}`;计数只含当前仍可见的媒体 |
+| POST `/favorites/folders` | user | `{name}` | 新建分类(≤30 字符、不区分大小写不可重名 409、最多 100 个) |
+| PATCH `/favorites/folders/:id` | user | `{name}` | 重命名(只能改自己的,否则 404) |
+| DELETE `/favorites/folders/:id` | user | — | 删除分类:只删标识,仅属于该分类的收藏退回「未分类」,返回 `{released}` |
+| GET `/favorites/media` | user | `folder=all\|_none\|<分类id>`、`kind`、`q`、`order`、`cursor`、`limit` | 收藏列表(按收藏时间排序,多分类的媒体在「全部」里只出现一次);只返回仍存在且当前有权查看的媒体 |
+| POST `/favorites/remove` | user | `{ids[1..2000]}` | 批量取消收藏 |
+| GET `/favorites/item/:mediaId` | user | — | 某媒体的收藏状态 `{fav, folders[]}` |
+| PUT `/favorites/item/:mediaId` | user | `{folders?: string[]}` | 收藏 / 改归类(缺省=保持原归类,新收藏进「未分类」;`[]`=放回未分类;分类必须属于自己);**媒体必须对当前用户可见**,否则 404 |
+| DELETE `/favorites/item/:mediaId` | user | — | 取消收藏 |
+
 
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
@@ -1067,6 +1097,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册内多选/批量移动/批量删除(小黑球、圆圈选框、目标相册选择、垃圾桶) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`、`deleteSelected`/`askDeleteMode`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(move 逐项搬移返回 `results[]`;delete 返回 `{affected,failed[]}`) |
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
+| 改图库首页的展示方式(上传时间 / 相册 / 收藏夹、右下角视图球、顶部状态条、记忆上次选择) | `components/GalleryHome.tsx`(`HomeView`、`pickMode`、`STORE_KEY`;传给 `Gallery` 的 `source`)、`components/ViewBall.tsx`(三个功能球)、`components/Gallery.tsx#GallerySource`(`source` 决定请求路径与参数:upload→`GET /media?by=upload&from&to`,album→`GET /media?album&recursive`,fav→`GET /favorites/media`)、挂载点 `Shell.tsx`(`<GalleryHome>`、首页也有「回到顶部」);样式复用 `app/globals.css` 的 `.selball*`、`.subbar` |
+| 改时间线(日历/区间/按天统计/时区换算) | 前端 `components/TimelinePicker.tsx`(日历、快捷项)、`lib/tzday.ts`(日→UTC 区间换算,夏令时按当天真实偏移);服务端 `media/service.ts#mediaDays`(每天计数)与 `listMedia` 的 `by=upload`、路由 `api/media.ts#/media-days`;「一天」以站点时区(设置→系统状态→时区)为准 |
+| 改收藏夹(收藏按钮 / 归类面板 / 分类管理 / 用户隔离) | 数据 `db/schema.ts` 的 `favFolders/favorites` + `bootstrap.ts` 双 DDL;服务端 `server/favorites.ts`(分类与收藏读写)、`media/service.ts#listFavoriteMedia`(列表)、路由 `api/favorites.ts`;前端 `lib/favstore.ts`(共享状态 + 乐观更新)、`components/Favorites.tsx`(`FavHeart / FavPickerHost / FolderManager`)、瓦片按钮在 `Gallery.tsx#MasonryTile`、查看器按钮在 `Viewer.tsx` 顶栏;样式 `.favbtn / .favcircle`;所有查询必须带 `user_id` 条件 |
 | 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
 | 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
 | 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
@@ -1108,7 +1141,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 启动页有纯 CSS 兜底动画(`splash-auto-hide`):即使客户端脚本没执行,也会在 `durationMs + 1.2s` 后自动淡出,不会永久挡住整站。
 
 - 根布局注入 `<style id="pgs-theme">`(`themeCss()`),设置页修改主题时直接替换其 `textContent` 实现实时预览;保存后全站生效。CSS 变量:`--bg --bg2 --surface --fg --muted --accent --accent-fg --border`;毛玻璃类 `.glass / .glass-strong`;按钮 `.btn / .btn-primary / .btn-danger`;输入 `.field`。
-- 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)。
+- 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)、`pgs:favchanged`(收藏/取消/归类/分类增删改,收藏夹视图与分类条静默刷新)、`pgs:favpick`(请求弹出归类面板)、`pgs:favtoast`(收藏轻提示)。
 - **滚动性能约定(重要)**:`backdrop-filter` 每帧都要对背后内容重新模糊,**只允许用于悬浮在滚动内容之上的少量外壳**(`.topbar` / `.dock` / `.subbar` / `.albumbar` / `.scrolltop` / 弹窗 `.glass-strong`)。随页面滚动的内容(相册卡片 / 列表行、设置分区、元数据面板等)一律用扁平半透明的 `.panel`(无 backdrop-filter、无大半径阴影),**不要再给列表条目加 `.glass`**。长列表条目加 `.cv-card` / `.cv-row` / `.cv-item`(`content-visibility: auto`,离屏跳过布局与绘制,只约束块方向尺寸)。悬停动效包进 `@media (hover: hover) and (pointer: fine)`。后台轮询(设置页、任务中心)必须用 `lib/perf.ts#deferWhileScrolling` 包装,列表状态用 `keepStable` 合并——轮询返回相同数据时不重渲染;`Shell` 挂载 `installScrollWatcher()`,滚动期间 `<html data-scrolling>` 会暂停无限动画(`.crumb::after` / `.bell-dot` / `.notice-date.unread`)。新增无限动画时要同步加到 `globals.css` 里的 `html[data-scrolling]` 暂停规则。
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。

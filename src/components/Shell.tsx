@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
 import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } from "./AppProvider";
-import Gallery from "./Gallery";
+import { FavPickerHost } from "./Favorites";
+import GalleryHome from "./GalleryHome";
 import NoticeBell from "./NoticeBell";
 import { useInstall } from "./Pwa";
 import ScopeChip from "./ScopeChip";
@@ -234,7 +235,7 @@ export default function Shell({ children }: { children: ReactNode }) {
       <main className="pb-[calc(env(safe-area-inset-bottom,0px)+72px)] pt-[calc(env(safe-area-inset-top,0px)+1mm+36px+1mm)]" style={{ paddingInline: 0 }}>
         {showHome && (
           <div hidden={!isHome}>
-            <Gallery active={isHome} />
+            <GalleryHome active={isHome} />
           </div>
         )}
         {showAlbums && (
@@ -303,11 +304,13 @@ export default function Shell({ children }: { children: ReactNode }) {
         )}
       </nav>
 
-      {scope && <ScrollTopButton key={scope} />}
+      {(scope || isHome) && <ScrollTopButton key={scope ?? "home"} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
 
       <TaskCenter />
+
+      {me?.user && <FavPickerHost />}
     </div>
   );
 }
