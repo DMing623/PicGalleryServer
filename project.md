@@ -127,7 +127,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -206,7 +206,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ upload.ts               parseUpload():busboy 流式 multipart → 临时文件 + sha256
    │   │   ├─ chunks.ts               大文件分片上传(应对 Cloudflare 橙/黄云单请求 100MB 限制):initChunked / saveChunk / chunkStatus / assembleChunks / abortChunked,会话落盘 `tmp/chunks-<id>/`
    │   │   ├─ ip-guard.ts             SSRF 用 IP 分类纯函数 `isPrivateAddress`(IPv4 BlockList + IPv6 展开/内嵌 IPv4 还原;无法解析 = 拒绝),有 `scripts/unit/ip-guard.test.mjs`
-│   │   ├─ fetch-url.ts            直链上传:SSRF 校验(IPv6 规范化,还原 ::ffff:/NAT64/6to4 内嵌 IPv4,保留网段 BlockList)、解析后**固定 IP 直连**(防 DNS 重绑定)、重定向、体积/超时限制
+│   │   ├─ sniff.ts                文件头魔数嗅探纯函数 `sniffExt(head, loose)`(jpg/png/gif/webp/tif/mp4/mov/heic/avif/3gp/webm/mkv/avi/flv/wmv/mpg/ts/bmp),有 `scripts/unit/sniff.test.mjs`
+│   │   ├─ fetch-url.ts            直链上传:SSRF 校验(IPv6 规范化,还原 ::ffff:/NAT64/6to4 内嵌 IPv4,保留网段 BlockList)、解析后**固定 IP 直连**(防 DNS 重绑定)、重定向、体积/超时限制;浏览器式请求头(UA + 同源 Referer,403 等被拒时换 Range 方案重试同一跳);**无扩展名 / octet-stream 直链靠文件头嗅探补全扩展名**
    │   │   ├─ ingest.ts               resolveTarget()、ingestOne()(含 withHashLock)、collectFiles()/copyToTmp()
    │   │   ├─ probe.ts                解码前轻量文件头探测 probeMedia()/metaForRow()(JPEG 段链/PNG IHDR/TIFF IFD 精确探测 + 256KB 头/BMP 26B 头/HEIC ispe box/WebP RIFF 块跳转,不下载远程文件)
    │   │   ├─ headers.ts              大图友好的文件头探测纯函数:jpegInfo(沿段链跳转到 SOF,不受 256KB 限制)/pngInfo(IHDR 隔行位)/tiffInfo(经典 TIFF IFD:条带/瓦片大小)/rasterInfoFile;判定 `streamSafe`(逐行流式解码)。有 `scripts/unit/headers.test.mjs`
@@ -473,7 +474,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
 - `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
 - `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
-- `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url`。
+- `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url` 与下方「直链上传的类型判定」。
+- **直链上传的类型判定**(`fetch-url.ts#downloadToTmp` + `sniff.ts`):① 文件名取 Content-Disposition → URL 最后一段 → 查询参数里带扩展名的 `filename/name/...`,**允许没有扩展名**;② Content-Type 只在「明确非媒体」(`text/*`、json/xml/pdf/zip/m3u8、`font/*`)时直接拒绝,其余(含缺失、`application/octet-stream`、未知)一律下载;③ 下载中凑满 512 字节就嗅探:既无可信扩展名、类型也不是 image/video、魔数又识别不了 → 立即中止(不下载整个文件);④ 最终扩展名:魔数识别结果优先(无扩展名则追加、图/视频种类冲突则替换),ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头近似,此时信任远端 Content-Type;嗅探不出才回退 Content-Type 映射;⑤ 请求头为浏览器 UA + 同源 Referer,被 400/401/403/405/416/418/429 拒绝时换「Range: bytes=0-」方案重试同一跳;下载中 30 秒无数据即中断。
 - `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
 - `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`(`reprocess` 会 `markForce`)、`reprocessFailed`(先读失败原因再清空;`[LIMIT]` / `[INTERRUPTED]` 的文件标记强制重试并排在队尾,返回 `{total,limited,interrupted}`)、`baseUrl`、`hostTrusted`。
 

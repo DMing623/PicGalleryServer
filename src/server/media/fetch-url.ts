@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises";
 import { dirs, config } from "../config";
 import { E } from "../http";
 import { isPrivateAddress } from "./ip-guard";
+import { SNIFF_BYTES, sniffExt } from "./sniff";
 import { detectKind } from "./types";
 import type { UploadedTmp } from "./upload";
 
@@ -21,7 +22,8 @@ import type { UploadedTmp } from "./upload";
  *  - 只允许 http/https;
  *  - 每一跳(含重定向)都解析域名并拒绝环回 / 私有 / 链路本地 / 组播地址;
  *  - 限制重定向次数、总时长与体积(MAX_UPLOAD_MB);
- *  - 只接受图片/视频(按扩展名或 Content-Type 判断)。
+ *  - 只接受图片/视频:先看扩展名 / Content-Type,**都不可靠时(无扩展名、application/octet-stream)嗅探文件头魔数**,
+ *    并据此给文件补上正确的扩展名(很多 CDN 直链形如 `https://cdn/xxx/yyy/`,既无扩展名又不给明确类型)。
  */
 
 const MAX_REDIRECTS = 5;
@@ -69,8 +71,17 @@ async function resolvePublicHost(u: URL): Promise<{ address: string; family: 4 |
   return { address: pick.address, family: pick.family === 6 ? 6 : 4 };
 }
 
+/** 浏览器式请求头:很多 CDN 拒绝「非浏览器 UA」或缺少 Referer 的请求(防盗链) */
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+/** 依次尝试的请求头方案:① 浏览器 UA + 同源 Referer;② 浏览器 UA + Range: bytes=0-(部分 CDN 只对 Range 请求出流) */
+function headerPlans(url: URL): Array<Record<string, string>> {
+  const base = { "user-agent": BROWSER_UA, accept: "*/*", "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" };
+  return [{ ...base, referer: `${url.origin}/` }, { ...base, range: "bytes=0-" }];
+}
+
 /** 用已校验的 IP 直连发起 GET(Host / SNI 仍使用原域名),不跟随重定向 */
-function pinnedGet(url: URL, pin: { address: string; family: 4 | 6 }, signal: AbortSignal): Promise<IncomingMessage> {
+function pinnedGet(url: URL, pin: { address: string; family: 4 | 6 }, signal: AbortSignal, headers: Record<string, string>): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const mod = url.protocol === "https:" ? https : http;
     const host = url.hostname.replace(/^\[|\]$/g, "");
@@ -79,7 +90,7 @@ function pinnedGet(url: URL, pin: { address: string; family: 4 | 6 }, signal: Ab
       {
         method: "GET",
         signal,
-        headers: { "user-agent": "PicGalleryServer/1.6 (+direct-link-import)", accept: "image/*,video/*,*/*;q=0.8" },
+        headers,
         servername: net.isIP(host) ? undefined : host,
         lookup: (_h, opts, cb) => {
           if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address: pin.address, family: pin.family }]);
@@ -93,7 +104,12 @@ function pinnedGet(url: URL, pin: { address: string; family: 4 | 6 }, signal: Ab
   });
 }
 
-/** 从 URL / Content-Disposition 推断文件名 */
+const NAME_QUERY_KEYS = ["filename", "file_name", "fname", "fn", "name", "title", "response-content-disposition"];
+
+/** 文件名是否带有受支持的图片/视频扩展名 */
+const hasMediaExt = (name: string): boolean => !!detectKind(name);
+
+/** 从 URL / Content-Disposition 推断文件名(可能没有扩展名,扩展名由嗅探补全) */
 function guessName(u: URL, disposition: string | null): string {
   const cd = disposition ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition) : null;
   if (cd?.[1]) {
@@ -111,82 +127,128 @@ function guessName(u: URL, disposition: string | null): string {
     /* 保留原样 */
   }
   name = name.replace(/[/\\]/g, "_").trim();
-  if (!name) name = `remote-${randomBytes(4).toString("hex")}`;
-  if (!path.extname(name)) {
-    // 没有扩展名时按 Content-Type 补一个
-    name += ".bin";
+  if (!hasMediaExt(name)) {
+    // 路径里没有扩展名时,看看查询参数里有没有带扩展名的文件名(如 ?filename=a.mp4)
+    for (const k of NAME_QUERY_KEYS) {
+      const v = u.searchParams.get(k);
+      if (!v) continue;
+      const m = /([^/\\=;"']+\.[a-z0-9]{2,5})(?:["';]|$)/i.exec(v);
+      if (m && hasMediaExt(m[1])) return m[1].replace(/[/\\]/g, "_");
+    }
   }
+  if (!name) name = `remote-${randomBytes(4).toString("hex")}`;
   return name;
 }
 
 const EXT_BY_MIME: Record<string, string> = {
-  "image/jpeg": ".jpg",
-  "image/png": ".png",
-  "image/webp": ".webp",
-  "image/gif": ".gif",
-  "image/avif": ".avif",
-  "image/heic": ".heic",
-  "video/mp4": ".mp4",
-  "video/webm": ".webm",
-  "video/quicktime": ".mov",
-  "video/x-matroska": ".mkv",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/pjpeg": "jpg",
+  "image/png": "png",
+  "image/apng": "apng",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "image/avif": "avif",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/bmp": "bmp",
+  "image/x-ms-bmp": "bmp",
+  "image/tiff": "tif",
+  "video/mp4": "mp4",
+  "video/x-m4v": "m4v",
+  "application/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/x-matroska": "mkv",
+  "application/x-matroska": "mkv",
+  "video/x-msvideo": "avi",
+  "video/avi": "avi",
+  "video/x-ms-wmv": "wmv",
+  "video/x-flv": "flv",
+  "video/3gpp": "3gp",
+  "video/mpeg": "mpg",
+  "video/mp2t": "ts",
 };
 
-/** 下载远端文件到临时目录,返回与 multipart 上传一致的结构 */
-export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
-  let url = normalizeUrl(rawUrl);
-  let res: IncomingMessage | null = null;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const u = new URL(url);
-      const pin = await resolvePublicHost(u);
+/** 明确不是媒体的类型:不必下载就可以拒绝(其余类型——含 octet-stream / 缺失 / 未知——都交给文件头嗅探) */
+const NON_MEDIA_CTYPE = /^(text\/|application\/(json|xml|xhtml|javascript|x-javascript|pdf|zip|x-zip|x-rar|gzip|x-gzip|x-tar|x-7z|vnd\.apple\.mpegurl|x-mpegurl)|font\/)/;
+
+/** 把嗅探出的扩展名套到文件名上:无支持扩展名 → 追加;已有扩展名但种类(图/视频)与内容不符 → 替换 */
+function applyExt(name: string, ext: string): string {
+  const cur = detectKind(name);
+  const want = detectKind(`x.${ext}`)!;
+  if (!cur) return `${name}.${ext}`;
+  if (cur.kind !== want.kind) return `${name.slice(0, name.lastIndexOf("."))}.${ext}`;
+  return name;
+}
+
+const BMFF = new Set(["mp4", "mov", "m4v", "3gp"]);
+
+const RETRY_STATUS = new Set([400, 401, 403, 405, 406, 416, 418, 429]);
+
+/** 发起请求并跟随重定向;被拒绝(403 等)时换一套请求头重试同一跳 */
+async function openResponse(startUrl: string, signal: AbortSignal): Promise<{ res: IncomingMessage; url: string }> {
+  let url = startUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const u = new URL(url);
+    const pin = await resolvePublicHost(u);
+    const plans = headerPlans(u);
+    let res: IncomingMessage | null = null;
+    for (let i = 0; i < plans.length; i++) {
       try {
-        res = await pinnedGet(u, pin, ctrl.signal);
+        res = await pinnedGet(u, pin, signal, plans[i]);
       } catch (e) {
         throw E.badRequest(`下载失败:${(e as Error).message}`);
       }
-      const status = res.statusCode ?? 0;
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        const loc = res.headers.location;
+      const st = res.statusCode ?? 0;
+      if (i < plans.length - 1 && RETRY_STATUS.has(st)) {
         res.resume();
-        if (!loc) throw E.badRequest("重定向缺少 Location");
-        url = new URL(loc, url).toString();
-        res = null;
         continue;
       }
       break;
     }
-  } catch (e) {
-    clearTimeout(timer);
-    res?.destroy();
-    throw e;
+    const status = res!.statusCode ?? 0;
+    if ([301, 302, 303, 307, 308].includes(status)) {
+      const loc = res!.headers.location;
+      res!.resume();
+      if (!loc) throw E.badRequest("重定向缺少 Location");
+      url = new URL(loc, url).toString();
+      continue;
+    }
+    return { res: res!, url };
   }
-  clearTimeout(timer);
-  if (!res) throw E.badRequest("重定向次数过多");
+  throw E.badRequest("重定向次数过多");
+}
+
+/** 下载远端文件到临时目录,返回与 multipart 上传一致的结构 */
+export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  let opened: { res: IncomingMessage; url: string };
+  try {
+    opened = await openResponse(normalizeUrl(rawUrl), ctrl.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+  const { res, url } = opened;
   const status = res.statusCode ?? 0;
   if (status < 200 || status >= 300) {
     res.destroy();
     throw E.badRequest(`远端返回 HTTP ${status}`);
   }
   const hdr = (k: string): string | null => {
-    const v = res!.headers[k];
+    const v = res.headers[k];
     return Array.isArray(v) ? v[0] : v ?? null;
   };
 
   const ctype = (hdr("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  let name = guessName(new URL(url), hdr("content-disposition"));
-  if (path.extname(name) === ".bin" && EXT_BY_MIME[ctype]) name = name.replace(/\.bin$/, EXT_BY_MIME[ctype]);
-  const kind = detectKind(name);
-  if (!kind) {
-    res.destroy();
-    throw E.badRequest(`不是受支持的图片/视频:${name}`);
-  }
-  if (ctype && !ctype.startsWith("image/") && !ctype.startsWith("video/") && ctype !== "application/octet-stream" && ctype !== "binary/octet-stream") {
+  if (NON_MEDIA_CTYPE.test(ctype) && !hasMediaExt(guessName(new URL(url), hdr("content-disposition")))) {
     res.destroy();
     throw E.badRequest(`远端内容类型不是图片/视频(${ctype})`);
   }
+  const baseName = guessName(new URL(url), hdr("content-disposition"));
+  const namedKind = detectKind(baseName);
+  const mediaCtype = ctype.startsWith("image/") || ctype.startsWith("video/");
 
   const limitBytes = config.maxUploadMb > 0 ? config.maxUploadMb * 1024 * 1024 : Infinity;
   const declared = Number(hdr("content-length") ?? "");
@@ -200,8 +262,18 @@ export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
   const hash = createHash("sha256");
   let size = 0;
   let truncated = false;
+  let notMedia = false;
+  let head: Buffer = Buffer.alloc(0);
+  let headChecked = false;
 
-  const body = res;
+  /** 凑够文件头后立刻判断:既无可信扩展名、类型也不是图片/视频、又嗅探不出 → 提前中止,不下载整个文件 */
+  const checkHead = () => {
+    headChecked = true;
+    if (!namedKind && !mediaCtype && !sniffExt(head, false)) notMedia = true;
+  };
+
+  // 下载过程空闲超时:对端卡住不发数据时不无限等待
+  res.setTimeout(30_000, () => res.destroy(new Error("下载超时(30 秒无数据)")));
   const counter = new (await import("node:stream")).Transform({
     transform(chunk: Buffer, _enc, cb) {
       size += chunk.length;
@@ -210,21 +282,48 @@ export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
         cb(new Error("超过体积上限"));
         return;
       }
+      if (!headChecked) {
+        head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)]);
+        if (head.length >= SNIFF_BYTES) {
+          checkHead();
+          if (notMedia) {
+            cb(new Error("不是图片/视频"));
+            return;
+          }
+        }
+      }
       hash.update(chunk);
       cb(null, chunk);
     },
   });
 
   try {
-    await pipeline(body, counter, createWriteStream(tmp));
+    await pipeline(res, counter, createWriteStream(tmp));
   } catch (e) {
     await fs.unlink(tmp).catch(() => undefined);
     if (truncated) throw E.payloadTooLarge("远端文件超过 MAX_UPLOAD_MB 限制");
+    if (notMedia) throw E.badRequest(`不是受支持的图片/视频(远端类型 ${ctype || "未知"},文件头无法识别)`);
     throw E.badRequest(`下载中断:${(e as Error).message}`);
   }
   if (size === 0) {
     await fs.unlink(tmp).catch(() => undefined);
     throw E.badRequest("远端文件为空");
+  }
+  if (!headChecked) checkHead(); // 小于 SNIFF_BYTES 的小文件
+
+  // 决定最终文件名与类型:嗅探结果优先于 Content-Type,Content-Type 优先于「无扩展名」
+  const sniffed = sniffExt(head, mediaCtype);
+  let ext = sniffed ?? null;
+  // ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头几乎一样,很多 CDN 的 mp4 带 qt 品牌 → 此时信任远端声明的 Content-Type
+  const mimeExt = EXT_BY_MIME[ctype];
+  if (ext && mimeExt && BMFF.has(ext) && BMFF.has(mimeExt)) ext = mimeExt;
+  if (!ext && !namedKind) ext = EXT_BY_MIME[ctype] ?? null;
+  let name = baseName;
+  if (ext) name = applyExt(name, ext);
+  const kind = detectKind(name);
+  if (!kind) {
+    await fs.unlink(tmp).catch(() => undefined);
+    throw E.badRequest(`不是受支持的图片/视频:${baseName}(远端类型 ${ctype || "未知"},文件头无法识别)`);
   }
 
   return { name, mime: kind.mime, tmp, size, hash: hash.digest("hex"), truncated: false };
