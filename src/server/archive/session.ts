@@ -69,6 +69,7 @@ export async function initArchive(user: AuthUser, input: ArchiveInit) {
   const storage = typeof input.storage === "string" && input.storage ? input.storage : "local";
   const autoSub = input.autoSub === true;
   const duplicate = input.duplicate === "keep" ? "keep" : "skip";
+  const keepName = input.keepName === true;
   const fingerprint = createHash("sha256").update([user.id, filename, size, String(input.lastModified ?? "")].join("\0")).digest("hex");
 
   await fs.mkdir(dirs.jobs, { recursive: true });
@@ -81,9 +82,9 @@ export async function initArchive(user: AuthUser, input: ArchiveInit) {
   if (hit) {
     if (await fs.stat(partFile(hit.id)).then((s) => s.isFile(), () => false)) {
       // 续传时目标参数以最新一次为准(用户可能换了相册/选项)
-      await patchParams(hit, { album, storage, autoSub, duplicate });
+      await patchParams(hit, { album, storage, autoSub, duplicate, keepName });
       await patchJob(hit.id, { title: filename });
-      return publicSession({ ...hit, params: { ...paramsOf(hit), album, storage, autoSub, duplicate } }, await receivedOf(hit.id), true);
+      return publicSession({ ...hit, params: { ...paramsOf(hit), album, storage, autoSub, duplicate, keepName } }, await receivedOf(hit.id), true);
     }
     await deleteJobRow(hit.id); // 残留记录但数据已丢:作废后新建
   }
@@ -108,7 +109,7 @@ export async function initArchive(user: AuthUser, input: ArchiveInit) {
   }
   await insertJob({
     id, kind: "extract", ownerId: user.id, ownerName: user.username, status: "uploading", title: filename, fingerprint,
-    totalBytes: size, params: { filename, size, chunkSize, total, album, storage, autoSub, duplicate, background: false },
+    totalBytes: size, params: { filename, size, chunkSize, total, album, storage, autoSub, duplicate, keepName, background: false },
   });
   await jobLog("archive.init", { id, user: user.username, filename, size });
   const row = (await getJob(id))!;
@@ -165,7 +166,7 @@ export async function saveArchiveChunk(id: string, user: AuthUser, indexRaw: str
 }
 
 /** 分片到齐:改名为 archive.zip、记录密码与目标选项,返回待解压的任务行(由调用方入队) */
-export async function completeArchive(id: string, user: AuthUser, body: { password?: unknown; album?: unknown; autoSub?: unknown; duplicate?: unknown }): Promise<JobRow> {
+export async function completeArchive(id: string, user: AuthUser, body: { password?: unknown; album?: unknown; autoSub?: unknown; duplicate?: unknown; keepName?: unknown }): Promise<JobRow> {
   const row = await loadUploading(id, user);
   const p = paramsOf(row);
   const have = new Set(await receivedOf(id));
@@ -183,6 +184,7 @@ export async function completeArchive(id: string, user: AuthUser, body: { passwo
   if (typeof body.album === "string") next.album = body.album || null;
   if (typeof body.autoSub === "boolean") next.autoSub = body.autoSub;
   if (body.duplicate === "keep" || body.duplicate === "skip") next.duplicate = body.duplicate;
+  if (typeof body.keepName === "boolean") next.keepName = body.keepName;
   if (pw) next.pw = sealSecret(pw);
   else delete next.pw;
   await patchJob(id, { status: "queued", stage: "上传完成,等待解压", params: next, doneBytes: 0, totalBytes: 0 });

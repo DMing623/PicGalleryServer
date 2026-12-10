@@ -65,6 +65,7 @@ const OPTIONS = {
   all: { type: "boolean" },
   "dry-run": { type: "boolean" },
   duplicate: { type: "string" },
+  "keep-name": { type: "boolean" },
   note: { type: "string" },
   "chunk-mb": { type: "string" },
   version: { type: "boolean", short: "v" },
@@ -275,7 +276,7 @@ async function uploadChunked(file, query, chunkMb) {
 }
 
 async function upload(inputs) {
-  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
+  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
   const { files, skipped } = collect(inputs, !!flags.recursive);
   if (!files.length) throw new Error("没有找到可上传的图片/视频");
   if (skipped.length) console.error(`跳过 ${skipped.length} 个路径:\n  ${skipped.slice(0, 20).join("\n  ")}`);
@@ -305,7 +306,7 @@ async function upload(inputs) {
   }
 
   const conc = Math.max(1, Math.min(32, Number(flags.concurrency) || 4));
-  const q = qs({ album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, note: flags.note, concurrency: flags.concurrency });
+  const q = qs({ album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, keepName: flags["keep-name"] ? "1" : undefined, note: flags.note, concurrency: flags.concurrency });
   // 分片大小:--chunk-mb 优先,否则取服务端配置(UPLOAD_CHUNK_MB);0 = 不分片
   let chunkMb = flags["chunk-mb"] !== undefined ? Number(flags["chunk-mb"]) : NaN;
   if (!Number.isFinite(chunkMb)) {
@@ -375,7 +376,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   album rm <code> [--delete-media] [--purge]
   album scan <code> [--wait]
   upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发]
-         [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
+         [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
   import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]

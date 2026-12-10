@@ -114,7 +114,11 @@ async function withHashLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function uniqueKey(storage: StorageCode, dirKey: string, name: string): Promise<string> {
+/**
+ * 生成目标键。默认:同名已存在则自动改名(`名-4位随机.扩展名`);
+ * strict(用户勾选「保留原文件名」):绝不改名,同名已存在就直接报冲突(不覆盖、不改名)。
+ */
+async function uniqueKey(storage: StorageCode, dirKey: string, name: string, strict = false): Promise<string> {
   const ext = path.extname(name);
   const stem = name.slice(0, name.length - ext.length);
   const driver = await driverFor(storage);
@@ -122,9 +126,9 @@ async function uniqueKey(storage: StorageCode, dirKey: string, name: string): Pr
     const n = i === 0 ? name : `${stem}-${randomBytes(2).toString("hex")}${ext}`;
     const key = storage === "ext" ? path.join(dirKey, n) : `${dirKey}/${n}`;
     const [dup] = await db.select({ id: media.id }).from(media).where(and(eq(media.storage, storage), eq(media.storageKey, key))).limit(1);
-    if (dup) continue;
-    if (storage !== "s3" && (await driver.stat(key))) continue;
-    return key;
+    const taken = !!dup || (storage !== "s3" && !!(await driver.stat(key)));
+    if (!taken) return key;
+    if (strict) throw E.conflict(`同名文件已存在:${name}(已勾选「保留原文件名」,不会自动重命名;取消勾选可自动改名保留两份)`);
   }
   throw E.conflict("无法生成唯一文件名");
 }
@@ -142,7 +146,7 @@ export interface IngestResult {
 export async function ingestOne(
   file: UploadedTmp,
   target: IngestTarget,
-  opts: { user: AuthUser; note?: string; duplicate: "skip" | "keep" },
+  opts: { user: AuthUser; note?: string; duplicate: "skip" | "keep"; keepName?: boolean },
 ): Promise<IngestResult> {
   // 同一 (hash, 相册) 的入库串行执行:否则并发上传同一文件会各自"查不到"而重复入库
   const lockKey = `${file.hash}:${target.album?.id ?? "-"}`;
@@ -152,7 +156,7 @@ export async function ingestOne(
 async function ingestOneInner(
   file: UploadedTmp,
   target: IngestTarget,
-  opts: { user: AuthUser; note?: string; duplicate: "skip" | "keep" },
+  opts: { user: AuthUser; note?: string; duplicate: "skip" | "keep"; keepName?: boolean },
 ): Promise<IngestResult> {
   // 任何一次上传都重置「疑似损坏文件」的自动清理倒计时
   noteUploadActivity();
@@ -187,7 +191,7 @@ async function ingestOneInner(
      *  后者覆盖前者的文件,再在插库时撞唯一索引而失败。)
      */
     for (let attempt = 0; attempt < 10; attempt++) {
-      const key = await uniqueKey(target.storage, target.dirKey, name);
+      const key = await uniqueKey(target.storage, target.dirKey, name, !!opts.keepName);
       const id = randomId(12);
       try {
         // search_text 只放文件名:管理员备注不进 search_text(游客搜索会逐字探测到备注);完成派生后由 buildSearchText 追加元数据

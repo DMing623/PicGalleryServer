@@ -54,7 +54,7 @@ function putChunk(url: string, blob: Blob, onLoaded: (n: number) => void, signal
  * 「压缩包」上传模式(UploadDialog 的第三个标签):分片上传(3 路并行,断线自动重连续传)→ 服务器解压入库 → 进度可见,
  * 解压阶段可「后台执行」。返回 body / footer 两段 JSX 供 UploadDialog 拼装,busy=true 时不可关闭对话框。
  */
-export function useArchiveUpload(opts: { album: string; storage: string; dupSkip: boolean; canSub: boolean; blocked: boolean; onViewAlbum: () => void }) {
+export function useArchiveUpload(opts: { album: string; storage: string; dupSkip: boolean; keepName: boolean; canSub: boolean; blocked: boolean; onViewAlbum: () => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [scan, setScan] = useState<ZipScan | null>(null);
   const [autoSub, setAutoSub] = useState(false);
@@ -150,7 +150,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     try {
       const init = await api<Init>("/jobs/archive/init", {
         method: "POST",
-        json: { filename: file.name, size: file.size, lastModified: file.lastModified, album: opts.album || null, storage: opts.storage, autoSub: opts.canSub && autoSub, duplicate: opts.dupSkip ? "skip" : "keep" },
+        json: { filename: file.name, size: file.size, lastModified: file.lastModified, album: opts.album || null, storage: opts.storage, autoSub: opts.canSub && autoSub, duplicate: opts.dupSkip ? "skip" : "keep", keepName: opts.keepName },
       });
       jobId.current = init.jobId;
       setResumed(init.resumed);
@@ -210,7 +210,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
       setPct(100);
       const j = await api<JobDto>(`/jobs/archive/${init.jobId}/complete`, {
         method: "POST",
-        json: { password: hasPw ? password : undefined, album: opts.album || null, autoSub: opts.canSub && autoSub, duplicate: opts.dupSkip ? "skip" : "keep" },
+        json: { password: hasPw ? password : undefined, album: opts.album || null, autoSub: opts.canSub && autoSub, duplicate: opts.dupSkip ? "skip" : "keep", keepName: opts.keepName },
       });
       setJob(j);
       setPhase("extracting");

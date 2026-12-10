@@ -133,7 +133,7 @@ route("POST", "/system/regenerate-derived", "media.edit", async () => {
 
 /**
  * 把已落到临时文件的上传(普通 multipart 或分片合并结果)入库并生成统一响应。
- * 参数(query 或表单字段): album | dir | storage | concurrency | duplicate(skip|keep) | note | wait | waitMs
+ * 参数(query 或表单字段): album | dir | storage | concurrency | duplicate(skip|keep) | keepName(1=保留原文件名,同名冲突报错而不自动改名) | note | wait | waitMs
  */
 async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string) => string | null): Promise<Response> {
   try {
@@ -142,8 +142,9 @@ async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string)
     const concurrency = intParam(param("concurrency"), 4, 1, config.thumbConcurrency);
     const duplicate = param("duplicate") === "keep" ? "keep" : "skip";
     const note = can(ctx.user, "media.edit") ? param("note") ?? "" : "";
+    const keepName = boolParam(param("keepName"), false);
     const run = limiter(concurrency);
-    const results: IngestResult[] = await Promise.all(files.map((f) => run(() => ingestOne(f, target, { user: ctx.user!, note, duplicate }))));
+    const results: IngestResult[] = await Promise.all(files.map((f) => run(() => ingestOne(f, target, { user: ctx.user!, note, duplicate, keepName }))));
     const summary = {
       created: results.filter((r) => r.status === "created").length,
       duplicate: results.filter((r) => r.status === "duplicate").length,
@@ -210,7 +211,7 @@ route("DELETE", "/media/upload/:uploadId", "upload", async (ctx) => {
 
 /**
  * 直链上传:把远端图片/视频 URL 下载后入库。
- * body: { urls: string[] | url: string, album?, storage?, duplicate?, note? }
+ * body: { urls: string[] | url: string, album?, storage?, duplicate?, keepName?, note? }
  * 一行一个链接;支持裸域名(自动补 https://)与带空格的文件名。
  */
 route("POST", "/media/upload-url", "upload", async (ctx) => {
@@ -221,13 +222,14 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
   const duplicate = b.duplicate === "keep" ? "keep" : "skip";
   const note = can(ctx.user, "media.edit") && typeof b.note === "string" ? b.note : "";
+  const keepName = b.keepName === true || b.keepName === "1" || b.keepName === "true";
   const run = limiter(Math.min(3, config.thumbConcurrency));
   const results: IngestResult[] = await Promise.all(
     urls.map((u) =>
       run(async () => {
         try {
           const tmp = await downloadToTmp(u);
-          return await ingestOne(tmp, target, { user: ctx.user!, note, duplicate });
+          return await ingestOne(tmp, target, { user: ctx.user!, note, duplicate, keepName });
         } catch (e) {
           return { filename: u, status: "error" as const, error: String((e as Error)?.message ?? e) };
         }

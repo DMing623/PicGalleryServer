@@ -273,6 +273,23 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   const [storage, setStorage] = useState("local");
   const [conc, setConc] = useState(3);
   const [dupSkip, setDupSkip] = useState(true);
+  /** 保留原文件名:不自动重命名,同名已存在则该文件报冲突(偏好存 localStorage) */
+  const [keepName, setKeepNameState] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("pgs-upload-keepname") === "1") setKeepNameState(true);
+    } catch {
+      /* 隐私模式 */
+    }
+  }, []);
+  const setKeepName = (v: boolean) => {
+    setKeepNameState(v);
+    try {
+      localStorage.setItem("pgs-upload-keepname", v ? "1" : "0");
+    } catch {
+      /* 忽略 */
+    }
+  };
   const [mode, setMode] = useState<"file" | "url" | "archive">("file");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [urlText, setUrlText] = useState("");
@@ -336,6 +353,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     album,
     storage,
     dupSkip,
+    keepName,
     canSub: can("album.manage"),
     blocked: readOnlyTarget,
     onViewAlbum: () => {
@@ -383,6 +401,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     if (album) q.set("album", album);
     else q.set("storage", storage);
     q.set("duplicate", dupSkip ? "skip" : "keep");
+    if (keepName) q.set("keepName", "1");
     return q.toString();
   }
 
@@ -468,7 +487,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       try {
         const r = await api<{ results: Array<{ filename: string; status: string; id?: string; error?: string }> }>("/media/upload-url", {
           method: "POST",
-          json: { urls: slice, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep" },
+          json: { urls: slice, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName },
         });
         results = r.results;
       } catch (e) {
@@ -637,6 +656,17 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
           )}
           <label className="mt-2 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={dupSkip} onChange={(e) => setDupSkip(e.target.checked)} disabled={locked} /> 跳过同一相册内的重复文件(按内容哈希)
+          </label>
+          <label className="mt-1.5 flex items-start gap-2 text-sm">
+            <input className="mt-1" type="checkbox" checked={keepName} onChange={(e) => setKeepName(e.target.checked)} disabled={locked} />
+            <span>
+              保留原文件名,不自动重命名
+              <span className="muted block text-xs">
+                {keepName
+                  ? "同一位置已有同名文件时,该文件会提示冲突而不上传(不会覆盖、也不会加随机后缀);仅替换文件系统不允许的字符。"
+                  : "默认:同名文件已存在时自动加随机后缀,两份都保留。"}
+              </span>
+            </span>
           </label>
 
           {mode === "archive" ? (

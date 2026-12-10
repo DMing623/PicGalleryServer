@@ -156,6 +156,7 @@ async function runExtract(id: string): Promise<void> {
     const storage = typeof p.storage === "string" ? p.storage : "local";
     const autoSub = p.autoSub === true;
     const dupMode = p.duplicate === "keep" ? "keep" : "skip";
+    const keepName = p.keepName === true;
     const albumsBefore = tree0.rows.length;
     let baseTarget: IngestTarget;
     try {
@@ -215,7 +216,7 @@ async function runExtract(id: string): Promise<void> {
           },
         });
         const target = await targetFor(item.dirs);
-        const r = await ingestOne({ name: item.name, mime: detectKind(item.name)?.mime ?? "application/octet-stream", tmp, size: item.size, hash: hash.digest("hex"), truncated: false }, target, { user, duplicate: dupMode });
+        const r = await ingestOne({ name: item.name, mime: detectKind(item.name)?.mime ?? "application/octet-stream", tmp, size: item.size, hash: hash.digest("hex"), truncated: false }, target, { user, duplicate: dupMode, keepName });
         if (r.status === "created") stats.created!++;
         else if (r.status === "duplicate") stats.duplicate!++;
         else note(rel, r.error ?? "入库失败");

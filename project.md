@@ -463,7 +463,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
-  - `ingestOne(file, target, {user,note,duplicate})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名 → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
+  - `ingestOne(file, target, {user,note,duplicate,keepName?})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名(默认同名自动加 `-4位随机` 后缀;`keepName=true` 即上传 UI「保留原文件名」时**绝不改名**,同名已存在 → 该文件返回 409 冲突错误,不覆盖) → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
     - **入库串行化(v1.3.5)**:外层包 `withHashLock(hash:albumId, ...)`,同一 `(hash, 相册)` 的入库互斥,消除"先查后插"的并发竞态(20 路并发同一文件曾入库 2 条)。未加数据库唯一约束,因为 `album_id` 可为 NULL 且历史数据可能已有重复。
   - `collectFiles / copyToTmp`:服务器路径导入使用。
 - `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 S3 远程文件**(无本地副本的 S3 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出有效像素上限(`limits.ts#pixelCapMp`:流式安全图取 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)`,其余取 `MEDIA_MAX_INPUT_MP`;**手动重试的任务 `isForced(id)` 放宽到 20000 / 5000MP**)或有效内存上限(`hardLimitMB`:自动 = `MEDIA_MAX_EST_MB`,手动重试 = 物理内存上限)时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
@@ -585,6 +585,8 @@ POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:i
   (wait=1 时用 idleIds 只等本次上传的文件处理完)
 后台: probeMedia(id) 轻量探测 → Scheduler 准入 → processMedia(id) → status=ready
 ```
+**保留原文件名**:上传对话框的复选框「保留原文件名,不自动重命名」(三种上传方式共用,偏好存 localStorage `pgs-upload-keepname`)对应 `keepName` 参数:勾选后文件名只做文件系统安全清洗(`safeName`),同位置已有同名文件时该文件失败并提示冲突,而不是加随机后缀。
+
 上传的文件落在哪:响应 `target` 明确给出相册与存储;前端上传对话框在选择相册时显示"将保存到"的路径,每轮结束后在弹窗顶部以横幅提示"成功 N 个 / 已存在 M 个 / 失败 K 个"并提供跳转(不再追加在历史列表底部)。有失败项时自动清除已成功项、仅保留失败项,第二轮起按钮改为「继续上传」;直链上传(`/media/upload-url`)前端按每批 5 条逐批请求以展示进度,规则相同。未选择相册 → "未归类(收件箱)",登录用户在「全部」与「相册 → 未归类」中可见。全部文件失败时响应为 `ok:false` + HTTP 422。
 
 ### 7.2 派生图(`media/derive.ts#processMedia`)
@@ -759,13 +761,13 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据;**手动重试:放宽像素 / 内存上限并独占处理一次**(`limits.ts#markForce`),因 `[LIMIT]` 超限失败的大图可借此恢复 |
 | POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending`;响应 `{queued, limited, interrupted}`,后两者是其中因 `[LIMIT]` / `[INTERRUPTED]` 失败、本次按放宽上限强制重试的文件数 |
 | POST `/system/regenerate-derived` | media.edit | — | 把全部 `status=ready` 的记录重新入队,重新生成派生图与元数据(不改状态,生成完成前仍显示旧图);大库会长时间占满队列,慎用(CLI:`pgs regenerate-derived`) |
-| POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(`local` 或 `s3`)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
+| POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(`local` 或 `s3`)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`keepName`(`1`=保留原文件名,不自动重命名,同名冲突按失败项返回)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
 | POST `/media/upload/init` | upload | `{filename, size(字节), mime?}` | **分片上传 · 声明**(见 §6.8 `chunks.ts`):返回 `{uploadId, chunkSize, total, size}`;`size` 超过 `MAX_UPLOAD_MB` → 413,`UPLOAD_CHUNK_MB=0` → 400 `chunk_disabled`,磁盘不足 507 |
 | GET `/media/upload/:uploadId` | upload | — | 已收到的分片 `{uploadId, filename, size, chunkSize, total, received[]}`(断点续传);会话不存在/不属于自己 → 404 |
 | PUT `/media/upload/:uploadId/chunk` | upload | query `index`(0..total-1);body = 原始二进制(`application/octet-stream`) | 上传一个分片,大小必须等于应有大小(否则 400 `chunk_size_mismatch`);同序号重传幂等,可乱序、可并行 |
-| POST `/media/upload/:uploadId/complete` | upload | 参数同 `POST /media/upload`(query 或 JSON body:`album`、`dir`、`storage`、`duplicate`、`note`、`wait`) | 合并全部分片并入库;响应格式与 `POST /media/upload` 完全一致;缺片 → 409 `chunks_missing`;成功后会话目录即被清理 |
+| POST `/media/upload/:uploadId/complete` | upload | 参数同 `POST /media/upload`(query 或 JSON body:`album`、`dir`、`storage`、`duplicate`、`keepName`、`note`、`wait`) | 合并全部分片并入库;响应格式与 `POST /media/upload` 完全一致;缺片 → 409 `chunks_missing`;成功后会话目录即被清理 |
 | DELETE `/media/upload/:uploadId` | upload | — | 放弃分片上传并清理已收分片 |
-| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, note?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` |
+| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, keepName?, note?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` |
 | POST `/media/exists` | upload | `{hashes[]}`(≤5000) | 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传) |
 | POST `/media/import` | album.mount | `{paths[]\|path, album\|dir\|storage, recursive?=true, concurrency?, duplicate?, note?}` | 把**服务器本地**文件/目录**复制**导入目标;返回统计与前 200 条失败项 |
 | GET `/media-timeline` | public | — | 按月统计 `{months:[{m:"YYYY-MM",n}]}` |
@@ -879,10 +881,10 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| POST `/jobs/archive/init` | upload | `{filename(.zip), size, lastModified?, album?, storage?, autoSub?, duplicate?}` | 创建或续传压缩包上传:返回 `{jobId, chunkSize, total, size, received[], resumed}`;目标只读/不可见 → 403/404,`autoSub` 需 `album.manage` |
+| POST `/jobs/archive/init` | upload | `{filename(.zip), size, lastModified?, album?, storage?, autoSub?, duplicate?, keepName?}` | 创建或续传压缩包上传:返回 `{jobId, chunkSize, total, size, received[], resumed}`;目标只读/不可见 → 403/404,`autoSub` 需 `album.manage` |
 | GET `/jobs/archive/:id` | upload | — | 已收分片(断点续传) |
 | PUT `/jobs/archive/:id/chunk` | upload | query `index`;body 原始二进制 | 上传一个分片(并行/乱序/幂等,长度须等于应有大小) |
-| POST `/jobs/archive/:id/complete` | upload | `{password?, album?, autoSub?, duplicate?}` | 分片齐全后入队解压;缺片 409 `chunks_missing` |
+| POST `/jobs/archive/:id/complete` | upload | `{password?, album?, autoSub?, duplicate?, keepName?}` | 分片齐全后入队解压;缺片 409 `chunks_missing` |
 | GET `/jobs` | user | — | 我的进行中任务 + 最近 5 分钟内结束的任务(全局托盘用) |
 | GET `/jobs/:id` | user | — | 任务详情与实时进度(所有者或管理员) |
 | POST `/jobs/:id/background` | user | — | 标记「后台执行」 |
@@ -1020,7 +1022,7 @@ node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage l
 node cli/pgs.mjs album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
 node cli/pgs.mjs album set <code> [--name] [--public|--private] [--cascade] [--readonly|--no-readonly] [--parent 代码|root]
 node cli/pgs.mjs album rm <code> [--delete-media] [--purge]      |  album scan <code> [--wait]
-node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
+node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
 node cli/pgs.mjs import <服务器路径...> [--album|--dir|--storage] [-c 并发]
 node cli/pgs.mjs media list [--all] [--cursor C] [--json] | get <id> [--links] | note | rm | move | reprocess
 node cli/pgs.mjs blocklist list | restore <id> | purge <id>
