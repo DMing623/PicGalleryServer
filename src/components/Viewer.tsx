@@ -10,6 +10,7 @@ import { useDialog } from "./DialogProvider";
 import FileKeyPanel from "./FileKeyPanel";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
+import { NoteCard, NoteModal } from "./NotePanel";
 import OriginalView from "./OriginalView";
 import { useHd } from "./useHd";
 import VideoFrameCapture from "./VideoFrameCapture";
@@ -142,7 +143,14 @@ export default function Viewer({
   const d = rawD && rawD.id === cur.id ? rawD : null;
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState(false);
-  const [editing, setEditing] = useState(false);
+  /** 备注:独立卡片 + 弹窗(NotePanel.tsx)。note = 编辑草稿;已保存的值取 d.note */
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteEdit, setNoteEdit] = useState(false);
+  const [noteErr, setNoteErr] = useState("");
+  const [noteConfirming, setNoteConfirming] = useState(false);
+  const noteOpenRef = useRef(false);
+  /** 弹窗是直接以编辑状态打开的(「添加备注」):取消编辑时直接关闭弹窗 */
+  const noteDirect = useRef(false);
   const [note, setNote] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -158,6 +166,9 @@ export default function Viewer({
   useEffect(() => {
     curIdRef.current = cur.id;
   }, [cur.id]);
+  useEffect(() => {
+    noteOpenRef.current = noteOpen;
+  }, [noteOpen]);
   const hd = useHd(items, index);
   /** 视频截图已保存:关闭查看器时通知图库刷新(查看器打开期间刷新会重置列表并关掉查看器) */
   const frameSaved = useRef(false);
@@ -203,7 +214,9 @@ export default function Viewer({
     const cached = detailCache.current.get(cur.id);
     setD(cached ?? null);
     if (cached) setNote(cached.note);
-    setEditing(false);
+    setNoteOpen(false);
+    setNoteEdit(false);
+    setNoteErr("");
     setRenaming(false);
     setRenameErr("");
     setRetentionMsg("");
@@ -238,6 +251,7 @@ export default function Viewer({
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (noteOpenRef.current) return; // 备注弹窗打开时,Esc / 方向键由弹窗自己处理
       const t = (e.target as HTMLElement)?.tagName;
       if (t === "TEXTAREA" || t === "INPUT" || t === "SELECT") return;
       if (e.key === "Escape") {
@@ -277,13 +291,15 @@ export default function Viewer({
     const text = note;
     const before = d;
     if (text === before.note) {
-      setEditing(false);
+      setNoteEdit(false);
       return;
     }
     const optimistic: Detail = { ...before, note: text };
     detailCache.current.set(id, optimistic);
     setD(optimistic);
-    setEditing(false);
+    setNoteEdit(false);
+    noteDirect.current = false;
+    setNoteErr("");
     setErr("");
     onNoteChanged?.(id, text.length > 0);
     try {
@@ -295,13 +311,56 @@ export default function Viewer({
       onNoteChanged?.(id, before.note.length > 0);
       setD((prev) => (prev && prev.id === id ? before : prev));
       if (curIdRef.current === id) {
+        // 失败:草稿放回编辑框并重新打开弹窗,内容不丢
         setNote(text);
-        setEditing(true);
-        setErr(`备注保存失败:${(e as Error).message}`);
+        setNoteOpen(true);
+        setNoteEdit(true);
+        setNoteErr(`备注保存失败:${(e as Error).message}`);
       } else {
         void dlg.alert(`「${before.filename}」的备注保存失败:${(e as Error).message}`, "备注保存失败");
       }
     }
+  }
+
+  /** 打开备注弹窗(edit=true 直接进入编辑) */
+  function openNote(edit: boolean) {
+    if (!d) return;
+    setNote(d.note ?? "");
+    setNoteErr("");
+    noteDirect.current = edit && !!d.canEdit;
+    setNoteEdit(edit && !!d.canEdit);
+    setNoteOpen(true);
+  }
+
+  /** 有未保存的修改时先确认,避免误触蒙版 / Esc 丢掉长备注草稿 */
+  async function confirmDiscard(): Promise<boolean> {
+    if (!noteEdit || note === (d?.note ?? "")) return true;
+    setNoteConfirming(true);
+    try {
+      return await dlg.confirm({ title: "放弃未保存的修改?", message: "备注里有尚未保存的修改,放弃后将无法找回。", confirmText: "放弃修改", cancelText: "继续编辑", danger: true });
+    } finally {
+      // 延后一拍再恢复弹窗快捷键,避免关闭确认框的那次 Esc 同时作用到弹窗
+      setTimeout(() => setNoteConfirming(false), 0);
+    }
+  }
+
+  async function closeNote() {
+    if (!(await confirmDiscard())) return;
+    setNoteOpen(false);
+    setNoteEdit(false);
+    setNoteErr("");
+    setNote(d?.note ?? "");
+  }
+
+  async function cancelNoteEdit() {
+    if (!(await confirmDiscard())) return;
+    setNote(d?.note ?? "");
+    setNoteErr("");
+    if (noteDirect.current) {
+      setNoteOpen(false);
+      setNoteEdit(false);
+      noteDirect.current = false;
+    } else setNoteEdit(false);
   }
 
   const shownName = d?.filename ?? cur.filename;
@@ -598,22 +657,6 @@ export default function Viewer({
                     )}
                     {renameErr && <span className="mt-0.5 block text-xs text-red-600">{renameErr}</span>}
                   </InfoRow>
-                  <InfoRow label="备注">
-                    {editing ? (
-                      <div className="space-y-2">
-                        <textarea className="field min-h-24" value={note} onChange={(e) => setNote(e.target.value)} maxLength={5000} placeholder="仅用于展示,不会写入原文件" autoFocus />
-                        <div className="flex gap-2">
-                          <button className="btn btn-primary !py-1 text-xs" disabled={busy} onClick={saveNote}>保存</button>
-                          <button className="btn !py-1 text-xs" onClick={() => { setEditing(false); setNote(d?.note ?? ""); }}>取消</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-start gap-2">
-                        <span className={`min-w-0 flex-1 whitespace-pre-wrap ${d?.note ? "" : "muted"}`}>{d ? d.note || "暂无备注" : "…"}</span>
-                        {d?.canEdit && <button className="btn !px-2 !py-0.5 text-xs" onClick={() => setEditing(true)}>✎ 编辑</button>}
-                      </div>
-                    )}
-                  </InfoRow>
                   <InfoRow label="分辨率">{resolution}</InfoRow>
                   <InfoRow label="所属相册">{d ? (d.breadcrumbs.length ? d.breadcrumbs.map((b) => b.name).join(" / ") : "未归类") : "…"}</InfoRow>
                   <InfoRow label="图片 ID">
@@ -630,6 +673,9 @@ export default function Viewer({
                   {d?.storageKey && <InfoRow label="存储位置"><span className="muted break-all text-[11px]">[{d.storage}] {d.storageKey}</span></InfoRow>}
                 </dl>
               </section>
+
+              {/* 备注:独立成项(不放进基本信息表格,长备注在手机上不会把表格撑乱);复制 + 弹窗浏览/编辑 */}
+              {(d?.canEdit || !d || !!d.note) && <NoteCard note={d?.note ?? ""} canEdit={!!d?.canEdit} loading={!d} onOpen={openNote} />}
 
               {/* 自动检测的元数据:有什么显示什么 */}
               {d && <MetaPanel meta={d.meta} kind={d.kind} />}
@@ -706,6 +752,27 @@ export default function Viewer({
           </aside>
         )}
       </div>
+      {noteOpen && d && (
+        <NoteModal
+          fileName={shownName}
+          saved={d.note ?? ""}
+          draft={note}
+          editing={noteEdit}
+          canEdit={!!d.canEdit}
+          error={noteErr}
+          suspendKeys={noteConfirming}
+          onDraft={setNote}
+          onEdit={() => {
+            setNote(d.note ?? "");
+            setNoteErr("");
+            noteDirect.current = false;
+            setNoteEdit(true);
+          }}
+          onCancelEdit={() => void cancelNoteEdit()}
+          onSave={() => void saveNote()}
+          onClose={() => void closeNote()}
+        />
+      )}
     </div>
   );
 }

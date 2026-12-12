@@ -268,7 +268,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ ViewBall.tsx                图库首页右下角「视图球」(复用 `.selball` 样式与位置):分裂出 上传时间 / 相册 / 收藏夹 三个球;只切换展示批次,没有多选/移动/删除;Portal 到 body
        ├─ TimelinePicker.tsx          「上传时间」日历弹窗:月历每天显示当日上传数(`GET /media-days`),点两下选区间,今天/近 7 天/近 30 天/本月/全部时间快捷项;按站点时区以天为最小单位
        ├─ Favorites.tsx               收藏相关 UI:`FavHeart`(瓦片/查看器「♥」)、`Sheet`(居中毛玻璃弹窗外壳,z=250,低于 `DialogProvider` 的 300)、`FavPickerHost`(Shell 挂一次,响应 `pgs:favpick` 弹出归类面板,多选分类立即保存)、`NewFolderRow`、`FolderManager`(新建/重命名/删除分类)
-       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注编辑、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
+       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注(独立卡片 + 弹窗浏览/编辑,见 NotePanel.tsx)、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
+       ├─ NotePanel.tsx               详情页「备注」独立项:`NoteCard`(详情面板里的独立卡片:字数 / 复制 / 浏览·编辑 + 最多 4 行预览,不再是基本信息表格的一行)、`NoteModal`(Portal 到 body 的居中毛玻璃弹窗,背后整屏 `backdrop-blur` 遮罩;浏览 / 编辑 / 复制,Esc 与 Ctrl/⌘+Enter 走 window 捕获阶段)、`NoteCopyButton`(Clipboard API + execCommand 回退);受控组件,草稿 / 保存 / 放弃确认在 Viewer.tsx
        ├─ ZoomStage.tsx               缩放舞台(从 Viewer 抽出):滚轮/双击/拖动/双指缩放/滑动切换;支持 `overlay`(随图缩放的覆盖层)、`onViewChange`(视图回调)、`maxPixelRatio`(超大图放大上限)、`lockNat`、`crisp`
        ├─ OriginalView.tsx            原图原画查看(仅 admin 入口):读取 original-info → direct 整图加载 / tiles 按视野 + 缩放层级只请求需要的方块(低层级底图 → 逐级细化,旧层级垫底,视野外卸载)
        ├─ VideoFrameCapture.tsx       视频查看器顶栏「截图」按钮 + 抽帧中蒙版(可取消并清残留)+ 抽帧成功后的相册选择(复用 AlbumPickerDialog);读取 `<video>.currentTime` 并在抽帧期间暂停播放
@@ -1133,6 +1134,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改 HD 宽度档位 / 令牌 / 流程 | `server/hd/service.ts`(`hdWidths`、`convert`、`serveHd`);前端 `components/useHd.ts` |
 | 改原图原画预览(权限 / direct 阈值 / 切片格式与大小 / 缓存容量 / 前端层级选择与手势) | 权限 `lib/perms.ts` 的 `original.view`(adminOnly);服务端 `server/hd/original.ts`(模式判定 `prepare`、`buildPyramid`、`serveOriginalTile`)、`server/hd/origcache.ts`(容量/TTL/失效)、路由 `server/api/hd.ts`;前端 `components/OriginalView.tsx`(`visibleTiles` 层级与方块计算)、`components/ZoomStage.tsx`(缩放上限 `maxPixelRatio`)、入口按钮在 `components/Viewer.tsx`(`rawMode`);测试 `scripts/test-hd.mjs` 第 10 节 |
 | 改详情页滚动性能(上下滑动卡顿) | `app/globals.css` 的 `.viewer-panel / .viewer-scroll`(不透明背景、`contain`、独立滚动层)、`components/Viewer.tsx` 的 `<aside>`;元数据分组用 `.cv-item`(`content-visibility`);查看器顶栏按钮与缩放按钮不要再加 `backdrop-blur` |
+| 改详情页备注的展示 / 复制 / 弹窗浏览与编辑 | 展示与弹窗 `components/NotePanel.tsx`(`NoteCard` 预览行数 `line-clamp-4`、`NoteModal` 遮罩模糊 `backdrop-blur-xl`、`NOTE_MAX`=5000 与服务端 `media/service.ts#updateMedia` 上限一致);状态与保存在 `components/Viewer.tsx`(`noteOpen/noteEdit/note` 草稿、`openNote`、`closeNote`/`cancelNoteEdit` 的未保存确认、`saveNote`);Viewer 的全局 Esc / 方向键在 `noteOpenRef` 为真时让位给弹窗 |
 | 改备注/重命名保存后的列表同步(静默刷新) | `components/Viewer.tsx#saveNote`(乐观更新 + 后台 PATCH + 失败回滚)、`Viewer` 的 `onNoteChanged` → `components/Gallery.tsx`(就地改 `hasNote`);外部变更事件 `pgs:changed` 在 Gallery 里走 `silentRefresh`(不清空列表) |
 | 改 HD 限流 / 封禁规则 | `config.hd.rate`、`server/hd/guard.ts`;安全日志在 `DATA_DIR/logs/security.log` |
 | 改 HD 缓存策略 | `server/hd/cache.ts`(基图 + 游客水印成品缓存,版本号在 `service.ts#versionOf`);容量/TTL 用 `HD_CACHE_*` |
@@ -1165,7 +1167,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 高清图查看:`Viewer.tsx` 在 HD 就绪前只显示转圈加载态,不先渲染无水印预览图;HD 响应本身已在服务端合成水印(`x-pgs-wm: 1`),客户端在生成 Blob URL 后先完成 `img.decode()` 异步预解码再挂载舞台,缩放/平移手势期间直接更新 DOM `transform`(`translate3d + scale`)避免逐帧触发 React 重渲染。
 - **原图原画(仅 admin)**:`Viewer` 顶栏对 `can("original.view")` 的用户显示「原 / HD」切换按钮(只是体验层;授权在服务端三个 `original-*` 路由)。切换图片自动回到 HD,避免连续翻页时批量拉原图。`ZoomStage` 已从 `Viewer.tsx` 抽成独立组件,供 HD 与原图两种模式复用。
 - **详情页滚动性能**:详情面板(`.viewer-panel`)盖在会缩放的大图 / `<video>` 之上,**不能用 `backdrop-filter`**(每帧重取背景模糊是手机上下滑动卡顿的主因),使用不透明背景 + `contain` + 独立滚动容器(`.viewer-scroll`),元数据分组用 `.cv-item`;查看器顶栏圆形按钮、缩放按钮同样不加 `backdrop-blur`;根容器背景不透明,浏览器可以剔除其后被完全遮挡的图库。
-- **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻收起编辑框,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
+- **备注(独立项)**:详情面板里备注不再是「基本信息」表格的一行,而是单独的卡片(标题行:字数 / 「⧉ 复制」/「⤢ 浏览 / 编辑」;正文最多 4 行预览,点击或「展开全文」打开弹窗;无备注且可编辑时显示「＋ 添加备注」,无备注的只读用户不显示该卡片)。弹窗 `NoteModal` Portal 到 `document.body`(z-200,低于 `DialogProvider` 的 300),背后整屏压暗 + 高斯模糊;浏览态可复制 / 切到编辑,编辑态有字数计数(≤5000)、Ctrl/⌘+Enter 保存、Esc 取消;编辑中有未保存修改时关闭 / 取消 / 点蒙版都会先弹「放弃未保存的修改?」确认。
+- **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻切回浏览态,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。
 - 启动页每个标签页会话只显示一次(`sessionStorage["pgs-splash"]`),支持点击「跳过」或按 `Esc`/`Space` 立即关闭;内置模式针对可替换 `title`/`subtitle` 自动计算视觉宽度权重并做逐字 3D 快门翻转揭示、12 层纵深挤出与镜面反射;`url` 模式按扩展名选择 `<img>`/`<video>`/`<iframe sandbox="allow-scripts">`。
