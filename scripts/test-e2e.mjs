@@ -1731,6 +1731,29 @@ async function sUrlUpload() {
   ok(r.status >= 400 && r.status < 500, "空列表被拒绝", String(r.status));
   r = await st.vwr.post("/media/upload-url", { urls: ["example.com/a.jpg"] });
   eq(r.status, 403, "viewer 直链上传 → 403");
+  // 后台静默下载(POST /jobs/fetch):校验 + 任务生命周期(不依赖外网:SSRF 链接 → 任务完成且逐条失败)
+  r = await st.vwr.post("/jobs/fetch", { urls: ["example.com/a.jpg"] });
+  eq(r.status, 403, "viewer 提交后台直链下载 → 403");
+  r = await admin.post("/jobs/fetch", { urls: [] });
+  ok(r.status >= 400 && r.status < 500, "后台直链下载:空列表被拒绝", String(r.status));
+  r = await admin.post("/jobs/fetch", { urls: Array.from({ length: 201 }, (_, i) => `example.com/${i}.jpg`) });
+  ok(r.status >= 400 && r.status < 500, "后台直链下载:超过 200 条被拒绝", String(r.status));
+  r = await admin.post("/jobs/fetch", { urls: ["http://127.0.0.1/a.jpg", "http://10.0.0.1/b.jpg"], album: st.A.code });
+  ok(r.status === 200 && r.data?.kind === "fetch" && r.data?.progress?.totalFiles === 2, "后台直链下载:创建任务", `${r.status} ${JSON.stringify(r.data || r.err)?.slice(0, 200)}`);
+  if (r.data?.id) {
+    let job = r.data;
+    for (let i = 0; i < 40 && (job.status === "queued" || job.status === "running"); i++) {
+      await new Promise((res) => setTimeout(res, 300));
+      job = (await admin.get(`/jobs/${r.data.id}`)).data ?? job;
+    }
+    ok(job.status === "done" && job.stats?.failed === 2 && job.stats?.errors?.length === 2, "后台直链下载:SSRF 链接逐条失败且任务正常结束", JSON.stringify(job.stats)?.slice(0, 200));
+    const ban = (await admin.get("/banners")).data?.items ?? [];
+    const b = ban.find((x) => x.jobId === job.id || String(x.title).includes("直链下载"));
+    ok(!!b, "后台直链下载:完成后产生全局横幅");
+    if (b) await admin.post(`/banners/${b.id}/ack`, {});
+    r = await admin.del(`/jobs/${job.id}`);
+    eq(r.status, 200, "后台直链下载:清除已结束任务记录");
+  }
   if (OFFLINE) return skip("真实直链下载", "OFFLINE=1");
   const nasa = manifest.nasa.find((x) => x.kind === "image" && x.size < 400_000);
   if (!nasa) return skip("真实直链下载", "没有小的 NASA 素材");

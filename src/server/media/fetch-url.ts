@@ -221,12 +221,26 @@ async function openResponse(startUrl: string, signal: AbortSignal): Promise<{ re
 }
 
 /** 下载远端文件到临时目录,返回与 multipart 上传一致的结构 */
-export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
+export interface DownloadOptions {
+  /** 外部中止信号(后台任务被取消时使用):连接阶段与下载阶段都会响应 */
+  signal?: AbortSignal;
+  /** 下载进度回调:已下载字节、远端声明的总字节(未知为 0) */
+  onProgress?: (done: number, total: number) => void;
+}
+
+export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}): Promise<UploadedTmp> {
   const ctrl = new AbortController();
+  const onExternalAbort = () => ctrl.abort();
+  if (opts.signal?.aborted) throw E.badRequest("已取消");
+  opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   let opened: { res: IncomingMessage; url: string };
   try {
     opened = await openResponse(normalizeUrl(rawUrl), ctrl.signal);
+  } catch (e) {
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+    if (opts.signal?.aborted) throw E.badRequest("已取消");
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -293,17 +307,24 @@ export async function downloadToTmp(rawUrl: string): Promise<UploadedTmp> {
         }
       }
       hash.update(chunk);
+      opts.onProgress?.(size, Number.isFinite(declared) && declared > 0 ? declared : 0);
       cb(null, chunk);
     },
   });
 
+  const onAbort = () => res.destroy(new Error("已取消"));
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     await pipeline(res, counter, createWriteStream(tmp));
   } catch (e) {
     await fs.unlink(tmp).catch(() => undefined);
+    if (opts.signal?.aborted) throw E.badRequest("已取消");
     if (truncated) throw E.payloadTooLarge("远端文件超过 MAX_UPLOAD_MB 限制");
     if (notMedia) throw E.badRequest(`不是受支持的图片/视频(远端类型 ${ctype || "未知"},文件头无法识别)`);
     throw E.badRequest(`下载中断:${(e as Error).message}`);
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    opts.signal?.removeEventListener("abort", onExternalAbort);
   }
   if (size === 0) {
     await fs.unlink(tmp).catch(() => undefined);

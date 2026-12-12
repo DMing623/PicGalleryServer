@@ -98,7 +98,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
-| `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
+| `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack / fetch 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
 | `__pgsDb` / `__pgsPool` / `__pgsSqlite` | `db/index.ts`、`db/bootstrap.ts` | drizzle 实例、pg 连接池、SQLite 句柄 | — |
@@ -191,6 +191,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ archive/                    压缩包上传解压与打包分享(§6.16):
    │   │   ├─ jobs.ts                 任务表读写、进程内实时进度 `__pgsJobs`、串行泳道 inLane、密码加密保存 sealSecret、全局横幅 addBanner、任务日志 logs/jobs.log、jobDto
    │   │   ├─ session.ts              压缩包分片上传会话:initArchive(指纹续传)/saveArchiveChunk/completeArchive/cancelUpload/sweepStaleUploads
+   │   │   ├─ fetch.ts                直链后台下载(kind=fetch):createFetchJob(校验目标/上限/登记任务)/scheduleFetch/runFetch(泳道 fetch,任务内 2 路并发 downloadToTmp → ingestOne,进度/取消/横幅)/retryFetch(只重试失败链接)
    │   │   ├─ extract.ts              解压入库:zip.js 读目录 → 流式解到 tmp(边写边算 SHA-256)→ ingestOne;自动建子相册(受管/挂载)
    │   │   ├─ pack.ts                 打包分享:planPack(相册层级命名)/createPack/runPack/setShareExpiry/expireShare/deletePack/findShareByToken
    │   │   ├─ zipwrite.ts             自写 stored ZIP 写入器(单遍写、回填 CRC、自动 Zip64、可选 WinZip AES-256)
@@ -276,11 +277,11 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框)
+       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
-       ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘,任务完成后静默刷新相册;托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
+       ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用
@@ -406,7 +407,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_notice_reads**(通知已读):`user_id` + `notice_id` 复合主键 `read_at`;索引 `user_id`。存在即已读,「一键已读」= 批量插入缺失行。游客没有账户,服务端对游客不下发站点通知(`GET /notices` 返回空列表,前端也没有 localStorage 已读逻辑)。未读数用 `NOT EXISTS` 统计(不受孤儿已读行影响),`POST /notices/:id/read` 对不存在的通知返回 404。
 
-**pgs_jobs**(后台任务,`kind=extract|pack`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
+**pgs_jobs**(后台任务,`kind=extract|pack|fetch`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
 
 **pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
 
@@ -707,6 +708,16 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 中途离开:残留保留 24 小时,同一压缩包再次 init 续传剩余分片,否则清扫器清除
 ```
 
+### 7.7.1 直链后台下载(「后台静默下载」)
+```
+前端 UploadDialog「直链上传」勾选「后台静默下载」(偏好 localStorage `pgs-upload-bgfetch`)→ POST /jobs/fetch {urls[≤200], album|storage, duplicate, keepName}
+  createFetchJob:校验目标(相册可见/非只读)与每人进行中 ≤10 个 → 任务 queued(链接、目标、去重/改名策略存 params;title = 单链接取文件名,多链接「N 个直链文件」)
+  泳道 fetch(一次一个任务,任务内 2 路并发):downloadToTmp(signal, onProgress)(SSRF/重定向/体积/嗅探规则与前台直链上传完全一致)→ ingestOne
+  进度:doneFiles/totalFiles + stats.curPct(正在下载各文件完成度之和)合成总进度,stage = 「文件名 · 34%」;托盘每 2 秒轮询,每完成一个文件静默刷新图库
+  完成:横幅(成功/部分失败,失败链接与原因列在正文,最多 5 条)+ pgs:changed/pgs:albums 静默刷新;取消 = DELETE /jobs/:id(中止下载、已入库保留);重启 → recoverJobs 重新入队(强制 duplicate=skip,幂等)
+  POST /jobs/:id/retry:只重下 stats.errors 里的失败链接
+```
+
 ### 7.8 打包分享
 ```
 POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack → 任务 queued → 泳道 pack → zipwrite → shares/<id>.zip
@@ -896,6 +907,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
+| POST `/jobs/fetch` | upload | `{urls[]\|url, album?, dir?, storage?, duplicate?, keepName?, note?(需 media.edit)}` | 创建**直链后台下载**任务(单任务 ≤200 条、每人进行中 ≤10 个),立即返回任务 DTO(`kind:"fetch"`);下载入库在后台泳道进行,流程见 §7.7.1 |
 | POST `/jobs/archive/init` | upload | `{filename(.zip), size, lastModified?, album?, storage?, autoSub?, duplicate?, keepName?}` | 创建或续传压缩包上传:返回 `{jobId, chunkSize, total, size, received[], resumed}`;目标只读/不可见 → 403/404,`autoSub` 需 `album.manage` |
 | GET `/jobs/archive/:id` | upload | — | 已收分片(断点续传) |
 | PUT `/jobs/archive/:id/chunk` | upload | query `index`;body 原始二进制 | 上传一个分片(并行/乱序/幂等,长度须等于应有大小) |
@@ -903,8 +915,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/jobs` | user | — | 我的进行中任务 + 最近 5 分钟内结束的任务(全局托盘用) |
 | GET `/jobs/:id` | user | — | 任务详情与实时进度(所有者或管理员) |
 | POST `/jobs/:id/background` | user | — | 标记「后台执行」 |
-| POST `/jobs/:id/retry` | user | — | 重试解压(压缩包仍保留时) |
-| DELETE `/jobs/:id` | user | — | 取消上传 / 中止解压 / 删除记录与残留 / 删除打包 |
+| POST `/jobs/:id/retry` | user | — | 重试解压(压缩包仍保留时);`fetch` 任务只重试失败的链接 |
+| DELETE `/jobs/:id` | user | — | 取消上传 / 中止解压或直链下载 / 删除记录与残留 / 删除打包 |
 | POST `/jobs/pack` | share | `{ids[]\|album, includeSub?, password?, expireHours?(缺省 24;null=永久)}` | 创建打包任务 |
 | GET `/shares` | share | `all=0`(管理员默认看全部) | 分享列表(含实时进度、来源详情、直链) |
 | PATCH `/shares/:id` | share | `{expireHours}` | 修改有效期(从现在起算;null=永久) |
@@ -1114,7 +1126,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 加通知 / 改通知面板 | 数据 `server/notices.ts`、接口 `server/api/notices.ts`、面板 `components/NoticeBell.tsx`(必须 Portal)、发布页 `components/settings/NoticeTab.tsx` |
 | 改 Markdown 渲染 | `lib/markdown.ts`(零依赖,先转义再替换,链接走协议白名单) |
 | 改时区默认值 / 选择 | 默认值 `TZ` → `config.defaultTimezone`;设置页写入 `SiteSettings.timezone`;`components/settings/SystemTab.tsx` |
-| 改直链上传 | `server/media/fetch-url.ts`(SSRF/重定向/体积);接口 `api/media.ts#/media/upload-url` |
+| 改直链上传 | `server/media/fetch-url.ts`(SSRF/重定向/体积;`downloadToTmp(url,{signal,onProgress})`);前台接口 `api/media.ts#/media/upload-url`;**后台静默下载** `server/archive/fetch.ts` + `api/jobs.ts#/jobs/fetch` + 前端 `UploadDialog.tsx#submitBackground` / `TaskCenter.tsx`(托盘、进度、取消、完成刷新) |
 | 改数据库驱动 | `src/db/index.ts`(驱动选择 + `rawQuery` + `nullSafeEq`)、`bootstrap.ts`(两套 DDL);SQL 里禁止 pg 专有语法 |
 | 改端口 / 管理员 / 并发 | `.env`,无需改代码 |
 | 改 HD 宽度档位 / 令牌 / 流程 | `server/hd/service.ts`(`hdWidths`、`convert`、`serveHd`);前端 `components/useHd.ts` |

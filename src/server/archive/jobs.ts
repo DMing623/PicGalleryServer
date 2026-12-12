@@ -10,11 +10,11 @@ import { config, dirs } from "../config";
 
 /**
  * 后台任务公共设施:任务表读写、进程内实时进度、串行泳道、密码加密保存、全局横幅、任务日志。
- * 任务种类:extract(压缩包上传 + 解压入库)、pack(相册/文件打包分享)。
+ * 任务种类:extract(压缩包上传 + 解压入库)、pack(相册/文件打包分享)、fetch(直链后台下载入库)。
  */
 
 export type JobRow = typeof jobs.$inferSelect;
-export type JobKind = "extract" | "pack";
+export type JobKind = "extract" | "pack" | "fetch";
 export type JobStatus = "uploading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
 
 export interface JobStats {
@@ -27,6 +27,8 @@ export interface JobStats {
   /** 压缩包是否仍保留在服务器(部分失败时保留 24 小时供重试) */
   archiveRetained?: boolean;
   errors?: Array<{ name: string; error: string }>;
+  /** fetch 任务:正在下载的各文件完成度之和(0..并发数),与 doneFiles 合成总进度 */
+  curPct?: number;
 }
 
 interface Live {

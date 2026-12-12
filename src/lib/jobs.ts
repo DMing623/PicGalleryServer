@@ -3,12 +3,12 @@
 
 export interface JobDto {
   id: string;
-  kind: "extract" | "pack";
+  kind: "extract" | "pack" | "fetch";
   status: "uploading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
   title: string;
   stage: string;
   progress: { doneFiles: number; totalFiles: number; doneBytes: number; totalBytes: number };
-  stats: { created?: number; duplicate?: number; skipped?: number; failed?: number; albums?: number; missing?: number; archiveRetained?: boolean; errors?: Array<{ name: string; error: string }> };
+  stats: { created?: number; duplicate?: number; skipped?: number; failed?: number; albums?: number; missing?: number; archiveRetained?: boolean; errors?: Array<{ name: string; error: string }>; curPct?: number };
   error: string | null;
   owner: { id: string; name: string };
   background: boolean;
@@ -35,6 +35,8 @@ export const jobActive = (j: Pick<JobDto, "status">) => j.status === "queued" ||
 /** 进度 0..1:有字节总量按字节,否则按文件数 */
 export function jobFraction(j: JobDto): number {
   const p = j.progress;
+  // 直链下载:总字节未知,按「已完成文件数 + 正在下载各文件的完成度」估算
+  if (j.kind === "fetch") return p.totalFiles > 0 ? Math.min(1, (p.doneFiles + (j.stats.curPct ?? 0)) / p.totalFiles) : j.status === "done" ? 1 : 0;
   if (p.totalBytes > 0) return Math.min(1, p.doneBytes / p.totalBytes);
   if (p.totalFiles > 0) return Math.min(1, p.doneFiles / p.totalFiles);
   return j.status === "done" ? 1 : 0;

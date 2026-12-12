@@ -34,6 +34,7 @@ export default function TaskCenter() {
   const [acking, setAcking] = useState(false);
   const handled = useRef<Set<string> | null>(null);
   const hadBanner = useRef(0);
+  const fetchDone = useRef<Map<string, number>>(new Map());
 
   const loadBanners = useCallback(async () => {
     try {
@@ -51,10 +52,17 @@ export default function TaskCenter() {
       // 首次加载:已结束的任务只记录不刷新;之后从「进行中」变成「完成」的解压任务 → 静默刷新
       if (!handled.current) handled.current = new Set(r.items.filter((j) => !jobActive(j)).map((j) => j.id));
       let refresh = false;
+      // 直链后台下载:每完成一个文件就静默刷新一次图库(不清空列表、不动滚动位置),新图片陆续出现
+      for (const j of r.items) {
+        if (j.kind !== "fetch" || !jobActive(j)) continue;
+        const prev = fetchDone.current.get(j.id);
+        fetchDone.current.set(j.id, j.progress.doneFiles);
+        if (prev !== undefined && j.progress.doneFiles > prev) refresh = true;
+      }
       for (const j of r.items) {
         if (!jobActive(j) && !handled.current.has(j.id)) {
           handled.current.add(j.id);
-          if (j.kind === "extract" && j.status === "done") refresh = true;
+          if ((j.kind === "extract" && j.status === "done") || (j.kind === "fetch" && j.status !== "failed")) refresh = true;
         }
       }
       if (refresh) {
@@ -115,12 +123,15 @@ export default function TaskCenter() {
   /** 托盘里点 ✕:先弹确认框;解压 = 中止并删除压缩包(已入库的文件保留),打包 = 中止并清除产物 */
   async function cancelJob(j: JobDto) {
     const extract = j.kind === "extract";
+    const fetching = j.kind === "fetch";
     const ok = await dlg.confirm({
-      title: extract ? "取消解压并删除压缩包?" : "取消打包?",
+      title: extract ? "取消解压并删除压缩包?" : fetching ? "取消后台下载?" : "取消打包?",
       message: extract
         ? `是否取消「${j.title}」的解压,并删除已上传的压缩包?\n已经解压入库的文件会保留,压缩包删除后无法继续解压或重试。`
-        : `是否取消「${j.title}」的打包并清除已生成的内容?`,
-      confirmText: extract ? "取消解压并删除压缩包" : "取消打包",
+        : fetching
+          ? `是否取消「${j.title}」的后台下载?\n已经下载入库的文件会保留,尚未完成的链接将被放弃。`
+          : `是否取消「${j.title}」的打包并清除已生成的内容?`,
+      confirmText: extract ? "取消解压并删除压缩包" : fetching ? "取消下载" : "取消打包",
       cancelText: "继续执行",
       danger: true,
     });
@@ -188,7 +199,7 @@ export default function TaskCenter() {
                 return (
                   <div key={j.id} className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? "📦 解压" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? "📦 解压" : j.kind === "fetch" ? "⬇️ 直链下载" : "🗜️ 打包"} · {j.title}</span>
                       <span className="muted text-xs">{j.status === "queued" ? "排队" : `${Math.round(f * 100)}%`}</span>
                       <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕
@@ -198,7 +209,9 @@ export default function TaskCenter() {
                       <div className="h-full rounded-full transition-all" style={{ width: `${Math.round(f * 100)}%`, background: "var(--accent)" }} />
                     </div>
                     <div className="muted truncate text-[11px]" title={j.stage}>
-                      {j.progress.doneFiles}/{j.progress.totalFiles} · {bytes(j.progress.doneBytes)}/{bytes(j.progress.totalBytes)} · {j.stage}
+                      {j.kind === "fetch"
+                        ? `${j.progress.doneFiles}/${j.progress.totalFiles} 个 · 已下载 ${bytes(j.progress.doneBytes)} · ${j.stage}`
+                        : `${j.progress.doneFiles}/${j.progress.totalFiles} · ${bytes(j.progress.doneBytes)}/${bytes(j.progress.totalBytes)} · ${j.stage}`}
                     </div>
                   </div>
                 );

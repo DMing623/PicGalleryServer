@@ -245,6 +245,8 @@ interface Banner {
 const URL_BATCH = 5;
 /** 单轮最多处理的链接数(与服务端单次请求 ≤50 条的约束一致,超出的留在文本框里下一轮继续) */
 const URL_ROUND_MAX = 50;
+/** 后台静默下载单个任务最多的链接数(与服务端 FETCH_MAX_URLS 一致) */
+const URL_BG_MAX = 200;
 
 /**
  * 历史列表自动跟随:上传期间把「第一个未完成的行」滚到列表顶部,
@@ -290,6 +292,25 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       /* 忽略 */
     }
   };
+  /** 直链「后台静默下载」:提交为后台任务(复用任务托盘),可立即关闭对话框;偏好存 localStorage */
+  const [bgFetch, setBgFetchState] = useState(false);
+  const [bgBusy, setBgBusy] = useState(false);
+  const [bgNotice, setBgNotice] = useState<{ id: number; ok: boolean; title: string; sub: string } | null>(null);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("pgs-upload-bgfetch") === "1") setBgFetchState(true);
+    } catch {
+      /* 隐私模式 */
+    }
+  }, []);
+  const setBgFetch = (v: boolean) => {
+    setBgFetchState(v);
+    try {
+      localStorage.setItem("pgs-upload-bgfetch", v ? "1" : "0");
+    } catch {
+      /* 忽略 */
+    }
+  };
   const [mode, setMode] = useState<"file" | "url" | "archive">("file");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [urlText, setUrlText] = useState("");
@@ -315,6 +336,13 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
       document.body.style.overflow = prev;
     };
   }, []);
+
+  // 后台任务提交成功的提示 8 秒后自动收起(失败提示保留到手动关闭)
+  useEffect(() => {
+    if (!bgNotice || !bgNotice.ok) return;
+    const t = setTimeout(() => setBgNotice((b) => (b && b.id === bgNotice.id ? null : b)), 8000);
+    return () => clearTimeout(t);
+  }, [bgNotice]);
 
   // 全部成功的横幅 10 秒后自动收起;有失败项的横幅保留到手动关闭或下一轮开始
   useEffect(() => {
@@ -465,7 +493,37 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     setBanner(null);
   }
 
+  /** 后台静默下载:一次提交为后台任务,服务器端逐条下载入库;本窗口随时可关,进度见任务托盘,完成后全局通知 + 图库静默刷新 */
+  async function submitBackground() {
+    if (!urls.length || bgBusy) return;
+    const list = urls.slice(0, URL_BG_MAX);
+    const rest = urls.slice(URL_BG_MAX);
+    setBgBusy(true);
+    setBanner(null);
+    try {
+      await api("/jobs/fetch", {
+        method: "POST",
+        json: { urls: list, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName },
+      });
+      setUrlText(rest.join("\n"));
+      setUrlJobs([]);
+      setUrlRound(0);
+      setBgNotice({
+        id: ++bannerSeq.current,
+        ok: true,
+        title: `已提交后台下载:${list.length} 条链接`,
+        sub: `目标「${targetName}」· 可直接关闭本窗口,进度见左下角「后台任务」,完成后会通知并自动刷新${rest.length ? `;另有 ${rest.length} 条超出单任务上限,留在框里可继续提交` : ""}`,
+      });
+      window.dispatchEvent(new Event("pgs:jobs"));
+    } catch (e) {
+      setBgNotice({ id: ++bannerSeq.current, ok: false, title: "提交后台下载失败", sub: (e as Error).message });
+    } finally {
+      setBgBusy(false);
+    }
+  }
+
   async function startUrls() {
+    if (bgFetch) return submitBackground();
     if (!urls.length) return;
     const batchUrls = urls.slice(0, URL_ROUND_MAX);
     const rest = urls.slice(URL_ROUND_MAX);
@@ -547,8 +605,36 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
         style={{ maxHeight: "100%" }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* 后台下载提交结果 */}
+        {bgNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-x-3 top-3 z-20 flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm shadow-lg backdrop-blur-md"
+            style={{
+              animation: "albumbar-in .22s ease-out",
+              background: bgNotice.ok ? "color-mix(in srgb, var(--accent) 28%, var(--surface))" : "color-mix(in srgb, #ef4444 30%, var(--surface))",
+              border: "1px solid color-mix(in srgb, var(--fg) 12%, transparent)",
+            }}
+          >
+            <span className="shrink-0 text-base">{bgNotice.ok ? "⏳" : "⚠️"}</span>
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">{bgNotice.title}</div>
+              <div className="muted text-xs leading-snug">{bgNotice.sub}</div>
+            </div>
+            {bgNotice.ok && (
+              <button className="btn btn-primary shrink-0 !py-0.5 text-xs" onClick={onClose}>
+                关闭窗口
+              </button>
+            )}
+            <button className="btn shrink-0 !py-0.5 text-xs" onClick={() => setBgNotice(null)} aria-label="关闭提示">
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* 结果横幅:浮在弹窗顶部,成功 / 失败数量一目了然 */}
-        {banner && (
+        {banner && !bgNotice && (
           <div
             role="status"
             aria-live="polite"
@@ -728,8 +814,21 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 disabled={locked}
               />
               <p className="muted mt-1 text-xs">
-                支持图片与视频直链,可省略 https://;一轮最多 {URL_ROUND_MAX} 条(超出部分留在框里下一轮继续)。服务器会下载后按上面的相册/存储设置入库;失败的链接会自动回填到框里,可修改后「继续上传」。
+                {bgFetch
+                  ? `支持图片与视频直链,可省略 https://;后台下载单个任务最多 ${URL_BG_MAX} 条。`
+                  : `支持图片与视频直链,可省略 https://;一轮最多 ${URL_ROUND_MAX} 条(超出部分留在框里下一轮继续)。服务器会下载后按上面的相册/存储设置入库;失败的链接会自动回填到框里,可修改后「继续上传」。`}
               </p>
+              <label className="mt-2 flex items-start gap-2 text-sm">
+                <input className="mt-1" type="checkbox" checked={bgFetch} onChange={(e) => setBgFetch(e.target.checked)} disabled={locked} />
+                <span>
+                  后台静默下载
+                  <span className="muted block text-xs">
+                    {bgFetch
+                      ? "提交后由服务器在后台逐条下载并入库,可立即关闭本窗口或离开页面;进度在左下角「后台任务」里查看、可随时取消,完成后弹出通知并自动刷新图库。失败的链接会在通知里列出。"
+                      : "默认:保持本窗口打开,逐批下载并实时显示每条结果。勾选后改为交给服务器后台完成,适合大文件或大量链接。"}
+                  </span>
+                </span>
+              </label>
               {urlJobs.length > 0 && (
                 <>
                   <div className="muted mt-2 flex items-center gap-2 pb-1 text-xs">
@@ -766,7 +865,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 ? `共 ${jobs.length} 个文件`
                 : "支持图片与视频,可多选"
               : urls.length
-                ? `共 ${urls.length} 条链接`
+                ? `共 ${urls.length} 条链接${bgFetch && urls.length > URL_BG_MAX ? `(本次提交前 ${URL_BG_MAX} 条)` : ""}`
                 : "一行一个直链"}
           </span>
           <button className="btn ml-auto" onClick={clearAll} disabled={running || (mode === "file" ? !jobs.length : !urlJobs.length && !urlText)}>
@@ -777,8 +876,14 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               {running ? "上传中…" : `${fileContinue ? "继续上传" : "开始上传"}${pendingCount ? ` (${pendingCount})` : ""}`}
             </button>
           ) : (
-            <button className="btn btn-primary" onClick={startUrls} disabled={running || !urls.length || readOnlyTarget}>
-              {running ? "下载中…" : `${urlContinue ? "继续上传" : "开始入库"}${urls.length ? ` (${urls.length})` : ""}`}
+            <button className="btn btn-primary" onClick={startUrls} disabled={running || bgBusy || !urls.length || readOnlyTarget}>
+              {bgFetch
+                ? bgBusy
+                  ? "提交中…"
+                  : `提交后台下载${urls.length ? ` (${Math.min(urls.length, URL_BG_MAX)})` : ""}`
+                : running
+                  ? "下载中…"
+                  : `${urlContinue ? "继续上传" : "开始入库"}${urls.length ? ` (${urls.length})` : ""}`}
             </button>
           )}
             </>

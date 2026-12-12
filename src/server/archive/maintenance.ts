@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { banners, jobs } from "@/db/schema";
 import { dirs } from "../config";
 import { scheduleExtract } from "./extract";
+import { scheduleFetch } from "./fetch";
 import { DAY_MS, deleteJobRow, getJob, isRunningHere, jobLog, paramsOf, patchJob } from "./jobs";
 import { expireShare, schedulePack } from "./pack";
 import { archivePath, sessionDir, sweepStaleUploads } from "./session";
@@ -13,6 +14,7 @@ import { archivePath, sessionDir, sweepStaleUploads } from "./session";
 /**
  * 后台任务维护(启动时恢复 + 每分钟清扫):
  *  - 恢复:重启时仍是 queued/running 的解压任务(压缩包还在)与打包任务重新入队;解压按内容哈希幂等,不会重复入库;
+ *  - 直链后台下载(fetch)重启后同样重新入队(链接在任务参数里,按内容哈希幂等),结束 3 天后的记录清理;
  *  - 24 小时内没有再次上传的未完成压缩包上传(分片残留)→ 删除分片与记录;
  *  - 部分失败而保留的压缩包超过 24 小时 → 删除;
  *  - 打包分享过期 → 删除压缩包文件,记录保留为「已过期 · 已自动清除」并写入 logs/jobs.log;
@@ -32,6 +34,10 @@ async function recoverJobs(): Promise<void> {
       } else {
         await patchJob(r.id, { status: "failed", error: "服务重启时压缩包已不存在", finishedAt: new Date() });
       }
+    } else if (r.kind === "fetch") {
+      // 直链下载:链接保存在任务参数里,重新入队;按内容哈希跳过已入库文件(retry 时 duplicate 以任务参数为准,这里强制 skip 保证幂等)
+      await patchJob(r.id, { status: "queued", stage: "服务重启,自动恢复下载", params: { ...paramsOf(r), duplicate: "skip" } });
+      scheduleFetch(r.id);
     } else if (r.kind === "pack") {
       await patchJob(r.id, { status: "queued", stage: "服务重启,自动重新打包" });
       schedulePack(r.id);
@@ -67,6 +73,7 @@ export async function sweepJobs(): Promise<void> {
       .where(
         sql`(${jobs.kind} = 'extract' AND ${jobs.status} IN ('done','canceled') AND ${jobs.finishedAt} < ${days(3)} AND ${jobs.clearedAt} IS NOT NULL)
          OR (${jobs.kind} = 'extract' AND ${jobs.status} = 'failed' AND ${jobs.finishedAt} < ${days(7)} AND ${jobs.clearedAt} IS NOT NULL)
+         OR (${jobs.kind} = 'fetch' AND ${jobs.status} IN ('done','canceled','failed') AND ${jobs.finishedAt} < ${days(3)})
          OR (${jobs.kind} = 'pack' AND ${jobs.status} IN ('failed','canceled') AND ${jobs.finishedAt} < ${days(7)})
          OR (${jobs.status} = 'expired' AND ${jobs.clearedAt} < ${days(180)})`,
       );

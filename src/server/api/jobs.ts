@@ -6,6 +6,7 @@ import { jobs } from "@/db/schema";
 import { can } from "../auth";
 import { resolveAlbum } from "../albums";
 import { retryExtract, scheduleExtract } from "../archive/extract";
+import { createFetchJob, retryFetch } from "../archive/fetch";
 import { abortJob, ackBanner, getJob, isJobId, jobDto, listBanners, mayTouch, paramsOf, patchJob, patchParams, type JobRow } from "../archive/jobs";
 import { createPack, deletePack, setShareExpiry } from "../archive/pack";
 import { archiveStatus, cancelUpload, completeArchive, initArchive, saveArchiveChunk, sessionDir } from "../archive/session";
@@ -54,6 +55,11 @@ route("POST", "/jobs/archive/:id/complete", "upload", async (ctx) => {
   return jobDto(done);
 });
 
+/* ---------- 直链后台下载 ---------- */
+
+/** 提交后台直链下载任务(「后台静默下载」):body { urls[], album?, storage?, duplicate?, keepName?, note? },立即返回任务 */
+route("POST", "/jobs/fetch", "upload", async (ctx) => jobDto(await createFetchJob(ctx.user!, await readJson(ctx.req))));
+
 /* ---------- 通用任务 ---------- */
 
 /** 我的任务:进行中 + 最近 5 分钟内结束的(供全局任务托盘与完成后的静默刷新) */
@@ -79,12 +85,16 @@ route("POST", "/jobs/:id/background", "user", async (ctx) => {
 
 route("POST", "/jobs/:id/retry", "user", async (ctx) => {
   const row = await mine(ctx, ctx.params.id);
+  if (row.kind === "fetch") {
+    if (!(await retryFetch(row))) throw E.conflict("该任务没有可重试的失败链接");
+    return jobDto((await getJob(row.id))!);
+  }
   if (row.kind !== "extract" || (row.status !== "failed" && row.status !== "done")) throw E.conflict("该任务不能重试");
   if (!(await retryExtract(row))) throw E.conflict("压缩包已被清除,请重新上传");
   return jobDto((await getJob(row.id))!);
 });
 
-/** 取消 / 清除:上传中 = 放弃并删除分片;解压中 = 中止(已入库的文件保留);已结束 = 删除记录与残留 */
+/** 取消 / 清除:上传中 = 放弃并删除分片;解压 / 直链下载中 = 中止(已入库的文件保留);已结束 = 删除记录与残留 */
 route("DELETE", "/jobs/:id", "user", async (ctx) => {
   const row = await mine(ctx, ctx.params.id);
   if (row.kind === "pack") {
