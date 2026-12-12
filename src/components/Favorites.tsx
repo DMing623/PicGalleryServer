@@ -143,9 +143,10 @@ export function FavPickerHost() {
     const onPick = (e: Event) => setTarget((e as CustomEvent).detail);
     let t: ReturnType<typeof setTimeout> | undefined;
     const onToast = (e: Event) => {
-      setToast(String((e as CustomEvent).detail ?? ""));
+      const d = (e as CustomEvent).detail as string | { msg?: string; ms?: number } | undefined;
+      setToast(typeof d === "object" && d ? String(d.msg ?? "") : String(d ?? ""));
       clearTimeout(t);
-      t = setTimeout(() => setToast(""), 3200);
+      t = setTimeout(() => setToast(""), typeof d === "object" && d?.ms ? d.ms : 3200);
     };
     window.addEventListener("pgs:favpick", onPick);
     window.addEventListener("pgs:favtoast", onToast);
@@ -160,7 +161,7 @@ export function FavPickerHost() {
       {target && <PickerBody key={target.id} target={target} onClose={() => setTarget(null)} />}
       {toast && typeof document !== "undefined" &&
         createPortal(
-          <div className="glass-strong pointer-events-none fixed left-1/2 z-[400] max-w-[90vw] -translate-x-1/2 rounded-full px-4 py-2 text-sm shadow-lg" style={{ bottom: "calc(env(safe-area-inset-bottom,0px) + 74px)" }} role="status">
+          <div className="glass-strong pointer-events-none fixed left-1/2 z-[400] max-w-[90vw] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-sm whitespace-pre-line shadow-lg" style={{ bottom: "calc(env(safe-area-inset-bottom,0px) + 74px)" }} role="status">
             {toast}
           </div>,
           document.body,

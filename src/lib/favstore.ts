@@ -11,7 +11,7 @@ import { api } from "./api";
  * 事件(window):
  *  - `pgs:favchanged`  收藏/取消/归类/分类增删改后触发,收藏夹视图与分类面板据此静默刷新;
  *  - `pgs:favpick`     请求弹出「归类」面板(detail: {id, name});由 FavPickerHost 响应;
- *  - `pgs:favtoast`    简短提示(detail: string)。
+ *  - `pgs:favtoast`    简短提示(detail: string | {msg, ms})。
  */
 
 const map = new Map<string, boolean>();
@@ -60,7 +60,8 @@ export function setFavLocal(id: string, v: boolean) {
 
 const fire = (name: string, detail?: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
 export const favChanged = () => fire("pgs:favchanged");
-export const favToast = (msg: string) => fire("pgs:favtoast", msg);
+/** 轻提示;`ms` 为停留时长(默认 3200ms)。不只用于收藏:相册重扫结果等也复用这个全局轻提示 */
+export const favToast = (msg: string, ms?: number) => fire("pgs:favtoast", ms ? { msg, ms } : msg);
 
 /**
  * 点击「♥」:

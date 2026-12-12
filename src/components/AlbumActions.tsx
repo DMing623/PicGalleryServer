@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
+import { favToast } from "@/lib/favstore";
 import { useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 
@@ -379,12 +380,25 @@ function MoveAlbumDialog({
   return typeof document === "undefined" ? panel : createPortal(panel, document.body);
 }
 
+interface ScanResult {
+  added: number;
+  removed: number;
+  updated: number;
+  renamed: number;
+  missing: number;
+  albumsCreated: number;
+  albumsRemoved: number;
+  albumsMoved: number;
+  truncated: number;
+}
+
 /** 相册操作按钮组(按权限显示)。变更后触发 onChanged 并广播 pgs:albums。 */
 export default function AlbumActions({ album, onChanged, onDeleted }: { album: AlbumDto; onChanged: () => void; onDeleted?: () => void }) {
   const { can, me } = useApp();
   const dlg = useDialog();
   const [busy, setBusy] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const manage = can("album.manage");
   const mount = can("album.mount");
 
@@ -397,6 +411,41 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
     } catch (e) {
       await dlg.alert((e as Error).message, "操作失败");
     } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * 重新扫描挂载目录:扫描完成后先静默刷新下方展示(pgs:albums → 相册头部计数与子相册;pgs:changed → 图库 silentRefresh,
+   * 不清空列表、不动滚动位置、不刷新整页),再用不阻塞的轻提示报告结果;只有深层目录被截断这类需要用户注意的情况才弹对话框。
+   */
+  async function rescan() {
+    setBusy(true);
+    setScanning(true);
+    try {
+      const r = await api<ScanResult>(`/albums/${album.code}/scan?wait=1`, { method: "POST" });
+      const n = (k: keyof ScanResult) => Number(r[k] ?? 0);
+      const changed = ["added", "removed", "updated", "renamed", "missing", "albumsCreated", "albumsRemoved", "albumsMoved"].some((k) => n(k as keyof ScanResult) > 0);
+      window.dispatchEvent(new Event("pgs:albums"));
+      if (changed) window.dispatchEvent(new Event("pgs:changed"));
+      onChanged();
+      const parts = [
+        n("added") ? `新增 ${n("added")} 个文件` : "",
+        n("updated") ? `更新 ${n("updated")} 个` : "",
+        n("renamed") ? `识别重命名 ${n("renamed")} 个` : "",
+        n("removed") ? `清理 ${n("removed")} 个` : "",
+        n("missing") ? `缺失 ${n("missing")} 个` : "",
+        n("albumsCreated") ? `新建子相册 ${n("albumsCreated")} 个` : "",
+        n("albumsMoved") ? `改名沿用 ${n("albumsMoved")} 个相册` : "",
+        n("albumsRemoved") ? `移除失效相册 ${n("albumsRemoved")} 个` : "",
+      ].filter(Boolean);
+      favToast(parts.length ? `✅ 扫描完成:${parts.join(" · ")}${n("added") ? "\n缩略图正在后台生成,列表已自动刷新" : "\n列表已自动刷新"}` : "✅ 扫描完成:没有发现变化", parts.length ? 6000 : 3200);
+      // 深层目录被截断必须明确提示,否则用户会以为文件"丢了"
+      if (n("truncated")) await dlg.alert(`有 ${n("truncated")} 个子目录超过最大扫描深度(SCAN_MAX_DEPTH),其中的文件未被索引。`, "重新扫描");
+    } catch (e) {
+      await dlg.alert((e as Error).message, "重新扫描失败");
+    } finally {
+      setScanning(false);
       setBusy(false);
     }
   }
@@ -480,26 +529,10 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
           <button
             className="btn !py-1 text-xs"
             disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const r = await api<{ added: number; missing: number; albumsCreated: number; albumsRemoved: number; albumsMoved: number; truncated: number }>(
-                  `/albums/${album.code}/scan?wait=1`,
-                  { method: "POST" },
-                );
-                const parts = [
-                  `新增 ${r.added}`,
-                  r.albumsCreated ? `新建子相册 ${r.albumsCreated}` : "",
-                  r.albumsMoved ? `改名沿用 ${r.albumsMoved}` : "",
-                  r.albumsRemoved ? `移除失效相册 ${r.albumsRemoved}` : "",
-                  r.missing ? `缺失 ${r.missing}` : "",
-                ].filter(Boolean);
-                // 深层目录被截断时必须提示,否则用户会以为文件"丢了"
-                const warn = r.truncated ? `\n\n注意:有 ${r.truncated} 个子目录超过最大扫描深度(SCAN_MAX_DEPTH),其中的文件未被索引。` : "";
-                await dlg.alert(`扫描完成:${parts.join(" · ")}${warn}`, "重新扫描");
-              })
-            }
+            onClick={() => void rescan()}
+            title="重新读取服务器目录,发现新增 / 删除 / 改名的文件;完成后下方列表自动刷新"
           >
-            ⟳ 重新扫描
+            {scanning ? "⟳ 扫描中…" : "⟳ 重新扫描"}
           </button>
         )}
         {/* 移除挂载相册仅管理员可用(后端同样 403),manager 不展示以免点击必报错 */}
