@@ -21,6 +21,14 @@ export async function api<T = unknown>(path: string, init: (RequestInit & { json
   } catch {
     /* 非 JSON */
   }
+  if (res.status === 403 && payload?.error?.code === "gate_required" && typeof window !== "undefined") {
+    // 通行证过期 / 被撤销:刷新页面,服务端会渲染入口页(3 秒内最多刷新一次,避免异常循环)
+    const last = Number(sessionStorage.getItem("pgs-gate-reload") || 0);
+    if (Date.now() - last > 3000) {
+      sessionStorage.setItem("pgs-gate-reload", String(Date.now()));
+      window.location.reload();
+    }
+  }
   if (!res.ok || !payload?.ok) {
     throw new ApiErr(res.status, payload?.error?.code ?? "error", payload?.error?.message ?? `请求失败 (${res.status})`, payload?.error?.details);
   }

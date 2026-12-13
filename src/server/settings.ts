@@ -2,7 +2,9 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
+import { GAME_IDS, clampLevel, type GameId } from "@/lib/gate-games";
 import { DEFAULT_THEME, PRESETS, isHex, type ThemeSetting } from "@/lib/theme";
+import { validSequence } from "@/lib/zodiac";
 import { config } from "./config";
 import { E } from "./http";
 
@@ -19,6 +21,22 @@ export interface SplashSetting {
   subtitle?: string;
 }
 
+/** 入口设置(游客门禁):小游戏通关 / 星座暗号 → 获得限时「通行证」。sequence 是机密,绝不进入 publicSite。 */
+export interface GateSetting {
+  /** 关闭后游客直接浏览公开相册(与旧版行为一致) */
+  enabled: boolean;
+  /** 启用的小游戏(至少 1 个) */
+  games: GameId[];
+  /** 难度 1~4 */
+  level: number;
+  /** 通行证有效小时数(1~168) */
+  passHours: number;
+  /** 星座暗号(下标 0~11,长度 3~8);空 = 尚未生成,首次使用时随机生成并保存 */
+  sequence: number[];
+  /** 通行证代数:「撤销所有游客通行证」时自增,旧证立即失效 */
+  epoch: number;
+}
+
 export interface SiteSettings {
   siteName: string;
   theme: ThemeSetting;
@@ -30,7 +48,10 @@ export interface SiteSettings {
   guestBrowse: boolean;
   /** 站点时区(IANA 名称):通知发布时间、日期分组按它换算,默认 Asia/Shanghai */
   timezone: string;
+  gate: GateSetting;
 }
+
+export const DEFAULT_GATE: GateSetting = { enabled: true, games: ["g2048", "snake", "fishing"], level: 2, passHours: 24, sequence: [], epoch: 0 };
 
 export const DEFAULT_SITE: SiteSettings = {
   siteName: "PicGalleryServer",
@@ -47,6 +68,7 @@ export const DEFAULT_SITE: SiteSettings = {
   iconMime: "",
   guestBrowse: true,
   timezone: config.defaultTimezone,
+  gate: DEFAULT_GATE,
 };
 
 /** 时区白名单:用 Intl 能识别的 IANA 名称,拒绝随意字符串 */
@@ -69,6 +91,7 @@ function merge(raw: Partial<SiteSettings> | null | undefined): SiteSettings {
     ...r,
     theme: { ...DEFAULT_THEME, ...(r.theme ?? {}) },
     splash: { ...DEFAULT_SITE.splash, ...(r.splash ?? {}) },
+    gate: { ...DEFAULT_GATE, ...(r.gate ?? {}), games: [...(r.gate?.games ?? DEFAULT_GATE.games)], sequence: [...(r.gate?.sequence ?? [])] },
   };
 }
 
@@ -102,6 +125,34 @@ export async function patchSite(patch: Record<string, unknown>): Promise<SiteSet
     const tz = String(patch.timezone).trim();
     if (!isValidTimezone(tz)) throw E.badRequest("timezone 必须是合法的 IANA 时区名(如 Asia/Shanghai)");
     next.timezone = tz;
+  }
+
+  const gt = patch.gate as Partial<GateSetting> | undefined;
+  if (gt && typeof gt === "object") {
+    if (gt.enabled !== undefined) next.gate.enabled = !!gt.enabled;
+    if (gt.games !== undefined) {
+      if (!Array.isArray(gt.games) || !gt.games.length || !gt.games.every((g) => GAME_IDS.includes(g as GameId))) throw E.badRequest("gate.games 至少选择一个有效的小游戏");
+      next.gate.games = GAME_IDS.filter((g) => (gt.games as string[]).includes(g));
+    }
+    if (gt.level !== undefined) {
+      const n = Number(gt.level);
+      if (!Number.isInteger(n) || n < 1 || n > 4) throw E.badRequest("gate.level 应为 1~4");
+      next.gate.level = clampLevel(n);
+    }
+    if (gt.passHours !== undefined) {
+      const n = Number(gt.passHours);
+      if (!Number.isInteger(n) || n < 1 || n > 168) throw E.badRequest("gate.passHours 应为 1~168 小时");
+      next.gate.passHours = n;
+    }
+    if (gt.sequence !== undefined) {
+      if (!validSequence(gt.sequence)) throw E.badRequest("gate.sequence 必须是 3~8 个 0~11 的整数(黄道十二宫序号)");
+      next.gate.sequence = [...gt.sequence];
+    }
+    if (gt.epoch !== undefined) {
+      const n = Number(gt.epoch);
+      if (!Number.isInteger(n) || n < 0) throw E.badRequest("gate.epoch 无效");
+      next.gate.epoch = n;
+    }
   }
 
   const t = patch.theme as Partial<ThemeSetting> | undefined;

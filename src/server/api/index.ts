@@ -10,5 +10,6 @@ import "./notices";
 import "./jobs";
 import "./permissions";
 import "./favorites";
+import "./gate";
 
 export { dispatch } from "../router";

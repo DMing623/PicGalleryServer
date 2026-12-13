@@ -42,14 +42,14 @@ export default function LoginForm() {
           <img src={me?.site.iconUrl ?? "/api/v1/branding/icon"} alt="" className="h-11 w-11 rounded-xl" />
           <div>
             <h1 className="text-lg font-semibold">{me?.site.siteName ?? "PicGalleryServer"}</h1>
-            <p className="muted text-xs">登录后可查看私有相册与管理内容</p>
+            <p className="muted text-xs">成员 / 管理员请在此登录</p>
           </div>
         </div>
         <input className="field" placeholder="用户名" autoComplete="username" value={username} onChange={(e) => setU(e.target.value)} autoFocus />
         <input className="field" type="password" placeholder="密码" autoComplete="current-password" value={password} onChange={(e) => setP(e.target.value)} />
         {err && <p className="text-sm text-red-600">{err}</p>}
         <button className="btn btn-primary w-full" disabled={busy || !username || !password}>{busy ? "登录中…" : "登录"}</button>
-        <button type="button" className="btn w-full" onClick={() => router.push("/")}>以游客身份浏览</button>
+        <button type="button" className="btn w-full" onClick={() => router.push("/")}>返回首页</button>
       </form>
     </main>
   );

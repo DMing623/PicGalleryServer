@@ -10,6 +10,7 @@ import Splash from "@/components/Splash";
 import { themeBarColors, themeCss } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
+import { pageAccess } from "@/server/page-access";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -44,6 +45,7 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const s = await site();
+  const { blocked } = await pageAccess();
   const bar = themeBarColors(s.theme);
   return (
     <html lang="zh-CN" suppressHydrationWarning>
@@ -57,9 +59,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <AppProvider>
           <DialogProvider>
-            <Splash conf={s.splash} />
+            <Splash conf={s.splash} active={!blocked} />
             {children}
-            <Disclaimer />
+            <Disclaimer active={!blocked} />
             <PwaRegister />
             <DevI18n />
           </DialogProvider>

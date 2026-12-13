@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../AppProvider";
 import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AppearanceTab from "./AppearanceTab";
+import GateTab from "./GateTab";
 import NoticeTab from "./NoticeTab";
 import PermissionsTab from "./PermissionsTab";
 import ShareTab from "./ShareTab";
@@ -15,6 +16,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const { me, loading, can } = useApp();
   const tabs = [
     { id: "appearance", label: "外观与启动页", ok: can("settings") },
+    { id: "gate", label: "入口", ok: can("settings") },
     { id: "albums", label: "相册管理", ok: can("album.manage") },
     { id: "share", label: "分享", ok: can("share") },
     { id: "notices", label: "通知发布", ok: can("notice.publish") },
@@ -68,6 +70,11 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
         {(active === "appearance" || visited.appearance) && (
           <div hidden={active !== "appearance"} className="min-w-0">
             <AppearanceTab active={pageActive && active === "appearance"} />
+          </div>
+        )}
+        {(active === "gate" || visited.gate) && (
+          <div hidden={active !== "gate"} className="min-w-0">
+            <GateTab active={pageActive && active === "gate"} />
           </div>
         )}
         {(active === "albums" || visited.albums) && (
