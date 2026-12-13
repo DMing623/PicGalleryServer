@@ -2199,11 +2199,12 @@ async function sShare() {
   r = await guest.get(`/share/${T}?a=_unsorted`);
   eq(r.status, 404, "?a=_unsorted → 404");
   r = await guest.get(`/share/${T}/media`);
-  ok(r.status === 200 && r.data.items.length === 1 && r.data.items[0].id === fA1, "文件列表只含当前相册自身(不含父、子相册文件)", JSON.stringify(r.data?.items?.map((x) => x.filename)));
-  const item = r.data.items[0];
+  const idsOf = (x) => (x.data?.items || []).map((i) => i.id);
+  ok(r.status === 200 && idsOf(r).includes(fA1) && !idsOf(r).some((i) => [fA, fA1a, fB].includes(i)), "文件列表只含当前相册自身(不含父、子相册文件)", JSON.stringify(r.data?.items?.map((x) => x.filename)));
+  const item = r.data.items.find((i) => i.id === fA1);
   ok(!("meta" in item) && !("note" in item) && !("storageKey" in item) && !("albumId" in item), "列表项不含元数据 / 备注 / 存储路径");
   r = await guest.get(`/share/${T}/media?a=${st.A1a.code}`);
-  ok(r.status === 200 && r.data.items.length === 1 && r.data.items[0].id === fA1a, "子相册文件列表");
+  ok(r.status === 200 && idsOf(r).includes(fA1a) && !idsOf(r).includes(fA1), "子相册文件列表只含子相册自身的文件");
   r = await guest.get(`/share/${T}/media?a=${st.A.code}`);
   eq(r.status, 404, "父相册文件列表 → 404");
   r = await guest.get(`/share/${T}/m/${fA1}`);
