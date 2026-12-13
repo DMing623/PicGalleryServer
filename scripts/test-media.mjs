@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { Client, createSuite, sleep, waitFor, waitProcessed } from "./lib/harness.mjs";
+import { Client, createSuite, openGate, sleep, waitFor, waitProcessed } from "./lib/harness.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3300";
 const PASS = process.env.ADMIN_PASSWORD || "test-pass-123";
@@ -26,6 +26,7 @@ const t = createSuite("media-governance");
 const solid = (w, h, c = { r: 90, g: 120, b: 200 }) => sharp({ create: { width: w, height: h, channels: 3, background: c } }).jpeg({ quality: 70 }).toBuffer();
 const rnd = () => ({ r: Math.random() * 255, g: Math.random() * 255, b: Math.random() * 255 });
 
+await openGate(BASE, "admin", PASS);
 const admin = await new Client(BASE).login("admin", PASS);
 const stat = async () => (await admin.get("/status")).data;
 const maxMp = (await stat()).config.mediaMaxInputMp;

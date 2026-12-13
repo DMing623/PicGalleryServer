@@ -171,6 +171,12 @@ const stamp = Date.now().toString(36);
 
 async function main() {
   const admin = await login(ADMIN, PASS);
+  // 入口门禁默认开启:HD 测试按「游客可直接浏览」编写,先关闭
+  await fetch(`${BASE}/api/v1/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: "Basic " + Buffer.from(`${ADMIN}:${PASS}`).toString("base64"), "x-real-ip": "10.99.0.2" },
+    body: JSON.stringify({ gate: { enabled: false } }),
+  });
 
   section("准备数据:公开/私有相册、查看者账号、图片");
   const pub = await data(await call("POST", "/albums", { token: admin, json: { name: `hd-pub-${stamp}`, visibility: "public" } }));

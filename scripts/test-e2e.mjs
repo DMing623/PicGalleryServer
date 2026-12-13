@@ -4,7 +4,8 @@
  * REST API 端到端黑盒测试(对【正在运行】的服务)。覆盖:
  *   健康/认证/限流 · 用户与角色权限 · 受管相册(local)树与可见性 · 上传/去重/多格式/损坏文件 · 元数据(EXIF/AI/视频/NASA)
  *   原图保护与下载密钥 · 搜索/分页 · 备注/移动/批量/删除/黑名单 · 挂载目录(ext)扫描/改名/搬迁/只读/删除 ·
- *   服务器导入 · 直链上传与 SSRF · 通知 · 站点设置/图标 · 安全响应头 · 页面冒烟
+ *   服务器导入 · 直链上传与 SSRF · 通知 · 站点设置/图标 · 安全响应头 · 页面冒烟 ·
+ *   入口门禁(通行证/小游戏重放/星座暗号) · 在线分享(随机链接/有效期/范围隔离)
  *
  * 用法(通常由 scripts/test-matrix.mjs 编排;单独运行时需先启动服务):
  *   BASE=http://127.0.0.1:3100 ADMIN_PASSWORD=test-pass-123 SAMPLES_DIR=/tmp/pgs-samples \
@@ -1914,6 +1915,425 @@ async function sLimits() {
 }
 
 /* ===================================================================== */
+/* ===================================================================== */
+const html = async (client, p, headers = {}) => {
+  const r = await client.get(p, { auth: "none", site: true, headers });
+  return { ...r, text: r.buf.toString("utf8") };
+};
+const cookieOf = (r) => (r.headers.get("set-cookie") || "").split(";")[0];
+const GATE_DEFAULTS = { enabled: false, games: ["g2048", "snake", "fishing"], level: 2, passHours: 24 };
+
+async function sGate() {
+  section("入口门禁:游客通行证 / 小游戏服务端重放 / 星座暗号 / 页面外壳");
+  let r = await admin.put("/settings", { gate: { ...GATE_DEFAULTS, enabled: true, games: ["fishing"], level: 1 } });
+  ok(r.status === 200 && r.data?.gate?.enabled === true, "开启入口门禁(仅钓鱼 / 入门难度)", `${r.status}`);
+  const cfg = await admin.get("/gate/config");
+  const seq = cfg.data?.gate?.sequence;
+  ok(Array.isArray(seq) && seq.length >= 3 && seq.length <= 8 && seq.every((n) => Number.isInteger(n) && n >= 0 && n < 12), "暗号已生成(3~8 个 0~11 的序号)", JSON.stringify(seq));
+
+  // ---- 设置校验与权限 ----
+  r = await admin.put("/settings", { gate: { level: 9 } });
+  eq(r.status, 400, "gate.level 越界 → 400");
+  r = await admin.put("/settings", { gate: { games: [] } });
+  eq(r.status, 400, "gate.games 为空 → 400");
+  r = await admin.put("/settings", { gate: { games: ["tetris"] } });
+  eq(r.status, 400, "gate.games 含未知游戏 → 400");
+  r = await admin.put("/settings", { gate: { passHours: 0 } });
+  eq(r.status, 400, "gate.passHours=0 → 400");
+  r = await admin.put("/settings", { gate: { passHours: 999 } });
+  eq(r.status, 400, "gate.passHours>168 → 400");
+  r = await admin.put("/settings", { gate: { sequence: [1, 2] } });
+  eq(r.status, 400, "暗号过短 → 400");
+  r = await admin.put("/settings", { gate: { sequence: [1, 2, 12] } });
+  eq(r.status, 400, "暗号含非法序号 → 400");
+  r = await st.mgr.put("/settings", { gate: { enabled: false } });
+  ok(r.status === 403, "manager 不能改入口设置 → 403", String(r.status));
+  r = await guest.get("/gate/config");
+  ok(r.status === 401 || r.status === 403, "游客读不到完整入口设置(暗号)", String(r.status));
+  r = await admin.get("/settings");
+  ok(r.status === 200 && Array.isArray(r.data?.gate?.sequence), "管理员 GET /settings 含入口设置");
+
+  // ---- 不泄露暗号 ----
+  r = await guest.get("/gate/info");
+  ok(r.status === 200 && r.data?.enabled === true && r.data.hasPass === false && r.data.loggedIn === false, "游客 /gate/info:未持证");
+  ok(!JSON.stringify(r.json).includes('"sequence"') && !("sequence" in (r.data || {})), "/gate/info 不含暗号");
+  r = await guest.get("/site");
+  ok(r.status === 200 && !JSON.stringify(r.json).includes("sequence"), "公开 /site 不含暗号");
+  ok(r.data?.gate === undefined, "公开 /site 不含入口设置");
+  r = await guest.get("/gate/info");
+  ok(Array.isArray(r.data?.games) && r.data.games.length === 1 && r.data.games[0].id === "fishing", "info 只列出启用的小游戏", JSON.stringify(r.data?.games));
+
+  // ---- 门禁生效:游客一律 403 gate_required,登录用户不受影响 ----
+  for (const p of ["/albums", "/media", "/notices", `/media/${st.exifId}`, `/media/${st.exifId}/thumb`, "/albums?tree=1"]) {
+    r = await guest.get(p);
+    ok(r.status === 403 && r.err?.code === "gate_required", `未持证游客 GET ${p} → 403 gate_required`, `${r.status} ${r.err?.code}`);
+  }
+  r = await guest.get(`/f/${st.exifId}`);
+  eq(r.status, 403, "未持证游客 /f/:id → 403");
+  r = await guest.get(`/f/${st.exifId}`, { headers: { "sec-fetch-mode": "navigate" } });
+  ok(r.status === 302 && r.headers.get("location") === "/", "浏览器直接打开 /f/:id → 302 回主页入口", `${r.status} ${r.headers.get("location")}`);
+  r = await guest.get("/auth/me");
+  ok(r.status === 200 && r.data.user === null, "/auth/me 不受门禁影响(登录页可用)");
+  r = await guest.get("/health");
+  eq(r.status, 200, "/health 不受门禁影响");
+  r = await admin.get("/albums");
+  ok(r.status === 200 && r.data.albums.length > 0, "管理员(登录用户)不受门禁影响");
+  r = await st.vwr.get("/albums");
+  eq(r.status, 200, "viewer 登录用户不受门禁影响");
+  r = await guest.get(`/f/${st.exifId}?key=bad-key-bad-key-bad-key`);
+  ok(r.status !== 500, "带(无效)下载密钥的 /f 链接不被门禁误伤成 500", String(r.status));
+
+  // ---- 页面外壳:入口页 / 登录页 / 通行后 ----
+  let p = await html(guest, "/");
+  ok(p.status === 200 && p.text.includes("这里是私人影集") && p.text.includes("我有许可"), "主域名(游客无证)渲染入口页并带「我有许可」");
+  ok(!p.text.includes(st.A.name) && !p.text.includes(st.A.code), "入口页 HTML 不含任何相册信息");
+  for (const path of ["/albums", `/albums/${st.A.code}`, "/settings", "/albums/nonexistent-" + tag]) {
+    p = await html(guest, path);
+    ok(p.status < 500 && p.text.includes("这里是私人影集"), `删减 / 乱改后缀 ${path} 同样落在入口页`, String(p.status));
+  }
+  p = await html(guest, "/login");
+  ok(p.status === 200 && !p.text.includes("这里是私人影集") && !p.text.includes(st.A.code), "登录页不含入口页与任何图库内容");
+  ok(p.text.includes("<form") || p.text.includes("autoComplete") || p.text.includes("autocomplete"), "登录页含登录表单");
+  p = await html(guest, "/v");
+  ok(p.status === 307 || p.status === 308, "/v(删掉分享令牌)重定向回主页", String(p.status));
+
+  // ---- 星座暗号 ----
+  const noCookie = async (res) => !res.headers.get("set-cookie");
+  r = await guest.post("/gate/sigil", { seq: seq.map((n) => (n + 1) % 12) });
+  ok(r.status === 200 && r.data?.ok === false && (await noCookie(r)), "错误暗号:200 + ok=false,不发通行证");
+  r = await guest.post("/gate/sigil", { seq: seq.slice(0, -1) });
+  ok(r.data?.ok === false, "暗号不完整不通过");
+  r = await guest.post("/gate/sigil", { seq: "abc" });
+  ok(r.status === 200 && r.data?.ok === false, "格式错误同样静默 ok=false", String(r.status));
+  r = await guest.post("/gate/sigil", { seq: [...seq].reverse().concat([]) });
+  ok(JSON.stringify([...seq].reverse()) === JSON.stringify(seq) || r.data?.ok === false, "反序点击不通过");
+  r = await guest.post("/gate/sigil", { seq: [5, 5, 5, ...seq] });
+  ok(r.data?.ok === true, "前面有多余点击、末尾是暗号 → 通过");
+  const pass1 = cookieOf(r);
+  const sc = r.headers.get("set-cookie") || "";
+  ok(/^pgs_gate=/.test(pass1) && /HttpOnly/i.test(sc) && /SameSite=Lax/i.test(sc) && /Max-Age=86400/.test(sc), "通行证 Cookie:HttpOnly + SameSite=Lax + 24 小时", sc.slice(0, 120));
+
+  // ---- 持证后 ----
+  r = await guest.get("/albums", { headers: { cookie: pass1 } });
+  ok(r.status === 200 && r.data.albums.some((a) => a.code === st.A.code), "持有通行证的游客可浏览公开图库");
+  r = await guest.get(`/media/${st.privId}`, { headers: { cookie: pass1 } });
+  eq(r.status, 404, "持证游客仍看不到私有媒体(门禁≠权限)");
+  p = await html(guest, "/", { cookie: pass1 });
+  ok(p.status === 200 && !p.text.includes("这里是私人影集"), "持证后主页不再是入口页");
+  r = await guest.get("/gate/info", { headers: { cookie: pass1 } });
+  eq(r.data?.hasPass, true, "/gate/info 显示已持证");
+  r = await guest.get("/albums", { headers: { cookie: "pgs_gate=" + pass1.slice(9, -3) + "xyz" } });
+  eq(r.status, 403, "篡改的通行证无效");
+  r = await guest.get("/albums", { headers: { cookie: "pgs_gate=garbage" } });
+  eq(r.status, 403, "垃圾通行证无效");
+
+  // ---- 暗号爆破限制(同一 IP 一分钟内请求过多后,连正确暗号也静默失败) ----
+  const brute = new Client(BASE, { fixedIp: "10.201.7.7" });
+  for (let i = 0; i < 100; i++) await brute.post("/gate/sigil", { seq: [0, 0, 0, 0, 0].map((n, k) => (n + i + k) % 12) });
+  r = await brute.post("/gate/sigil", { seq });
+  ok(r.status === 200 && r.data?.ok === false, "高频试探的 IP 被静默限流(正确暗号也不通过)");
+  r = await guest.post("/gate/sigil", { seq });
+  eq(r.data?.ok, true, "其它 IP 不受影响");
+
+  // ---- 小游戏:挑战 / 重放 / 一次性 ----
+  r = await guest.post("/gate/challenge", { game: "snake" });
+  eq(r.status, 400, "未启用的小游戏不能开局");
+  r = await guest.post("/gate/solve", { challenge: "junk", log: [] });
+  eq(r.status, 400, "伪造挑战 → 400");
+  let lib = null;
+  try {
+    lib = await import("../src/lib/gate-games.ts");
+  } catch (e) {
+    skip("小游戏重放通关", `Node 无法直接导入 .ts(${String(e.message).slice(0, 60)})`);
+  }
+  if (lib) {
+    const botLog = (seed, level) => {
+      const goal = lib.gameParams("fishing", level).goal;
+      const log = [];
+      let prev = -1;
+      let pts = 0;
+      for (let i = 0; i < 300 && pts < goal; i++) {
+        const start = lib.fishStartTick(prev);
+        let tap = start;
+        while (!lib.fishHit(seed, i, level, start, tap).hit && tap < start + 5000) tap++;
+        const h = lib.fishHit(seed, i, level, start, tap);
+        if (h.hit) pts += h.spec.pts;
+        log.push(tap);
+        prev = tap;
+      }
+      return log;
+    };
+    // 1) 立刻提交一份完美日志:墙钟时间不够 → 拒绝(且该挑战作废)
+    let ch = (await guest.post("/gate/challenge", { game: "fishing" })).data;
+    ok(ch?.challenge && ch.game === "fishing" && ch.level === 1 && ch.goal > 0 && ch.sec > 0, "开局返回签名挑战 + 种子 + 目标", JSON.stringify(ch)?.slice(0, 120));
+    const log1 = botLog(ch.seed, ch.level);
+    const need = lib.verifyGame("fishing", ch.level, ch.seed, log1).minMs;
+    ok(lib.verifyGame("fishing", ch.level, ch.seed, log1).ok, "(本地)机器人日志能通关", `minMs=${need}`);
+    r = await guest.post("/gate/solve", { challenge: ch.challenge, log: log1 });
+    ok(r.status === 400 && r.err?.code === "gate_failed" && !r.headers.get("set-cookie"), "「瞬间通关」的伪造日志被拒:" + (r.err?.message || ""), `${r.status}`);
+    r = await guest.post("/gate/solve", { challenge: ch.challenge, log: log1 });
+    ok(r.status === 400, "挑战只能用一次(已作废的挑战再提交 → 400)");
+    // 2) 乱点日志:未达成目标
+    ch = (await guest.post("/gate/challenge", { game: "fishing" })).data;
+    r = await guest.post("/gate/solve", { challenge: ch.challenge, log: [100, 200, 300] });
+    ok(r.status === 400, "未达成目标 → 400", String(r.status));
+    // 3) 老老实实玩够时间再提交:通过并发放 Cookie
+    ch = (await guest.post("/gate/challenge", { game: "fishing" })).data;
+    const log3 = botLog(ch.seed, ch.level);
+    const need3 = lib.verifyGame("fishing", ch.level, ch.seed, log3).minMs;
+    console.log(`  … 模拟游玩 ${(need3 / 1000).toFixed(1)}s 后提交`);
+    await sleep(need3 + 800);
+    r = await guest.post("/gate/solve", { challenge: ch.challenge, log: log3 });
+    ok(r.status === 200 && r.data?.passed === true && /^pgs_gate=/.test(cookieOf(r)), "守时通关 → 200 + 通行证 Cookie", `${r.status} ${r.err?.message || ""}`);
+    const pass2 = cookieOf(r);
+    r = await guest.get("/albums", { headers: { cookie: pass2 } });
+    eq(r.status, 200, "通关获得的通行证可浏览公开图库");
+    // 4) 撤销全部通行证
+    r = await guest.post("/gate/revoke", {});
+    ok(r.status === 401 || r.status === 403, "游客不能撤销通行证");
+    r = await admin.post("/gate/revoke", {});
+    ok(r.status === 200 && r.data?.epoch >= 1, "管理员撤销所有游客通行证", JSON.stringify(r.data));
+    for (const c of [pass1, pass2]) {
+      r = await guest.get("/albums", { headers: { cookie: c } });
+      eq(r.status, 403, "撤销后旧通行证立即失效");
+    }
+  }
+
+  // ---- 修改暗号 / 难度 / 通行时长 ----
+  r = await admin.put("/settings", { gate: { sequence: [1, 4, 7, 10], passHours: 2, level: 4, games: ["g2048", "fishing"] } });
+  ok(r.status === 200 && JSON.stringify(r.data.gate.sequence) === "[1,4,7,10]" && r.data.gate.passHours === 2, "保存自定义暗号 / 时长 / 难度");
+  r = await guest.post("/gate/sigil", { seq });
+  ok(r.data?.ok === false || JSON.stringify(seq) === "[1,4,7,10]", "旧暗号立即作废");
+  r = await guest.post("/gate/sigil", { seq: [1, 4, 7, 10] });
+  ok(r.data?.ok === true && /Max-Age=7200/.test(r.headers.get("set-cookie") || ""), "新暗号生效,通行证时长 = 2 小时");
+  r = await guest.get("/gate/info");
+  ok(r.data?.level === 4 && r.data.games.length === 2 && r.data.passHours === 2, "info 反映难度 / 小游戏 / 时长", JSON.stringify(r.data));
+  const g2048 = r.data.games.find((g) => g.id === "g2048");
+  ok(g2048 && g2048.goal === 2048 && g2048.sec > 0, "难度 4 的 2048 目标为 2048");
+
+  // ---- 关闭门禁 = 旧行为 ----
+  r = await admin.put("/settings", { gate: GATE_DEFAULTS });
+  ok(r.status === 200 && r.data.gate.enabled === false, "关闭入口门禁并还原默认设置");
+  r = await guest.get("/albums");
+  ok(r.status === 200 && r.data.albums.some((a) => a.code === st.A.code), "关闭后游客直接浏览公开相册(旧行为)");
+  p = await html(guest, "/");
+  ok(!p.text.includes("这里是私人影集"), "关闭后主页不是入口页");
+}
+
+/* ===================================================================== */
+async function sShare() {
+  section("在线分享:随机链接 / 有效期 / 范围隔离 / 不可回溯上级 / 与门禁的关系");
+  const mk = (color, w = 320) => sharp({ create: { width: w, height: 200, channels: 3, background: color } }).jpeg().toBuffer();
+  const up = async (code, name, color) => {
+    const r = await admin.upload({ album: code, wait: 1 }, [{ name, data: await mk(color, 300 + Math.floor(Math.random() * 90)), filename: name }]);
+    const id = r.data?.results?.[0]?.id;
+    if (id) await waitProcessed(admin, [id], { timeout: 60_000 });
+    return id;
+  };
+  const fA = await up(st.A.code, `sh-a-${tag}.jpg`, "#c0392b");
+  const fA1 = await up(st.A1.code, `sh-a1-${tag}.jpg`, "#27ae60");
+  const fA1a = await up(st.A1a.code, `sh-a1a-${tag}.jpg`, "#2980b9");
+  const fB = await up(st.B.code, `sh-b-${tag}.jpg`, "#8e44ad");
+  ok(fA && fA1 && fA1a && fB, "准备四个分享测试文件(A / A1 / A1a / 私有 B)");
+
+  // 开启门禁,证明在线分享不依赖通行证
+  let r = await admin.put("/settings", { gate: { ...GATE_DEFAULTS, enabled: true } });
+  eq(r.data?.gate?.enabled, true, "开启入口门禁(验证分享链接独立于门禁)");
+
+  // ---- 创建与校验 ----
+  r = await admin.post("/online-shares", { kind: "album", target: st.A1.code, hours: 24 });
+  ok(r.status === 200 || r.status === 201, "创建相册分享(A1,24 小时)", `${r.status} ${r.buf.toString().slice(0, 120)}`);
+  const shA1 = r.data;
+  ok(/^[A-Za-z0-9_-]{20,64}$/.test(shA1?.token || ""), "令牌为 ≥20 位随机 URL 安全字符串", shA1?.token);
+  ok(new RegExp(`/v/${shA1?.token}$`).test(shA1?.url || ""), "链接形如 …/v/<token>(扁平,无相册路径)", shA1?.url);
+  const ms = new Date(shA1.expiresAt).getTime() - Date.now();
+  ok(Math.abs(ms - 24 * 3600_000) < 60_000, "到期时间 ≈ 24 小时后");
+  r = await admin.post("/online-shares", { kind: "album", target: st.A1.code, hours: 24 });
+  ok(r.data?.token && r.data.token !== shA1.token, "同一相册再次分享得到不同的随机令牌");
+  const shDup = r.data;
+  for (const [body, why] of [
+    [{ kind: "album", target: st.A.code }, "缺少有效期"],
+    [{ kind: "album", target: st.A.code, hours: 0.01 }, "有效期低于 5 分钟"],
+    [{ kind: "album", target: st.A.code, hours: 24 * 366 }, "有效期超过 365 天"],
+    [{ kind: "album", target: st.A.code, hours: "abc" }, "有效期非数字"],
+    [{ kind: "folder", target: st.A.code, hours: 1 }, "未知 kind"],
+    [{ kind: "album", target: "_unsorted", hours: 1 }, "未归类收件箱"],
+    [{ kind: "album", target: "alb_nope0000", hours: 1 }, "相册不存在"],
+    [{ kind: "media", target: "no-such-media", hours: 1 }, "文件不存在"],
+  ]) {
+    r = await admin.post("/online-shares", body);
+    ok(r.status === 400 || r.status === 404, `拒绝创建:${why}`, String(r.status));
+  }
+  r = await st.vwr.post("/online-shares", { kind: "album", target: st.A.code, hours: 1 });
+  eq(r.status, 403, "viewer 无分享权限 → 403");
+  r = await guest.post("/online-shares", { kind: "album", target: st.A.code, hours: 1 });
+  ok(r.status === 401 || r.status === 403, "游客不能创建分享");
+  r = await st.mgr.post("/online-shares", { kind: "album", target: st.B.code, hours: 1 });
+  ok(r.status === 404 || r.status === 403, "manager 不能分享自己看不到的私有相册", String(r.status));
+
+  // ---- 相册分享:读取(游客无通行证) ----
+  const T = shA1.token;
+  r = await guest.get(`/share/${T}`);
+  ok(r.status === 200 && r.data.kind === "album" && r.data.album.isRoot === true && r.data.album.name === st.A1.name, "无通行证的游客凭令牌读取分享根相册", `${r.status}`);
+  const kids = r.data.album.children.map((c) => c.code);
+  ok(kids.includes(st.A1a.code) && !kids.includes(st.A.code), "子相册可见,父相册不出现", JSON.stringify(kids));
+  ok(r.data.album.crumbs.length === 1 && r.data.album.crumbs[0].code === st.A1.code, "面包屑从分享根开始,不含上级", JSON.stringify(r.data.album.crumbs));
+  ok(!JSON.stringify(r.json).includes(st.A.code), "响应里完全没有父相册 code");
+  ok(typeof r.data.expiresAt === "string", "响应带到期时间(前端倒计时用)");
+  r = await guest.get(`/share/${T}?a=${st.A1a.code}`);
+  ok(r.status === 200 && r.data.album.isRoot === false && r.data.album.crumbs.map((c) => c.code).join() === [st.A1.code, st.A1a.code].join(), "进入子相册:面包屑 A1 → A1a");
+  r = await guest.get(`/share/${T}?a=${st.A.code}`);
+  eq(r.status, 404, "?a= 指向父相册 → 404(无法回溯上级)");
+  r = await guest.get(`/share/${T}?a=${st.B.code}`);
+  eq(r.status, 404, "?a= 指向无关私有相册 → 404");
+  r = await guest.get(`/share/${T}?a=_unsorted`);
+  eq(r.status, 404, "?a=_unsorted → 404");
+  r = await guest.get(`/share/${T}/media`);
+  ok(r.status === 200 && r.data.items.length === 1 && r.data.items[0].id === fA1, "文件列表只含当前相册自身(不含父、子相册文件)", JSON.stringify(r.data?.items?.map((x) => x.filename)));
+  const item = r.data.items[0];
+  ok(!("meta" in item) && !("note" in item) && !("storageKey" in item) && !("albumId" in item), "列表项不含元数据 / 备注 / 存储路径");
+  r = await guest.get(`/share/${T}/media?a=${st.A1a.code}`);
+  ok(r.status === 200 && r.data.items.length === 1 && r.data.items[0].id === fA1a, "子相册文件列表");
+  r = await guest.get(`/share/${T}/media?a=${st.A.code}`);
+  eq(r.status, 404, "父相册文件列表 → 404");
+  r = await guest.get(`/share/${T}/m/${fA1}`);
+  ok(r.status === 200 && r.data.id === fA1 && !("meta" in r.data) && !("note" in r.data), "分享范围内的文件详情(无 EXIF / 备注)");
+  r = await guest.get(`/share/${T}/m/${fA1a}`);
+  eq(r.status, 200, "子相册文件详情可读");
+  for (const bad of [fA, fB, st.exifId]) {
+    r = await guest.get(`/share/${T}/m/${bad}`);
+    eq(r.status, 404, "范围外文件详情 → 404");
+    r = await guest.get(`/share/${T}/m/${bad}/preview`);
+    eq(r.status, 404, "范围外文件预览 → 404");
+    r = await guest.get(`/share/${T}/m/${bad}/hd-token`);
+    eq(r.status, 404, "范围外文件 HD 令牌 → 404");
+  }
+  for (const v of ["thumb", "preview"]) {
+    r = await guest.get(`/share/${T}/m/${fA1}/${v}`);
+    ok(r.status === 200 && /^image\//.test(r.headers.get("content-type") || ""), `分享范围内 ${v} 可取`, String(r.status));
+    ok(/no-store|private/.test(r.headers.get("cache-control") || "") || !/public/.test(r.headers.get("cache-control") || ""), `${v} 不进公共缓存`, r.headers.get("cache-control"));
+  }
+  r = await guest.get(`/share/${T}/m/${fA1}/hd-token`);
+  ok(r.status === 200 && (r.data?.token || r.data?.url), "分享范围内可取 HD 令牌", `${r.status} ${r.buf.toString().slice(0, 100)}`);
+  if (r.data?.token) {
+    const hd = await guest.get(`/share/${T}/m/${fA1}/hd?t=${encodeURIComponent(r.data.token)}`);
+    ok(hd.status === 200 && /image\//.test(hd.headers.get("content-type") || ""), "HD 预览 200 图片", String(hd.status));
+    ok(hd.headers.get("x-pgs-wm") === "1", "HD 预览带服务端水印标记");
+  }
+  r = await guest.get(`/share/${T}/m/${fA1}/file`);
+  eq(r.status, 404, "分享不提供原文件接口");
+  r = await guest.get(`/share/${T}/m/${fA1}/preview?dl=1`);
+  ok(r.status === 200 && /image\/(webp|jpeg)/.test(r.headers.get("content-type") || ""), "dl=1 也只给预览图");
+  // 令牌不能当作登录态:用同一个令牌访问普通接口仍然被门禁挡住
+  r = await guest.get(`/media/${fA1}/preview`);
+  eq(r.status, 403, "分享令牌不放行常规接口(仍是 gate_required)");
+  r = await guest.get(`/f/${fA1}`);
+  eq(r.status, 403, "分享范围内的文件也不能走 /f/:id");
+
+  // ---- 无效 / 篡改令牌 ----
+  for (const bad of ["x", "short-token", "A".repeat(32), T.slice(0, -2) + "zz", T.toUpperCase() === T ? T.toLowerCase() : T.toUpperCase(), encodeURIComponent("../albums")]) {
+    r = await guest.get(`/share/${bad}`);
+    eq(r.status, 404, `无效令牌 ${bad.slice(0, 16)}… → 404`);
+  }
+  r = await guest.get("/share");
+  ok(r.status === 404, "删掉令牌只剩 /share → 404", String(r.status));
+
+  // ---- 私有相册的分享:凭令牌可看,但没有别的门路 ----
+  r = await admin.post("/online-shares", { kind: "album", target: st.B.code, hours: 2 });
+  ok(r.status < 300 && r.data?.token, "管理员分享私有相册 B");
+  const TB = r.data.token;
+  r = await guest.get(`/share/${TB}/media`);
+  ok(r.status === 200 && r.data.items.some((x) => x.id === fB), "游客凭令牌看到私有相册的文件");
+  r = await guest.get(`/share/${TB}/m/${fB}/preview`);
+  eq(r.status, 200, "私有相册文件预览可取");
+  await admin.put("/settings", { gate: GATE_DEFAULTS });
+  r = await guest.get(`/media/${fB}/preview`);
+  eq(r.status, 404, "关闭门禁后,私有文件仍不能走普通接口(404)");
+  r = await guest.get(`/albums/${st.B.code}`);
+  eq(r.status, 404, "私有相册仍不可直接访问");
+  r = await guest.get("/albums");
+  ok(!(r.data?.albums || []).some((a) => a.code === st.B.code), "公开相册列表里依然没有私有相册");
+  await admin.put("/settings", { gate: { ...GATE_DEFAULTS, enabled: true } });
+
+  // ---- 单文件分享 ----
+  r = await admin.post("/online-shares", { kind: "media", target: fA, hours: 1 });
+  ok(r.status < 300 && r.data?.kind === "media" && r.data.target === fA, "创建文件分享");
+  const TM = r.data.token;
+  r = await guest.get(`/share/${TM}`);
+  ok(r.status === 200 && r.data.kind === "media" && r.data.item?.id === fA && !("album" in r.data), "文件分享只返回该文件(没有相册信息)", JSON.stringify(Object.keys(r.data || {})));
+  ok(!JSON.stringify(r.json).includes(st.A.code), "文件分享响应不含所属相册 code");
+  r = await guest.get(`/share/${TM}/media`);
+  eq(r.status, 404, "文件分享没有「相册文件列表」");
+  r = await guest.get(`/share/${TM}?a=${st.A.code}`);
+  ok(r.status === 200 && r.data.kind === "media" && !("album" in r.data), "文件分享忽略 ?a= 参数,不泄露相册");
+  r = await guest.get(`/share/${TM}/m/${fA1}`);
+  eq(r.status, 404, "文件分享不能读同相册其它文件");
+  r = await guest.get(`/share/${TM}/m/${fA}/preview`);
+  eq(r.status, 200, "文件分享预览可取");
+  r = await guest.get(`/share/${TM}/m/${fA}/hd-token`);
+  eq(r.status, 200, "文件分享 HD 令牌可取");
+  r = await admin.post("/online-shares", { kind: "media", target: fA1a, hours: 1 });
+  const TM2 = r.data.token;
+  r = await guest.get(`/share/${TM}/m/${fA1a}/hd-token`);
+  eq(r.status, 404, "A 的文件分享令牌不能取 A1a 文件的 HD");
+  r = await guest.get(`/share/${TM2}/m/${fA1a}/preview`);
+  eq(r.status, 200, "另一份文件分享各自独立");
+
+  // ---- 页面:/v/<token> 与删减后缀 ----
+  let p = await html(guest, `/v/${T}`);
+  ok(p.status === 200 && !p.text.includes("这里是私人影集"), "/v/<token> 对无通行证游客直接可看(不弹入口页)", String(p.status));
+  ok(!p.text.includes(`href="/albums`) && !p.text.includes(`href="/login`), "分享页没有通往相册 / 登录页的链接");
+  p = await html(guest, "/v");
+  ok(p.status === 307 || p.status === 308, "/v → 重定向主页", String(p.status));
+  p = await html(guest, "/");
+  ok(p.text.includes("这里是私人影集"), "主页(入口页)——删减后缀的终点要通关或暗号");
+  p = await html(guest, `/v/${T}/x/y`);
+  ok(p.status === 404 || p.status === 307 || p.text.includes("这里是私人影集") || p.status === 200, "多余路径段不 5xx", String(p.status));
+  ok(p.status < 500, "多余路径段无 5xx");
+
+  // ---- 管理:列表 / 续期 / 撤销 ----
+  r = await admin.get(`/online-shares?kind=album&target=${st.A1.code}`);
+  ok(r.status === 200 && r.data.shares.length >= 2 && r.data.shares.some((s) => s.token === T), "按相册列出分享", String(r.data?.shares?.length));
+  r = await admin.get("/online-shares");
+  ok(r.data.shares.length >= 5 && r.data.shares.every((s) => typeof s.expired === "boolean" && s.url.includes("/v/")), "管理员看到全部分享");
+  r = await st.mgr.get("/online-shares");
+  ok(r.status === 200 && r.data.shares.every((s) => s.createdByName === st.names.manager), "manager 只看到自己创建的分享");
+  r = await st.mgr.patch(`/online-shares/${shA1.id}`, { hours: 5 });
+  ok(r.status === 404 || r.status === 403, "manager 不能改别人的分享", String(r.status));
+  r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 72 });
+  ok(r.status === 200 && Math.abs(new Date(r.data.expiresAt).getTime() - Date.now() - 72 * 3600_000) < 60_000, "续期:从现在起重新计时 72 小时");
+  r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 0 });
+  eq(r.status, 400, "续期同样必须是合法时长");
+  r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 5 / 60 });
+  ok(r.status === 200, "最短 5 分钟可设置");
+  r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 24 });
+  eq(r.status, 200, "改回 24 小时");
+  r = await admin.del(`/online-shares/${shDup.id}`);
+  ok(r.status === 200 && r.data?.deleted === true, "撤销分享");
+  r = await guest.get(`/share/${shDup.token}`);
+  eq(r.status, 404, "撤销后链接立即 404");
+  r = await admin.del(`/online-shares/${shDup.id}`);
+  eq(r.status, 404, "重复撤销 → 404");
+  r = await guest.get(`/share/${T}`);
+  eq(r.status, 200, "撤销另一条不影响其它分享");
+
+  // ---- 目标被删除 / 相册变更后 ----
+  r = await admin.del(`/media/${fA1a}`);
+  ok(r.status === 200, "删除被分享的文件(仅排除)");
+  r = await guest.get(`/share/${TM2}`);
+  ok(r.status === 404 || r.status === 410, "目标文件被删后文件分享失效", String(r.status));
+  r = await guest.get(`/share/${T}/m/${fA1a}`);
+  eq(r.status, 404, "已删除文件不再出现在相册分享里");
+
+  // ---- 清理:还原门禁关闭 ----
+  for (const x of [TB, TM]) {
+    const list = (await admin.get("/online-shares")).data.shares.find((s) => s.token === x);
+    if (list) await admin.del(`/online-shares/${list.id}`);
+  }
+  r = await admin.put("/settings", { gate: GATE_DEFAULTS });
+  eq(r.data?.gate?.enabled, false, "还原:门禁关闭");
+}
+
 const SECTIONS = [
   ["health", sHealth],
   ["users", sUsers],
@@ -1925,9 +2345,13 @@ const SECTIONS = [
   ["mount", sMount],
   ["url", sUrlUpload],
   ["site", sSite],
+  ["gate", sGate],
+  ["share", sShare],
   ["limits", sLimits],
 ];
-const deps = { upload: ["users", "albums"], files: ["users", "albums", "upload"], search: ["users", "albums", "upload", "files"], media: ["users", "albums", "upload", "files", "search"], mount: ["users", "albums", "upload"], url: ["users", "albums"], site: ["users", "albums", "upload", "files"], limits: ["upload"] };
+const deps = { upload: ["users", "albums"], files: ["users", "albums", "upload"], search: ["users", "albums", "upload", "files"], media: ["users", "albums", "upload", "files", "search"], mount: ["users", "albums", "upload"], url: ["users", "albums"], site: ["users", "albums", "upload", "files"], gate: ["users", "albums", "upload", "files"], share: ["users", "albums", "upload", "files"], limits: ["upload"] };
+// 入口门禁默认开启:除 gate / share 章节外,其余章节按「游客可直接浏览」的旧行为测试,开头先关闭,gate / share 章节自行开关并还原
+await admin.put("/settings", { gate: { enabled: false } });
 const need = new Set();
 if (ONLY.length) for (const o of ONLY) (deps[o] || []).forEach((d) => need.add(d)), need.add(o);
 for (const [name, fn] of SECTIONS) {

@@ -12,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { Client, ROOT, createSuite, waitFor } from "./lib/harness.mjs";
+import { Client, ROOT, createSuite, openGate, waitFor } from "./lib/harness.mjs";
 
 const BASE = process.env.BASE || "http://127.0.0.1:3100";
 const PASS = process.env.ADMIN_PASSWORD || "test-pass-123";
@@ -25,6 +25,7 @@ const { ok, eq, section, skip } = T;
 const HOME = fs.mkdtempSync(path.join(process.env.TEST_TMP || "/tmp", "pgs-cli-home-"));
 const CLI = path.join(ROOT, "cli/pgs.mjs");
 const api = new Client(BASE, { user: "admin", password: PASS });
+await openGate(BASE, "admin", PASS); // 入口门禁默认开启,CLI 测试按旧行为(游客可浏览)编写
 
 function pgs(args, { input, env = {}, noAuth = false } = {}) {
   const e = { ...process.env, HOME, PGS_URL: BASE, ...env };
