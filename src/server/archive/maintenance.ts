@@ -5,6 +5,7 @@ import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { banners, jobs } from "@/db/schema";
 import { dirs } from "../config";
+import { purgeExpiredShares } from "../shares";
 import { scheduleExtract } from "./extract";
 import { scheduleFetch } from "./fetch";
 import { DAY_MS, deleteJobRow, getJob, isRunningHere, jobLog, paramsOf, patchJob } from "./jobs";
@@ -52,6 +53,7 @@ export async function sweepJobs(): Promise<void> {
   try {
     const now = new Date();
     await sweepStaleUploads();
+    await purgeExpiredShares(); // 在线分享:过期 3 天后清除记录
 
     // 打包分享过期
     const due = await db.select().from(jobs).where(and(eq(jobs.kind, "pack"), eq(jobs.status, "done"), isNotNull(jobs.expiresAt), lt(jobs.expiresAt, now)));

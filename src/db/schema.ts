@@ -293,3 +293,28 @@ export const favorites = pgTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.mediaId, t.folderId] }), index("pgs_favorites_user_idx").on(t.userId, t.createdAt), index("pgs_favorites_media_idx").on(t.mediaId)],
 );
+
+/**
+ * 在线分享链接(浏览分享,区别于 pgs_jobs 的打包下载分享):
+ * 随机令牌 → 只读浏览一个相册(含其子相册)或单个文件的高清预览;必有过期时间;
+ * 链接是扁平的 /v/<token>,没有「上一级」可以回溯。kind = album | media,对应 album_id / media_id 二选一。
+ */
+export const shares = pgTable(
+  "pgs_shares",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull(),
+    kind: text("kind").notNull(),
+    albumId: text("album_id"),
+    mediaId: text("media_id"),
+    /** 创建时的目标名称快照(相册名 / 文件名),管理列表展示用 */
+    title: text("title").notNull().default(""),
+    createdBy: text("created_by").notNull(),
+    createdByName: text("created_by_name").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    views: integer("views").notNull().default(0),
+    lastViewAt: timestamp("last_view_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("pgs_shares_token_uq").on(t.token), index("pgs_shares_target_idx").on(t.kind, t.albumId, t.mediaId), index("pgs_shares_expires_idx").on(t.expiresAt)],
+);
