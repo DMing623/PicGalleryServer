@@ -82,14 +82,15 @@ export function checkHdToken(token: string | null, mediaId: string, user: AuthUs
 
 /* ---------- 权限 ---------- */
 
-export async function loadVisibleImage(id: string, user: AuthUser | null): Promise<Row | null> {
+/** bypassVisibility:在线分享接口已校验过分享范围,跳过相册可见性判断 */
+export async function loadVisibleImage(id: string, user: AuthUser | null, bypassVisibility = false): Promise<Row | null> {
   if (!ID_RE.test(id)) return null;
   const [row] = await db.select(HD_COLS).from(media).where(eq(media.id, id)).limit(1);
   if (!row) return null;
   // 挂载目录里已消失(宽限期内)的文件不再提供高清预览
   if (row.missingAt) return null;
   // 游客:仅公开相册;登录用户:需具备浏览权限
-  if (!(await canSee(row.albumId, user))) return null;
+  if (!bypassVisibility && !(await canSee(row.albumId, user))) return null;
   return row;
 }
 
@@ -400,9 +401,9 @@ export async function versionOf(row: Row): Promise<string | null> {
 
 /* ---------- 对外入口 ---------- */
 
-export async function requestHdToken(req: Request, id: string, user: AuthUser | null, ip: string, widthRaw: string | null) {
+export async function requestHdToken(req: Request, id: string, user: AuthUser | null, ip: string, widthRaw: string | null, bypassVisibility = false) {
   await guardHd({ ip, userId: user?.id ?? null, mediaId: id }, "token");
-  const row = await loadVisibleImage(id, user);
+  const row = await loadVisibleImage(id, user, bypassVisibility);
   if (!row) {
     await hdStrike(ip, user?.id ?? null, id, "token_for_invisible_media");
     throw E.notFound("文件不存在");
@@ -413,7 +414,7 @@ export async function requestHdToken(req: Request, id: string, user: AuthUser | 
   return { ...issueHdToken(row.id, user, width), id: row.id };
 }
 
-export async function serveHd(req: Request, id: string, user: AuthUser | null, ip: string): Promise<Response> {
+export async function serveHd(req: Request, id: string, user: AuthUser | null, ip: string, bypassVisibility = false): Promise<Response> {
   const url = new URL(req.url);
   const uid = user?.id ?? null;
 
@@ -426,7 +427,7 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
   // 2) 独立限流 + 异常检测(IP / 用户 / 媒体)
   await guardHd({ ip, userId: uid, mediaId: id }, "serve");
   // 3) 每次请求重新校验媒体与相册访问权限(缓存命中同样适用)
-  const row = await loadVisibleImage(id, user);
+  const row = await loadVisibleImage(id, user, bypassVisibility);
   if (!row) {
     await hdStrike(ip, uid, id, "invisible_media");
     throw E.notFound("文件不存在");

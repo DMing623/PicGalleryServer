@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** 与 layout.tsx 头部内联脚本共用的存储键(脚本在首屏前判断是否已同意,避免已同意用户闪现弹窗) */
@@ -53,7 +54,7 @@ const SECTIONS: Array<{ title: string; items: string[] }> = [
 export const DISCLAIMER_SECTIONS: Array<{ title: string; items: string[] }> = SECTIONS;
 
 /** 启动页之后弹出的警告:必须滚动阅读到底并等待倒计时结束,点击「同意」后才会消退,露出被模糊的相册主界面。 */
-export default function Disclaimer() {
+function DisclaimerInner({ immediate }: { immediate: boolean }) {
   const [accepted, setAccepted] = useState(false);
   const [gone, setGone] = useState(false);
   const [ready, setReady] = useState(false);
@@ -75,14 +76,14 @@ export default function Disclaimer() {
 
   // 等启动页结束后再弹出
   useEffect(() => {
-    if ((window as unknown as { __pgsSplashDone?: boolean }).__pgsSplashDone) {
+    if (immediate || (window as unknown as { __pgsSplashDone?: boolean }).__pgsSplashDone) {
       setReady(true);
       return;
     }
     const h = () => setReady(true);
     window.addEventListener("pgs:splash-done", h);
     return () => window.removeEventListener("pgs:splash-done", h);
-  }, []);
+  }, [immediate]);
 
   const measure = useCallback(() => {
     rafRef.current = 0;
@@ -197,4 +198,11 @@ export default function Disclaimer() {
       </div>
     </div>
   );
+}
+
+/** 免责声明外壳:入口页 / 登录页不出现;在线分享页(没有启动页)直接弹出 */
+export default function Disclaimer({ active = true }: { active?: boolean }) {
+  const pathname = usePathname() ?? "/";
+  if (!active || pathname === "/login" || pathname.startsWith("/login/")) return null;
+  return <DisclaimerInner immediate={pathname.startsWith("/v/")} />;
 }

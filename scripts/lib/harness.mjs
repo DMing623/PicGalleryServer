@@ -256,3 +256,16 @@ export async function resetPgDb(name, adminUrl = process.env.PG_ADMIN_URL || "po
 export function sizeOfDir(dir) {
   return listFilesRec(dir).reduce((n, f) => n + fs.statSync(f).size, 0);
 }
+
+/**
+ * 关闭「入口门禁」(游客先通关小游戏的设置,默认开启)。除专门测门禁的章节外,
+ * 其余测试都按「游客可直接浏览公开相册」的行为编写,所以在开头调用一次。幂等。
+ */
+export async function openGate(base, user, password) {
+  const r = await fetch(`${base.replace(/\/$/, "")}/api/v1/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: "Basic " + Buffer.from(`${user}:${password}`).toString("base64"), "x-real-ip": "10.99.0.1" },
+    body: JSON.stringify({ gate: { enabled: false } }),
+  });
+  if (!r.ok) throw new Error(`关闭入口门禁失败: ${r.status} ${(await r.text()).slice(0, 200)}`);
+}

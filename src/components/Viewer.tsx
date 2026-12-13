@@ -8,6 +8,7 @@ import { bytes, dateTime } from "@/lib/format";
 import { useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 import FileKeyPanel from "./FileKeyPanel";
+import ShareDialog, { ShareIcon } from "./ShareDialog";
 import type { MediaItem } from "./Gallery";
 import MetaPanel, { type Meta } from "./MetaPanel";
 import { NoteCard, NoteModal } from "./NotePanel";
@@ -145,6 +146,7 @@ export default function Viewer({
   const [panel, setPanel] = useState(false);
   /** 备注:独立卡片 + 弹窗(NotePanel.tsx)。note = 编辑草稿;已保存的值取 d.note */
   const [noteOpen, setNoteOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [noteEdit, setNoteEdit] = useState(false);
   const [noteErr, setNoteErr] = useState("");
   const [noteConfirming, setNoteConfirming] = useState(false);
@@ -591,6 +593,11 @@ export default function Viewer({
                   {rawMode ? "HD" : "原"}
                 </button>
               )}
+              {can("share") && cur.status === "ready" && (
+                <button className={circle} onClick={() => setShareOpen(true)} aria-label="分享" title="生成在线分享链接(随机链接、限时有效)">
+                  <ShareIcon size={17} />
+                </button>
+              )}
               <button className={`${circle} ${panel ? "!bg-white !text-black" : ""}`} onClick={() => setPanel((p) => !p)} aria-label="图片详情" title="图片详情 (I)">ⓘ</button>
             </div>
           </div>
@@ -742,6 +749,20 @@ export default function Viewer({
                 </section>
               )}
 
+              {d && can("share") && d.status === "ready" && (
+                <section className="panel cv-item rounded-2xl p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">在线分享</h3>
+                      <p className="muted mt-0.5 text-xs">生成限时随机链接,持链接者免登录查看{d.kind === "video" ? "该视频" : "高清预览图"}。</p>
+                    </div>
+                    <button className="btn btn-primary shrink-0 !py-1 text-xs" onClick={() => setShareOpen(true)}>
+                      <ShareIcon size={14} /> 分享
+                    </button>
+                  </div>
+                </section>
+              )}
+
               {d?.canEdit && (
                 <div className="flex flex-wrap gap-2">
                   <button className="btn !py-1 text-xs" onClick={async () => { await api(`/media/${d.id}/reprocess`, { method: "POST" }); await load(true); }}>重新生成缩略图/元数据</button>
@@ -752,6 +773,7 @@ export default function Viewer({
           </aside>
         )}
       </div>
+      {shareOpen && <ShareDialog kind="media" target={cur.id} title={shownName} onClose={() => setShareOpen(false)} />}
       {noteOpen && d && (
         <NoteModal
           fileName={shownName}

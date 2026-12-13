@@ -8,6 +8,7 @@ import { bytes } from "@/lib/format";
 import { EXPIRY_CHOICES, type JobDto, absUrl, copyText, jobActive, jobFraction } from "@/lib/jobs";
 import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
+import { OnlineShareList } from "../ShareDialog";
 
 /**
  * 设置 → 分享:打包分享的管理页。
@@ -200,6 +201,7 @@ export default function ShareTab({ active }: { active: boolean }) {
 
   return (
     <div className="space-y-3 py-3">
+      <OnlineShareList active={active} />
       <div className="panel rounded-2xl p-3 text-sm">
         <div className="font-medium">🗜️ 打包分享</div>
         <p className="muted mt-1 text-xs">

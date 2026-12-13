@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { authenticate, can, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
+import { gateBlocks, gateDenied, isGateExempt } from "./gate";
 import { ApiError, E, fail, hasNul, ok } from "./http";
 import { ensureReady } from "./ready";
 
@@ -92,6 +93,8 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       // 登录接口本身不需要先鉴权:避免"用 Basic 登录"时先跑一次 scrypt 再跑一次
       const skipAuth = r.access === "public" && parts[0] === "auth" && parts[1] === "login";
       const user = skipAuth ? null : await authenticate(req, ip);
+      // 入口门禁:游客(未登录)必须持有通行证才能访问图库类接口(登录 / 入口 / 在线分享等豁免)
+      if (!user && !isGateExempt(parts) && (await gateBlocks(req, null))) throw gateDenied();
       if (r.access !== "public") {
         if (!user) throw E.unauthorized();
         if (r.access !== "user" && !can(user, r.access)) throw E.forbidden(`需要权限: ${r.access}`);

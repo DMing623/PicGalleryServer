@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 export interface SplashConf {
@@ -46,7 +47,7 @@ function calcVisualUnits(chars: string[]): number {
  * - url 模式 = https 图片 / 视频 / 网页
  * - 每个标签页会话只显示一次,支持点击「跳过」或按 Esc / Space 立即进入画廊。
  */
-export default function Splash({ conf }: { conf: SplashConf }) {
+function SplashInner({ conf }: { conf: SplashConf }) {
   const [visible, setVisible] = useState(conf.enabled);
   const [leaving, setLeaving] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -570,4 +571,14 @@ export default function Splash({ conf }: { conf: SplashConf }) {
       </button>
     </div>
   );
+}
+
+/**
+ * 启动页外壳:只在「已通过入口」(登录用户 / 持有游客通行证 / 入口已关闭)时挂载,
+ * 且不出现在登录页与在线分享页。入口页(小游戏)、登录页看不到任何图库内容,也就不会先闪一下启动页。
+ */
+export default function Splash({ conf, active = true }: { conf: SplashConf; active?: boolean }) {
+  const pathname = usePathname() ?? "/";
+  if (!active || pathname === "/login" || pathname.startsWith("/login/") || pathname.startsWith("/v/")) return null;
+  return <SplashInner conf={conf} />;
 }

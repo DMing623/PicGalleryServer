@@ -127,7 +127,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -152,7 +152,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(10 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(13 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
@@ -162,6 +162,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ perf.ts                     滚动流畅度工具:installScrollWatcher(滚动中给 <html> 置 data-scrolling)、deferWhileScrolling(轮询回调滚动中不执行、结束后补跑)、keepStable(数据未变保持引用)
    │   ├─ favstore.ts                 收藏状态的前端共享仓库(模块级 Map + `useSyncExternalStore`):瓦片/查看器的「♥」读同一份状态,乐观更新失败回滚;`toggleFav / unfav / seedFavs`;事件 `pgs:favchanged / pgs:favpick / pgs:favtoast`
    │   ├─ tzday.ts                    按 IANA 时区做「日历日」换算的纯函数(前后端共用):`dayRangeIso`(YYYY-MM-DD 闭区间→UTC ISO 区间)、`zonedDayStartMs`、`ymdOfInstant`;时间线以站点时区的整天为最小单位
+   │   ├─ gate-games.ts               入口小游戏纯逻辑(前后端共用,无 IO):2048 / 贪吃蛇 / 钓鱼的确定性规则、四档难度表 `gameParams`、种子随机数 `rngOf`、**服务端重放核验 `verifyGame(game, level, seed, log)`**(规则改动会让进行中的挑战失效)
+   │   ├─ zodiac.ts                   黄道十二宫定义 `SIGNS`(名称/符号/主色/示意星点与连线)、暗号序列校验 `validSequence`(3~8 个 0~11);入口场景与设置页「入口」编辑器共用
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
    │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
@@ -184,6 +186,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ albums.ts                   相册树缓存、可见性、统计、创建/挂载/改/删、目录扫描、文件搬迁(1100+ 行,最大的单文件)
    │   ├─ blocklist.ts                删除黑名单:写入/列出/解除(恢复记录+重生成派生图)/彻底删除
    │   ├─ favorites.ts                收藏夹(按用户隔离):分类增删改、收藏/改归类/取消、列表计数 `listFolders`、`favIdsOf`(给列表打 `fav` 标记)、媒体/用户删除时清理;列表查询在 `media/service.ts#listFavoriteMedia`
+   │   ├─ gate.ts                     入口门禁:通行证 Cookie `pgs_gate`(HMAC、24h 可配、代数 epoch 可一键撤销)、`gateBlocks/hasGatePass/issuePass`、`isGateExempt` 豁免前缀、星座暗号 `checkSigil`(只比末尾、按 IP 限流静默失败)、小游戏挑战 `newChallenge/solveChallenge`(签名种子 + 一次性 nonce + 重放 + 最短墙钟时间)
+   │   ├─ shares.ts                   在线分享:`createShare/listShares/updateShare/deleteShare`(必带有效期 5 分钟~365 天)、`openShare`(令牌→范围:相册+子孙相册 / 单文件)、`shareInfo/shareList/shareMediaDetail`(只读、无元数据与备注、面包屑不含上级)、`purgeExpiredShares`
+   │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
    │   ├─ files.ts                    serveMedia():thumb/preview/file/stream 的授权与输出(Range/ETag;无效密钥限流走 clientIp)
@@ -197,6 +202,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ zipwrite.ts             自写 stored ZIP 写入器(单遍写、回填 CRC、自动 Zip64、可选 WinZip AES-256)
    │   │   └─ maintenance.ts          重启恢复未完成任务 + 每分钟清扫(过期分享、24h 残留、孤儿文件、陈旧记录)
    │   ├─ api/jobs.ts                 /jobs/* /shares/* /banners/* 路由(§8.12)
+   │   ├─ api/gate.ts                 /gate/*  入口门禁(info/challenge/solve/sigil 对游客开放;config/revoke 需 settings,§8.14)
+   │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / s3,materialize()
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
@@ -255,6 +262,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ (app)/albums/[code]/page.tsx  相册详情(子相册 + 图库 + 相册内搜索);code=_unsorted 为未归类
    │   ├─ (app)/settings/page.tsx     设置页
    │   ├─ login/page.tsx              登录页
+   │   ├─ v/page.tsx                  /v(缺令牌)→ 重定向主页
+   │   ├─ v/[token]/page.tsx          在线分享页 /v/<token>:不经门禁、不含 Shell,渲染 `ShareView`
+   │   ├─ v/[token]/[...rest]/page.tsx  令牌后多余路径 → 重定向主页
    │   ├─ f/[id]/route.ts             公开文件链接 /f/<id>[.ext][?key=][&dl=1]
    │   ├─ api/health/route.ts         平台健康检查(DB select 1)
    │   └─ api/v1/[[...path]]/route.ts REST 入口:GET/POST/PUT/PATCH/DELETE 全部转交 server/router.dispatch(HEAD 当 GET 处理)
@@ -290,6 +300,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
+       ├─ ShareDialog.tsx             在线分享弹窗(相册页头 / 查看器顶栏的分享图标):时长预设 + 自定义(必须设有效期)、生成随机链接、复制、续期、撤销、已有链接列表
+       ├─ ShareView.tsx               在线分享只读页:相册瀑布流 + 子相册导航(`?a=` 仅在分享范围内,面包屑无上级)、HD 预览缩放、视频播放、到期倒计时;没有任何指向主页 / 相册 / 登录的链接
+       ├─ gate/GatePage.tsx           入口页(游客无通行证时的主域名):星座场景 + 小游戏卡片 + 「我有许可」→ /login
+       ├─ gate/GateGames.tsx          三个小游戏的前端实现(2048 / 贪吃蛇 / 钓鱼),记录操作日志,通关后 POST /gate/solve
+       ├─ gate/ZodiacScene.tsx        黄道十二宫背景:每个星座各有点击动画;**静默**记录点击历史并交给 /gate/sigil,界面上没有任何提示
+       ├─ gate/gate.css               入口页样式(始终深色,与站点主题无关)
        ├─ Disclaimer.tsx              免责声明弹窗(需滚动到底并等待 6 秒;localStorage 记 30 天;layout 内联脚本先行判断)
        ├─ Pwa.tsx                     注册 Service Worker(仅生产)与"安装到主屏幕"事件
        ├─ DevI18n.tsx                 仅 `next dev` 生效:Next 开发悬浮球汉化(生产不渲染)
@@ -300,6 +316,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择)/BlocklistTab/KeysTab/UsersTab
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认
+           ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
 ```
@@ -388,6 +405,23 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 `admin` 称号与环境变量管理员等价。环境变量管理员(`source=env`)不可被删除/禁用/降权,其密码仅能通过 `ADMIN_PASSWORD` 修改。
 
+### 4.6 入口门禁与在线分享(v1.6.9)
+
+**入口门禁**(`server/gate.ts`;设置页「入口」,`site.gate.enabled` 默认开启,关闭 = 旧行为):
+
+- 游客(未登录)访问公开图库必须持有通行证 Cookie `pgs_gate`(HttpOnly、SameSite=Lax、默认 24 小时,1~168 可配)。没有通行证时,**页面**:根布局与 `(app)/layout.tsx` 经 `pageAccess()` 渲染入口页(URL 不变,所以删减 / 乱改后缀都落在入口页);**接口**:`router.ts#dispatch` 对未豁免前缀返回 `403 gate_required`;`/f/:id`(无 `key=`)同理,浏览器导航请求(`Sec-Fetch-Mode: navigate`)改为 302 回主页。登录用户不受影响。
+- 豁免前缀(`isGateExempt`):`auth`(登录页要用)、`gate`、`share`(自带令牌)、`branding`、`site`、`health`。**登录页 `/login` 不在 `(app)` 分组内,不含任何图库内容**;入口页右下「我有许可」进入它。
+- 通行证两种来源,**无其他后门**:① 小游戏通关:`POST /gate/challenge` 签发(种子 + 难度 + 一次性 nonce,签名令牌);客户端按同一份确定性规则(`lib/gate-games.ts`)游玩并记录操作日志;`POST /gate/solve` 由服务端**重放日志**核验目标,同时要求墙钟时间 ≥ 对局最短耗时(防瞬间伪造),挑战只能提交一次;② 星座暗号:背景里的十二宫可点击,每个星座都有各自的点击动画(与暗号是否正确无关,一视同仁);点击历史静默提交 `POST /gate/sigil`,服务端只比较**末尾**是否等于暗号,**无论对错都返回 200**,失败按 IP 计数 / 限流后静默拒绝,界面无任何提示。
+- 暗号 / 小游戏 / 难度 / 时长在设置 → 入口配置;暗号首次使用时随机生成并持久化。「撤销所有游客通行证」使 `epoch+1`,旧证立即失效。通关或暗号成功后清除 `sessionStorage["pgs-splash"]` 并刷新:顺序为 **入口页 → 启动页 → 免责声明 → 公开图库**。
+- 页面 / 接口外壳依赖的 `getSite()` 缓存放在 `globalThis`(Next 的页面与路由处理器是不同 bundle,模块级缓存会让门禁开关在页面上延迟生效)。
+
+**在线分享**(`server/shares.ts`;权限沿用 `share`,默认管理者及以上):
+
+- 相册页头与文件详情(查看器顶栏)的分享图标 → `ShareDialog`:必须选择有效期(5 分钟~365 天,预设 + 自定义),生成链接 `…/v/<随机令牌>`。设置 → 分享 里有总览(续期 / 撤销)。
+- 相册分享 = 该相册 + 全部子孙相册的**只读**浏览(缩略 / 预览 / 带水印 HD / 视频播放),**无原文件、无 EXIF 与备注、无路径**;文件分享 = 仅该文件的高清预览。
+- 链接是扁平的,**无法回溯上级**:页面 `/v/<token>`(不经门禁、不含 Shell);子相册导航用 `?a=<code>`,服务端只接受分享范围内的相册(父相册 / 无关相册一律 404),面包屑从分享根开始;文件分享忽略 `?a=`。删掉令牌只剩 `/v`、或令牌后加路径,都重定向到主页——没有通行证的游客在那里看到入口页(通关或暗号才能继续)。
+- 授权只在 `/api/v1/share/:token/**` 内:每个请求先 `openShare`(令牌 / 过期 / 按 IP 对无效令牌限流,统一 404),再确认目标在范围内,然后以 `shareOk` 复用 `serveMedia`(跳过相册可见性,**绝不输出原文件**)与 HD 管线(`bypassVisibility`)。
+
 ## 5. 数据模型(`src/db/schema.ts`)
 
 所有表以 `pgs_` 为前缀。
@@ -402,7 +436,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有两个 key:`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone`。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有两个 key:`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -415,6 +449,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 **pgs_fav_folders**(收藏夹分类,**按用户隔离**):`id`(12 位随机,PK) `user_id` `name`(≤30 字符,同一用户内不区分大小写唯一,由服务端校验) `sort_order` `created_at`;索引 `(user_id, sort_order)`。每个用户最多 100 个分类;所有读写都带 `user_id` 条件,用户之间互不可见,删除用户时一并清除。
 
 **pgs_favorites**(收藏标识,**只是指向,不复制也不移动源文件**):`user_id` + `media_id` + `folder_id` 复合主键 `created_at`;索引 `(user_id, created_at)`、`media_id`。`folder_id=''` 表示「未分类」。不变量:同一 (用户, 媒体) 要么只有一行 `''`,要么只有若干真实分类行(一个媒体可同时归入多个分类);「已收藏」= 至少有一行。删除分类 → 其下仅属于该分类的收藏退回「未分类」;媒体被删除(`albums.ts#deleteMediaByIds`)→ 清除所有用户对它的标识;列表只返回「仍存在且该用户当前有权查看」的媒体(相册被设为私有后,无权用户的收藏会自动隐藏,恢复可见后重新出现)。
+
+**pgs_shares**(在线分享,区别于 `pgs_jobs` 的打包下载分享):`id`(PK) `token`(唯一,24 字节随机 base64url) `kind`(`album|media`) `album_id` / `media_id`(二选一) `title`(创建时名称快照) `created_by` `created_by_name` `created_at` `expires_at`(必填) `views` `last_view_at`;索引 `token`(唯一)、`(kind, album_id, media_id)`、`expires_at`。过期后记录保留 3 天(管理列表显示「已过期」),随后由每分钟清扫 `purgeExpiredShares` 删除。
 
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
@@ -448,7 +484,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `checkLoginRate / checkUserRate / recordLoginFailure / clearLoginFailures`:IP 维度 10 次/10 分钟、用户名维度 20 次/10 分钟,超限 429。**用户名维度只拦「陌生来源」**:曾用正确密码从同一 IP 登录过的 (用户名, IP) 不受锁定影响(`trustedSources`,进程内存),防止匿名刷错误密码把真实用户/env 管理员锁死;`POST /auth/password` 的旧密码校验共用同一套限流。
 
 ### 6.5 `settings.ts`
-`getSite()`(5 秒内存缓存)、`patchSite(patch)`(校验:主题预设白名单、`#RRGGBB`、启动页 URL 必须 `https://`、时长 800~20000ms)、`setIcon(version,mime)`、`publicSite(s)`(面向游客的子集,含 `iconUrl`)。
+`getSite()`(5 秒缓存,存放在 `globalThis.__pgsSiteCache` 以便页面 / 路由 bundle 共享)、`patchSite(patch)`(校验:主题预设白名单、`#RRGGBB`、启动页 URL 必须 `https://`、时长 800~20000ms)、`setIcon(version,mime)`、`publicSite(s)`(面向游客的子集,含 `iconUrl`)。
+
+`SiteSettings.gate`(`GateSetting`)的校验在 `patchSite`:`level` 1~4、`passHours` 1~168、`games` ⊆ `GAME_IDS` 且非空、`sequence` 3~8 个 0~11、`epoch` 非负整数。入口门禁的运行时逻辑见 §4.6 与 `server/gate.ts`。
 
 ### 6.6 `albums.ts`
 - 树缓存:`loadTree()`(10 秒 TTL,写操作后调用 `invalidateAlbums()`;有 in-flight 合并,并随树一起缓存游客可见集合 `publicIds`),`descendants / breadcrumbs / effectivelyPublic`。媒体数量变化用 `invalidateMediaCaches()`(2 秒防抖),不要用 `invalidateAlbums()`。
@@ -944,6 +982,43 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | DELETE `/favorites/item/:mediaId` | user | — | 取消收藏 |
 
 
+### 8.14 入口门禁(定义在 `server/api/gate.ts`;除 config / revoke 外均**不受门禁限制**,流程见 §4.6)
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/gate/info` | public | — | 入口配置:`enabled、level、levelName、passHours、games[{id,name,brief,goal,sec}]、hasPass、loggedIn`;**不含暗号** |
+| POST `/gate/challenge` | public | `{game}` | 开一局(IP 限流 40/分):返回 `{challenge, seed, game, level, goal, sec, tickMs}`;未启用的游戏 400 |
+| POST `/gate/solve` | public | `{challenge, log}` | 服务端重放核验(IP 限流 20/分),通过 → `{passed:true, hours}` + `Set-Cookie: pgs_gate`;失败 400 `gate_failed`;挑战只能用一次 |
+| POST `/gate/sigil` | public | `{seq:number[]}` | 提交最近的星座点击历史;**始终 200**,匹配暗号时 `{ok:true}` + `Set-Cookie`,否则 `{ok:false}`;限流 / 格式错误同样静默 |
+| GET `/gate/config` | settings | — | 完整入口设置(含暗号;尚未生成则先随机生成) |
+| POST `/gate/revoke` | settings | — | 撤销所有游客通行证(`epoch+1`),返回 `{epoch}` |
+
+入口设置本身通过 `PUT /settings` 的 `gate` 字段保存(见 §8.2,校验见 §6.5)。
+
+### 8.15 在线分享(定义在 `server/api/shares.ts`,流程见 §4.6)
+
+管理接口(权限 `share`;admin 看全部,其余只看 / 改自己创建的):
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| POST `/online-shares` | share | `{kind:"album"\|"media", target:<相册code\|文件id>, hours}` | 创建;`hours` 必填(0.0833~8760);创建者本人必须能看到目标,`_unsorted` 与未就绪文件 400;返回含 `token、url、expiresAt` |
+| GET `/online-shares` | share | `kind`、`target` | 列表(最多 500,含 `expired、views、targetMissing`) |
+| PATCH `/online-shares/:id` | share | `{hours}` | 从现在起重新计时 |
+| DELETE `/online-shares/:id` | share | — | 撤销,链接立即 404 |
+
+公开接口(凭令牌,不受门禁限制;无效 / 过期统一 404,按 IP 限流无效令牌):
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/share/:token` | public | `a`(子相册 code)、`count=1` | 相册:当前相册 + 子相册 + 面包屑(仅分享范围内);文件:详情 `item` |
+| GET `/share/:token/media` | public | `a`、`offset`、`limit` | 相册分享的文件列表(当前相册自身);文件分享 404 |
+| GET `/share/:token/m/:id` | public | — | 文件详情(无 EXIF / 备注 / 路径),范围外 404 |
+| GET `/share/:token/m/:id/thumb` | public | — | 缩略图 |
+| GET `/share/:token/m/:id/preview` | public | — | 预览图(`dl=1` 也只给预览) |
+| GET `/share/:token/m/:id/hd-token` | public | `w` | 申请 HD 令牌(与 `/media/:id/hd-token` 共用限流) |
+| GET `/share/:token/m/:id/hd` | public | `t` | 带水印 HD 预览 |
+| GET `/share/:token/m/:id/stream` | public | `t` | 视频播放(沿用播放令牌与 Range) |
+
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
@@ -1104,6 +1179,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改令牌有效期 / 强制下线 | `SESSION_DAYS`;强制下线调用 `auth.ts#bumpTokenVersion(userId)` |
 | 改挂载目录白名单 / 只读 | `ALLOWED_MOUNT_ROOTS`;`albums.ts#assertMountAllowed`、`pgs_albums.readonly` |
 | 新增主题预设 | `lib/theme.ts#PRESETS`(自动出现在设置页) |
+| 改入口门禁(开关 / 通行证 / 暗号 / 小游戏难度 / 豁免接口) | 服务端 `server/gate.ts`(通行证、暗号、挑战)、`server/api/gate.ts`、`router.ts`(游客拦截)、`page-access.ts` + `app/layout.tsx` / `app/(app)/layout.tsx`(页面外壳)、`app/f/[id]/route.ts`;设置 `server/settings.ts#GateSetting`;前端 `components/gate/*`(入口页)与 `settings/GateTab.tsx`;规则 `lib/gate-games.ts`(**前后端共用,改规则会让进行中的挑战失效**);星座数据 `lib/zodiac.ts`;测试 `scripts/unit/gate.test.mjs` + e2e `gate` 章节 |
+| 改在线分享(范围 / 有效期 / 页面) | 服务端 `server/shares.ts` + `server/api/shares.ts`(输出复用 `files.ts#serveMedia` 的 `shareOk` 与 `hd/service.ts` 的 `bypassVisibility`);表 `pgs_shares`;前端 `components/ShareDialog.tsx`(弹窗)、`ShareView.tsx`(`/v/<token>` 只读页)、`settings/ShareTab.tsx`(总览);入口:`AlbumsView.tsx` 页头 / `Viewer.tsx` 顶栏;测试 e2e `share` 章节 |
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
 | 改挂载相册「重新扫描」的提示与自动刷新 | `components/AlbumActions.tsx#rescan`(扫描结果 → 先派发 `pgs:albums`(相册头部计数/子相册)与 `pgs:changed`(图库 `silentRefresh`,不整页刷新、不清空、不动滚动位置),再用 `lib/favstore.ts#favToast(msg, ms)` 的不阻塞轻提示报告;仅深层目录被截断时弹对话框);服务端 `albums.ts#scanAlbum`、路由 `api/albums.ts#/albums/:code/scan` |
 | 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx`(标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
@@ -1171,6 +1248,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻切回浏览态,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。
+- **入口页 / 分享页 / 登录页的外壳规则**:入口页(`GatePage`)、`/login`、`/v/*` 都不渲染 `Shell`;`Splash` / `Disclaimer` 只在「已通过入口」时挂载(根布局把 `blocked` 传给它们),且不出现在登录页与分享页(分享页的免责声明立即弹出)。入口页的星座背景**不得**出现任何提示(光标、文案、高亮);所有星座点击一视同仁地播放各自动画。`api()` 收到 `403 gate_required`(通行证过期 / 被撤销)会刷新一次页面以回到入口页。
 - 启动页每个标签页会话只显示一次(`sessionStorage["pgs-splash"]`),支持点击「跳过」或按 `Esc`/`Space` 立即关闭;内置模式针对可替换 `title`/`subtitle` 自动计算视觉宽度权重并做逐字 3D 快门翻转揭示、12 层纵深挤出与镜面反射;`url` 模式按扩展名选择 `<img>`/`<video>`/`<iframe sandbox="allow-scripts">`。
 
 ## 14. 性能与安全设计要点
@@ -1184,6 +1262,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 水印在服务端合成进最终 WebP 像素(默认透明度 8%),前端不会先展示无水印大图;游客且域名可信时缓存水印成品(`cache/hd/` 下带 `.<wmFp8>` 后缀的文件),每次请求仍先完整校验令牌、限流与可见性;高清缓存目录不对外暴露;水印层缓存变体上限 24,**FIFO** 淘汰。
 - 数据库连接池无条件缓存到 `globalThis` 并监听 `error` 事件(避免空闲连接出错杀死进程),带 `statement_timeout`。
 - **内存模型**:进程 RSS 的主要来源是 sharp/libvips 的解码工作集(随输入像素、格式布局、并发数增长),而不是 V8 堆,也不是输出 Buffer;实测数据与推导见 §16。
+- 入口门禁:通行证与挑战均为 HMAC 签名令牌(沿用 `SESSION_SECRET`);小游戏通关靠服务端**重放日志 + 最短墙钟耗时 + 一次性 nonce**,暗号接口对错一律 200 并按 IP 限流,暗号不进入任何公开响应;在线分享的令牌是 24 字节随机数,无效令牌按 IP 限流,分享接口只输出预览 / HD(带水印),永不输出原文件。
 - 已知边界:播放令牌 + `Sec-Fetch-Dest` 校验只能防"直接下载",无法阻止录屏/抓包;进程内队列、限流与缓存均为单进程内存,**仅支持单实例部署**;`/media/import` 仍是同步长请求。
 
 ## 15. 开发与验证

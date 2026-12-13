@@ -8,6 +8,7 @@ import { keepStable } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
 import PackDialog from "./PackDialog";
+import ShareDialog, { ShareIcon } from "./ShareDialog";
 import { navigateApp, useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 import Gallery from "./Gallery";
@@ -234,6 +235,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const showManage = can("album.manage");
   const canShare = can("share");
   const [packOpen, setPackOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const headRef = useRef<HTMLDivElement>(null);
   const pinned = useScrolledPast(headRef, !!code && code !== "_unsorted" && !!detail);
 
@@ -377,6 +379,11 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
           actions={
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               {canShare && (
+                <button className="btn !px-2.5 !py-1 text-xs" title="生成在线分享链接(随机链接、限时有效,持链接者免登录只读浏览)" aria-label="分享相册" onClick={() => setShareOpen(true)}>
+                  <ShareIcon size={15} />
+                </button>
+              )}
+              {canShare && (
                 <button className="btn !py-1 text-xs" title="打包该相册(只打包不压缩,可设密码与有效期)" aria-label="打包相册" onClick={() => setPackOpen(true)}>
                   🗜️ 压缩包
                 </button>
@@ -386,6 +393,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
           }
         />
         {detail.rootPath && <p className="muted mt-1 break-all text-xs">📂 {detail.rootPath}</p>}
+        {shareOpen && <ShareDialog kind="album" target={detail.code} title={detail.name} onClose={() => setShareOpen(false)} />}
         {packOpen && <PackDialog target={{ mode: "album", code: detail.code, name: detail.name, hasChildren: detail.children.length > 0 }} onClose={() => setPackOpen(false)} />}
         {detail.description && <p className="mt-2 break-all text-sm">{detail.description}</p>}
       </div>

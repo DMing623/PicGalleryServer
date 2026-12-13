@@ -360,6 +360,8 @@ export async function serveMedia(
   id: string,
   variant: "thumb" | "preview" | "file" | "stream",
   user: AuthUser | null,
+  /** shareOk:调用方(在线分享接口)已确认该文件在分享范围内 → 跳过相册可见性;只用于 thumb / preview / stream,绝不用于原文件 */
+  opts: { shareOk?: boolean } = {},
 ): Promise<Response> {
   const url = new URL(req.url);
   if (id.includes("\u0000")) throw E.notFound("文件不存在");
@@ -388,14 +390,15 @@ export async function serveMedia(
     }
   }
   const privileged = can(user, "original");
-  const visible = keyOk || (await canSee(row.albumId, user));
+  const visible = keyOk || opts.shareOk === true || (await canSee(row.albumId, user));
   if (!visible) throw E.notFound("文件不存在");
-  const publicCache = !user && !keyOk;
+  const publicCache = !user && !keyOk && !opts.shareOk;
 
   if (variant === "thumb" || variant === "preview") {
     return serveDerived(req, id, variant, row.filename, publicCache);
   }
   if (variant === "file") {
+    if (opts.shareOk) throw E.notFound("文件不存在"); // 在线分享不提供原文件
     if (keyOk || privileged) return serveOriginal(req, row, url.searchParams.get("dl") === "1");
     const stem = row.filename.replace(/\.[^.]+$/, "");
     return serveDerived(req, id, "preview", row.filename, publicCache, `${stem}.webp`);

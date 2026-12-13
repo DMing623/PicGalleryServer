@@ -1,0 +1,175 @@
+/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 */
+/* 入口页(游客门禁):深空背景 + 星座星盘 + 小游戏卡片。与站点主题无关,始终深色。 */
+
+.gate-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  color: #e9edff;
+  background: radial-gradient(ellipse at 50% 38%, #151a3d 0%, #0a0d26 48%, #04050f 100%);
+  font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.gate-sky { position: absolute; inset: 0; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.gate-sky > * { pointer-events: none; }
+
+.gate-nebula {
+  position: absolute; inset: -20%;
+  background:
+    radial-gradient(40% 32% at 22% 28%, rgba(112, 82, 255, 0.28), transparent 70%),
+    radial-gradient(36% 30% at 78% 70%, rgba(40, 170, 255, 0.2), transparent 70%),
+    radial-gradient(30% 26% at 70% 18%, rgba(255, 90, 160, 0.14), transparent 70%);
+  animation: gate-drift 38s ease-in-out infinite alternate;
+  filter: blur(8px);
+}
+@keyframes gate-drift { to { transform: translate3d(3%, -2%, 0) rotate(4deg) scale(1.08); } }
+
+.gate-stars { position: absolute; inset: 0; background-repeat: repeat; animation: gate-twinkle 4.5s ease-in-out infinite alternate; }
+.gate-stars-a {
+  background-image:
+    radial-gradient(1.2px 1.2px at 12px 18px, #fff, transparent 60%), radial-gradient(1px 1px at 84px 96px, #cfd8ff, transparent 60%),
+    radial-gradient(1.4px 1.4px at 150px 44px, #fff, transparent 60%), radial-gradient(1px 1px at 196px 140px, #bcd0ff, transparent 60%),
+    radial-gradient(1.2px 1.2px at 52px 160px, #fff, transparent 60%);
+  background-size: 220px 190px;
+}
+.gate-stars-b {
+  background-image: radial-gradient(1px 1px at 40px 30px, #fff, transparent 60%), radial-gradient(1.6px 1.6px at 190px 120px, #ffe9c4, transparent 60%), radial-gradient(1px 1px at 120px 200px, #fff, transparent 60%);
+  background-size: 300px 260px; animation-duration: 6.5s; animation-delay: -2s; opacity: 0.8;
+}
+.gate-stars-c {
+  background-image: radial-gradient(2px 2px at 90px 70px, rgba(255, 255, 255, 0.95), transparent 60%), radial-gradient(1.6px 1.6px at 330px 210px, #c9d6ff, transparent 60%);
+  background-size: 420px 340px; animation-duration: 9s; animation-delay: -4s; opacity: 0.7;
+}
+@keyframes gate-twinkle { from { opacity: 0.35; } to { opacity: 1; } }
+
+.gate-dial {
+  position: absolute; left: 50%; top: 50%;
+  width: min(135vmin, 1180px); height: min(135vmin, 1180px);
+  margin: calc(min(135vmin, 1180px) / -2) 0 0 calc(min(135vmin, 1180px) / -2);
+  color: rgba(150, 172, 255, 0.2);
+  animation: gate-spin 360s linear infinite;
+}
+@keyframes gate-spin { to { transform: rotate(360deg); } }
+
+.gate-shoot {
+  position: absolute; width: 140px; height: 1.5px; opacity: 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), #fff);
+  transform: rotate(28deg); border-radius: 2px;
+}
+.gate-shoot-1 { left: 8%; top: 12%; animation: gate-shoot 11s ease-in 2s infinite; }
+.gate-shoot-2 { left: 52%; top: 4%; animation: gate-shoot 17s ease-in 7s infinite; }
+@keyframes gate-shoot { 0% { opacity: 0; transform: translate(0, 0) rotate(28deg); } 2% { opacity: 1; } 8% { opacity: 0; transform: translate(360px, 190px) rotate(28deg); } 100% { opacity: 0; } }
+
+.gate-fx { position: absolute; left: 0; top: 0; pointer-events: none; }
+
+.gate-sign {
+  position: absolute; pointer-events: auto !important; perspective: 260px;
+  animation: gate-float 8s ease-in-out infinite; cursor: default; touch-action: manipulation;
+}
+@keyframes gate-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.gate-sign-svg { width: 100%; height: 100%; overflow: visible; transition: filter 0.4s; transform-origin: 50% 50%; }
+.gate-sign:hover .gate-sign-svg { filter: drop-shadow(0 0 7px var(--sc)); }
+.gate-twinkle { animation: gate-star 3.2s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+@keyframes gate-star { from { opacity: 0.45; transform: scale(0.8); } to { opacity: 1; transform: scale(1.25); } }
+.gate-glyph {
+  position: absolute; left: 0; right: 0; bottom: -2px; text-align: center; line-height: 1;
+  font-size: calc(var(--sz, 64px) * 0.2); color: var(--sc); opacity: 0.55; pointer-events: none;
+}
+
+.gate-card {
+  position: absolute; left: 50%; top: 50%; z-index: 2;
+  width: min(94vw, 540px); transform: translate(-50%, -50%);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 22px 22px 16px; border-radius: 26px;
+  background: linear-gradient(160deg, rgba(22, 26, 62, 0.72), rgba(10, 12, 30, 0.7));
+  border: 1px solid rgba(160, 180, 255, 0.18);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  transition: opacity 0.9s ease, transform 0.9s ease, filter 0.9s ease;
+  scrollbar-width: thin;
+}
+.gate-root.is-finale .gate-card { opacity: 0; transform: translate(-50%, -50%) scale(0.92); filter: blur(10px); pointer-events: none; }
+.gate-root.is-finale { animation: gate-whiteout 2.6s ease-in forwards; }
+@keyframes gate-whiteout { 0%, 55% { filter: none; } 100% { filter: brightness(1.6) saturate(0.8); } }
+
+.gate-title { font-size: 1.28rem; font-weight: 700; letter-spacing: 0.04em; margin: 0; background: linear-gradient(90deg, #fff, #b6c6ff 60%, #ffd9a0); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.gate-lead { margin: 6px 0 0; font-size: 0.84rem; line-height: 1.65; color: rgba(222, 230, 255, 0.78); }
+.gate-tabs { display: flex; gap: 6px; margin: 14px 0 10px; padding: 4px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); }
+.gate-tab {
+  flex: 1; padding: 8px 6px; border-radius: 10px; border: 0; background: transparent; color: rgba(222, 230, 255, 0.72);
+  font-size: 0.82rem; font-weight: 600; cursor: pointer; transition: background 0.2s, color 0.2s, transform 0.15s;
+}
+.gate-tab:hover { color: #fff; }
+.gate-tab:active { transform: scale(0.97); }
+.gate-tab[aria-selected="true"] { background: linear-gradient(135deg, #6d7cff, #9b6dff); color: #fff; box-shadow: 0 4px 16px rgba(109, 124, 255, 0.45); }
+.gate-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 0.74rem; color: rgba(200, 212, 255, 0.55); }
+.gate-link { color: #c8d4ff; text-decoration: none; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(160, 180, 255, 0.3); transition: background 0.2s, border-color 0.2s; white-space: nowrap; }
+.gate-link:hover { background: rgba(160, 180, 255, 0.14); border-color: rgba(200, 212, 255, 0.6); color: #fff; }
+
+/* ---------- 通用:HUD / 按钮 / 结果层 ---------- */
+.gm { position: relative; }
+.gm-hud { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.78rem; color: rgba(222, 230, 255, 0.85); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.gm-hud b { color: #fff; font-weight: 700; }
+.gm-time { height: 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-bottom: 10px; }
+.gm-time > i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #5ee0c1, #ffd166 60%, #ff6b6b); transition: width 0.25s linear; }
+.gm-btn {
+  padding: 10px 18px; border-radius: 14px; border: 0; cursor: pointer; font-weight: 700; font-size: 0.9rem; color: #fff;
+  background: linear-gradient(135deg, #6d7cff, #9b6dff); box-shadow: 0 6px 22px rgba(109, 124, 255, 0.4); transition: transform 0.15s, filter 0.2s;
+}
+.gm-btn:hover { filter: brightness(1.1); }
+.gm-btn:active { transform: scale(0.97); }
+.gm-btn:disabled { opacity: 0.55; cursor: wait; }
+.gm-btn-ghost { background: rgba(255, 255, 255, 0.08); box-shadow: none; color: #dfe6ff; border: 1px solid rgba(255, 255, 255, 0.14); }
+.gm-idle { text-align: center; padding: 22px 8px 14px; }
+.gm-idle h3 { margin: 0 0 6px; font-size: 1.05rem; }
+.gm-idle p { margin: 4px 0 14px; font-size: 0.82rem; color: rgba(222, 230, 255, 0.72); line-height: 1.6; }
+.gm-chip { display: inline-block; padding: 3px 10px; margin: 0 3px 8px; border-radius: 999px; font-size: 0.72rem; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); }
+.gm-over {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center;
+  background: rgba(6, 8, 22, 0.78); backdrop-filter: blur(4px); border-radius: 18px; padding: 16px; animation: gm-fade 0.3s ease;
+}
+.gm-over h4 { margin: 0; font-size: 1.2rem; }
+.gm-over p { margin: 0 0 6px; font-size: 0.82rem; color: rgba(222, 230, 255, 0.78); }
+@keyframes gm-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- 2048 ---------- */
+.g48 { position: relative; width: min(100%, 340px); aspect-ratio: 1; margin: 0 auto; padding: 8px; border-radius: 16px; background: #1b2048; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); gap: 8px; touch-action: none; user-select: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.g48-cell { border-radius: 10px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: clamp(1.1rem, 6.6vw, 1.7rem); background: rgba(255, 255, 255, 0.06); color: #fff; }
+.g48-cell.pop { animation: g48-pop 0.18s ease-out; }
+@keyframes g48-pop { 0% { transform: scale(0.7); } 60% { transform: scale(1.1); } 100% { transform: scale(1); } }
+.g48-v2 { background: #3a4278; } .g48-v4 { background: #4a53a0; } .g48-v8 { background: #6a63d8; } .g48-v16 { background: #8a5de0; }
+.g48-v32 { background: #b457e0; } .g48-v64 { background: #e0529f; } .g48-v128 { background: #f07a52; font-size: clamp(1rem, 5.6vw, 1.45rem); }
+.g48-v256 { background: #f2994a; font-size: clamp(1rem, 5.6vw, 1.45rem); } .g48-v512 { background: #f2c14e; color: #3b2c00; font-size: clamp(1rem, 5.6vw, 1.45rem); }
+.g48-v1024 { background: #9be37a; color: #123300; font-size: clamp(0.85rem, 4.6vw, 1.2rem); } .g48-v2048 { background: #5ee0c1; color: #00332a; font-size: clamp(0.85rem, 4.6vw, 1.2rem); }
+
+/* ---------- 贪吃蛇 ---------- */
+.snk-cv { display: block; width: min(100%, 340px); aspect-ratio: 1; margin: 0 auto; border-radius: 16px; background: #0d1130; touch-action: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.snk-pad { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 44px); gap: 6px; justify-content: center; margin-top: 10px; }
+.snk-pad button { border: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.09); color: #fff; font-size: 1.1rem; cursor: pointer; }
+.snk-pad button:active { background: rgba(160, 180, 255, 0.35); }
+@media (hover: hover) and (pointer: fine) { .snk-pad { display: none; } }
+
+/* ---------- 钓鱼 ---------- */
+.fsh-scene { position: relative; width: 100%; height: 190px; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #27336e 0%, #5b6fc0 38%, #f2b98c 52%, #1b4f86 52%, #0e2a52 100%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); user-select: none; }
+.fsh-sun { position: absolute; left: 68%; top: 40px; width: 46px; height: 46px; border-radius: 50%; background: radial-gradient(circle, #fff6d6, #ffcf7a 60%, rgba(255, 207, 122, 0)); filter: blur(0.5px); }
+.fsh-wave { position: absolute; left: -10%; right: -10%; height: 14px; border-radius: 50%; border-top: 2px solid rgba(255, 255, 255, 0.28); animation: fsh-wave 4s ease-in-out infinite alternate; }
+@keyframes fsh-wave { to { transform: translateX(26px); } }
+.fsh-rod { position: absolute; left: 10%; top: 38px; width: 120px; height: 2px; background: #3b2a1c; transform-origin: 0 50%; transform: rotate(-24deg); }
+.fsh-line { position: absolute; width: 1px; background: rgba(255, 255, 255, 0.75); transform-origin: 50% 0; }
+.fsh-bobber { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 50% 30%, #fff 0 30%, #ff4d4d 32%); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4); animation: fsh-bob 1.6s ease-in-out infinite; }
+.fsh-bobber.bite { animation: fsh-bite 0.35s ease-in-out infinite; }
+@keyframes fsh-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(4px); } }
+@keyframes fsh-bite { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(12px); } }
+.fsh-jump { position: absolute; font-size: 2.1rem; animation: fsh-jump 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; pointer-events: none; }
+@keyframes fsh-jump { 0% { transform: translateY(40px) scale(0.6); opacity: 0; } 35% { transform: translateY(-62px) scale(1.15) rotate(-12deg); opacity: 1; } 100% { transform: translateY(8px) scale(0.9) rotate(18deg); opacity: 0; } }
+.fsh-msg { position: absolute; left: 0; right: 0; top: 10px; text-align: center; font-weight: 800; font-size: 0.95rem; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6); animation: gm-fade 0.2s; }
+.fsh-bar { position: relative; height: 34px; margin-top: 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); overflow: hidden; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+.fsh-zone { position: absolute; top: 0; bottom: 0; background: linear-gradient(180deg, rgba(94, 224, 193, 0.85), rgba(60, 180, 150, 0.85)); border-radius: 6px; box-shadow: 0 0 14px rgba(94, 224, 193, 0.6); }
+.fsh-mark { position: absolute; top: -2px; bottom: -2px; width: 5px; margin-left: -2.5px; border-radius: 3px; background: #fff; box-shadow: 0 0 10px #fff; }
+.fsh-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 0.78rem; color: rgba(222, 230, 255, 0.7); }
+.fsh-pull { display: block; width: 100%; margin-top: 10px; padding: 14px; font-size: 1.05rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gate-nebula, .gate-stars, .gate-dial, .gate-shoot, .gate-sign, .gate-twinkle { animation: none; }
+}

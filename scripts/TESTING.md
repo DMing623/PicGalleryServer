@@ -21,7 +21,7 @@
 | `check-range.mjs` | **线上 Range 链路诊断**(零依赖,对已部署站点运行,不进 CI):以浏览器 `<video>` 的请求头探测 `Range: bytes=0-` / 拖动 Range / `HEAD`+Range / `If-None-Match`→304,只读响应头不下载视频;`--origin-ip <IP>` 同时绕过 CDN 直连源站,自动给出结论:**哪一层(CDN / VPS 反代 / 应用)吞了 Range**。用法见脚本头注释与 README「首次用域名反代」 | 需要管理员账号(Basic);首次请求某 MP4 会触发 Fast Start 派生生成;退出码 0 通过 / 1 探测失败 / 2 参数或网络错误 |
 | `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`package.json` ↔ lock ↔ `project.md`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
 | `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号 ↔ `PGS_TAG`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
-| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权、`streamSafe` 流式大图低内存通道)、JPEG 段链 / PNG IHDR / TIFF IFD 大图头探测(SOF 落在 256KB 之后、渐进 / CMYK / 隔行 / 整图单条带不算流式,`headers.test.mjs`)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、GIF 块扫描(帧数/延迟/循环/截断)与 APNG 解析 + 逐帧合成(blend/dispose,`anim.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`)、SSRF IP 分类(IPv4 映射/NAT64/6to4/ULA/保留网段,`ip-guard.test.mjs`)、视频播放方案规划(MKV+HEVC10、H.264 High10、AC-3 音轨、WebM、无元数据、无 ffmpeg 等分类与降级阶梯,`playback-plan.test.mjs`)、直链文件头魔数嗅探(`sniff.test.mjs`)、时间线「按站点时区取整天」换算(上海/夏令时/区间排序/闭区间边界,`tzday.test.mjs`) | Node ≥ 22.6;不需要构建 |
+| `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):入口小游戏规则与服务端重放核验(`gate.test.mjs`:机器人用 BFS / 角落策略 / 绿区收竿生成通关日志,验证通过、截断 / 篡改 / 换种子 / 非法格式被拒)、星座暗号格式、cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权、`streamSafe` 流式大图低内存通道)、JPEG 段链 / PNG IHDR / TIFF IFD 大图头探测(SOF 落在 256KB 之后、渐进 / CMYK / 隔行 / 整图单条带不算流式,`headers.test.mjs`)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、GIF 块扫描(帧数/延迟/循环/截断)与 APNG 解析 + 逐帧合成(blend/dispose,`anim.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`)、SSRF IP 分类(IPv4 映射/NAT64/6to4/ULA/保留网段,`ip-guard.test.mjs`)、视频播放方案规划(MKV+HEVC10、H.264 High10、AC-3 音轨、WebM、无元数据、无 ffmpeg 等分类与降级阶梯,`playback-plan.test.mjs`)、直链文件头魔数嗅探(`sniff.test.mjs`)、时间线「按站点时区取整天」换算(上海/夏令时/区间排序/闭区间边界,`tzday.test.mjs`) | Node ≥ 22.6;不需要构建 |
 | `bench/` | **内存/耗时基准**:`bench-memory`(sharp 解码本身)、`bench-hd`(HD 水印/成品缓存)、`bench-queue`(队列分池/大小图混合/HEIC 混合)、`bench-scan`(挂载目录扫描),详见 `bench/README.md` | 不需要 root/联网/DB;`bench-hd`/`bench-queue` 需先 `npm run build` |
 | `cleanup-image-versions.py` | 清理 GHCR 旧镜像(CI 用) | 与测试无关 |
 
@@ -31,7 +31,9 @@
 `upload`(多格式、NASA 真实素材、EXIF/AI/视频元数据、去重/keep、损坏文件、路径穿越、未归类、**大文件分片上传**:init/乱序分片/重试幂等/缺片 409/越权 404/合并字节一致/去重/清理;测试服务以较小的 `UPLOAD_CHUNK_MB` 启动时覆盖多分片,默认 50MB 时退化为单分片)· `files`(缩略图/预览/ETag、原图保护、下载密钥、视频 Range/播放令牌、游客元数据裁剪)·
 `search`(文件名/相机/AI 提示词/中文/多词 AND/备注/注入字符、父子不重复、游标分页一致性、时间范围)· `media`(移动/批量/重处理、软删除=黑名单、恢复、purge、受管子相册含文件移动、删相册 move/delete)·
 `mount`(**ext 存储**:挂载拒绝项、符号链接逃逸、子相册自动生成与层级移动不搬动物理目录、只读、扫描新增/改名/改内容/消失、父子搬迁不留副本、同名冲突、`dir=`、导入、黑名单恢复、**删除子文件夹相册 → 黑名单仅一条文件夹记录/文件夹优先于文件/扫描不重建/解除后恢复原层级**、解除登记)·
-`url`(直链上传 + SSRF 10 种变体 + 真实 NASA 直链)· `site`(通知/设置/时区/游客开关/图标/SVG CSP)· `limits`(登录、匿名搜索、密钥校验限流)。
+`url`(直链上传 + SSRF 10 种变体 + 真实 NASA 直链)· `site`(通知/设置/时区/游客开关/图标/SVG CSP)· `gate`(入口门禁:未持证游客接口 403 / 页面落入入口页、暗号对错静默、通行证 Cookie 属性、小游戏**重放通关**含「瞬间伪造被拒 / 一次性挑战 / 守时通过」、撤销、设置校验、不泄露暗号;该章节会真实等待一局的最短耗时,约 10 秒)· `share`(在线分享:有效期校验、随机令牌、范围隔离(父相册 / 无关相册 / 他人文件 404)、不泄露元数据与上级、私有相册凭令牌可看但无其它门路、HD、续期 / 撤销 / 目标删除、`/v` 删减后缀重定向)· `limits`(登录、匿名搜索、密钥校验限流)。
+
+> 入口门禁默认**开启**,所以 e2e / cli / hd / media 脚本开头都会先 `PUT /settings {gate:{enabled:false}}`(`lib/harness.mjs#openGate`),按「游客可直接浏览」的旧行为测试;只有 `gate` / `share` 章节自己开关并在结尾还原。自己写新的游客用例时同样要先关门禁。
 
 覆盖的存储:**local**(受管相册 `DATA_DIR/albums`)与 **ext**(挂载目录)。**s3** 需要对象存储,只测未配置时的拒绝路径(`s3_not_configured`)。
 
