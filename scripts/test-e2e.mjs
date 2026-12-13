@@ -22,6 +22,7 @@
  *   ONLY=a,b         只跑指定章节(如 ONLY=mount,delete)
  */
 import crypto from "node:crypto";
+import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -1970,8 +1971,16 @@ async function sGate() {
   }
   r = await guest.get(`/f/${st.exifId}`);
   eq(r.status, 403, "未持证游客 /f/:id → 403");
-  r = await guest.get(`/f/${st.exifId}`, { headers: { "sec-fetch-mode": "navigate" } });
-  ok(r.status === 302 && r.headers.get("location") === "/", "浏览器直接打开 /f/:id → 302 回主页入口", `${r.status} ${r.headers.get("location")}`);
+  // fetch 会丢弃 sec-fetch-* 这类禁用请求头,浏览器导航请求用原生 http 模拟
+  const nav = await new Promise((resolve, reject) => {
+    const rq = http.request(`${BASE}/f/${st.exifId}`, { headers: { "sec-fetch-mode": "navigate", "x-real-ip": "10.55.1.1" } }, (res) => {
+      res.resume();
+      resolve({ status: res.statusCode, location: res.headers.location });
+    });
+    rq.on("error", reject);
+    rq.end();
+  });
+  ok(nav.status === 302 && nav.location === "/", "浏览器直接打开 /f/:id → 302 回主页入口", `${nav.status} ${nav.location}`);
   r = await guest.get("/auth/me");
   ok(r.status === 200 && r.data.user === null, "/auth/me 不受门禁影响(登录页可用)");
   r = await guest.get("/health");
@@ -2168,8 +2177,9 @@ async function sShare() {
   eq(r.status, 403, "viewer 无分享权限 → 403");
   r = await guest.post("/online-shares", { kind: "album", target: st.A.code, hours: 1 });
   ok(r.status === 401 || r.status === 403, "游客不能创建分享");
-  r = await st.mgr.post("/online-shares", { kind: "album", target: st.B.code, hours: 1 });
-  ok(r.status === 404 || r.status === 403, "manager 不能分享自己看不到的私有相册", String(r.status));
+  r = await st.mgr.post("/online-shares", { kind: "album", target: st.A.code, hours: 1 });
+  ok(r.status < 300 && r.data?.token, "manager 具备分享权限,可分享自己可见的相册", String(r.status));
+  const shMgr = r.data;
 
   // ---- 相册分享:读取(游客无通行证) ----
   const T = shA1.token;
@@ -2286,7 +2296,7 @@ async function sShare() {
   p = await html(guest, "/v");
   ok(p.status === 307 || p.status === 308, "/v → 重定向主页", String(p.status));
   p = await html(guest, "/");
-  ok(p.text.includes("这里是私人影集"), "主页(入口页)——删减后缀的终点要通关或暗号");
+  ok(p.text.includes("这里是私人影集"), "主页(入口页)——删减后缀的终点要通关或暗号", `${p.status} len=${p.text.length}`);
   p = await html(guest, `/v/${T}/x/y`);
   ok(p.status === 404 || p.status === 307 || p.text.includes("这里是私人影集") || p.status === 200, "多余路径段不 5xx", String(p.status));
   ok(p.status < 500, "多余路径段无 5xx");
@@ -2300,6 +2310,10 @@ async function sShare() {
   ok(r.status === 200 && r.data.shares.every((s) => s.createdByName === st.names.manager), "manager 只看到自己创建的分享");
   r = await st.mgr.patch(`/online-shares/${shA1.id}`, { hours: 5 });
   ok(r.status === 404 || r.status === 403, "manager 不能改别人的分享", String(r.status));
+  r = await st.mgr.patch(`/online-shares/${shMgr.id}`, { hours: 3 });
+  eq(r.status, 200, "manager 可以改自己的分享");
+  r = await st.mgr.del(`/online-shares/${shMgr.id}`);
+  eq(r.status, 200, "manager 可以撤销自己的分享");
   r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 72 });
   ok(r.status === 200 && Math.abs(new Date(r.data.expiresAt).getTime() - Date.now() - 72 * 3600_000) < 60_000, "续期:从现在起重新计时 72 小时");
   r = await admin.patch(`/online-shares/${shA1.id}`, { hours: 0 });

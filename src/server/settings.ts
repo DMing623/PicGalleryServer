@@ -82,7 +82,12 @@ export function isValidTimezone(tz: string): boolean {
   }
 }
 
-let cache: { value: SiteSettings; at: number } | null = null;
+/**
+ * 站点设置缓存(5 秒)。放在 globalThis 上:Next 会把「页面 / 路由处理器」打成不同的 server bundle,
+ * 模块级变量各有一份,设置页保存后路由 bundle 立刻刷新而页面 bundle 仍用旧值,
+ * 会导致入口门禁开关 / 撤销通行证在页面外壳上延迟生效。进程内共享同一份即可立即一致。
+ */
+const holder = globalThis as typeof globalThis & { __pgsSiteCache?: { value: SiteSettings; at: number } | null };
 
 function merge(raw: Partial<SiteSettings> | null | undefined): SiteSettings {
   const r = raw ?? {};
@@ -96,10 +101,11 @@ function merge(raw: Partial<SiteSettings> | null | undefined): SiteSettings {
 }
 
 export async function getSite(): Promise<SiteSettings> {
+  const cache = holder.__pgsSiteCache;
   if (cache && Date.now() - cache.at < 5000) return cache.value;
   const [row] = await db.select().from(settings).where(eq(settings.key, "site")).limit(1);
   const value = merge(row?.value as Partial<SiteSettings> | undefined);
-  cache = { value, at: Date.now() };
+  holder.__pgsSiteCache = { value, at: Date.now() };
   return value;
 }
 
@@ -108,7 +114,7 @@ async function save(value: SiteSettings) {
     .insert(settings)
     .values({ key: "site", value, updatedAt: new Date() })
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
-  cache = { value, at: Date.now() };
+  holder.__pgsSiteCache = { value, at: Date.now() };
 }
 
 /** 校验并合并补丁,返回新设置 */
