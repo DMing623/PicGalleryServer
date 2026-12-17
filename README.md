@@ -79,7 +79,7 @@
 |---|---|---|
 | Docker Compose(方式一) | ✅ **推荐** | 镜像内置 `jemalloc` 与 `MALLOC_ARENA_MAX=2`,内存碎片可控;`tini` 负责信号转发与僵尸回收;非 root 运行;数据库与应用同编排、健康检查联动 |
 | 本地构建镜像(方式二) | ⚠️ 仅用于改代码 | 与方式一运行环境相同,但每次升级都要在服务器上编译,耗时且占磁盘 |
-| 直接运行 `npm start`(方式三) | ⚠️ 仅用于开发调试 | **缺少 jemalloc**,glibc 内存碎片会让 RSS 在压测后不回落(实测裸机峰值 2.49GB 且不释放,容器内峰值 1.90GB 且静置回落到 0.71GB);也没有 `tini`,进程管理需自理 |
+| 直接运行 `npm start`(方式三) | ⚠️ 仅用于开发调试 | **缺少 jemalloc**,glibc 内存碎片会让 RSS 在大批量处理后不易回落(官方镜像用 jemalloc 则无此问题:作者 1 核 1.4GB 机器处理 2 万文件 RSS 峰值仅 438MB、稳态工作集约 105MB,见下文「真实部署实测」);也没有 `tini`,进程管理需自理 |
 
 > 若确实必须裸机运行,请至少设置 `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`(或 `MALLOC_ARENA_MAX=2`)并降低 `THUMB_CONCURRENCY` / `HD_CONCURRENCY`,否则小内存机器容易触发 OOM。
 
@@ -320,18 +320,64 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 >
 > 容器部署时请同时设 `PGS_NODE_HEAP_MB`,让 V8 堆上限与容器内存限制匹配(默认 1024 不适合 1GB 机器),否则可能被 OOM Killer 直接杀掉;`UV_THREADPOOL_SIZE` 镜像默认 12,1C1G 建议 4(compose 已映射,`.env` 直接写)。
 
-### 实测数据(v1.3.5,4 vCPU / 8GB 容器 / PostgreSQL 16,NASA 素材;为历史数据,v1.5 起的基线见 `scripts/bench/README.md`)
+### 真实部署实测(v1.6.10,作者自有服务器 · 低配老旧硬件)
 
-以下数据来自真实 NASA Image Library 素材(99 个文件,含 30MB 与 42MB 的 TIFF、100MP PNG、MP4 视频)在容器内实测,可作为容量规划参考:
+以下数据来自作者**自己的线上部署**,机器非常老旧且性能很弱,可以当作「低配也能跑」的参考。结论:**1 核 1.4GB、纯机械硬盘也能稳稳跑完 2 万级图片/视频混合库,界面全程流畅**;更好的硬件只会更快。
+
+| 项目 | 规格 |
+|---|---|
+| CPU | Intel(R) Xeon(R) CPU E5-2660 v2 @ 2.20GHz(2013 年的老款服务器 U,单核性能很弱),**1 核** |
+| 内存 | **1.4GB**(容器 cgroup v2 上限约 1229MB,其余留给宿主) |
+| 磁盘 | **仅一块 1.5T 机械硬盘(HDD)**:没有 SSD 缓存盘,也没有独立系统盘,系统、数据库、原图、派生图全部在同一块 HDD 上 |
+| 系统 | Debian GNU/Linux 13 (trixie),内核 6.12.41+deb13-amd64,x86_64 |
+| 部署方式 | 官方 Docker 镜像(jemalloc + `MALLOC_ARENA_MAX=2`) |
 
 | 场景 | 实测结果 |
 |---|---|
-| 全量上传 99 个文件(约 900MB,并发 8) | 5.5 秒,0 失败,RSS 峰值 733MB |
-| 派生图队列排空(含 100MP PNG 与 TIFF) | 峰值 762MB |
-| 24 路并发高清预览(HD_CONCURRENCY=3) | 10.1 秒,24/24 成功,**RSS 峰值 1897MB** |
-| 全量重生成派生图 | 7.6 秒,峰值未超过 1897MB |
-| 压测结束静置 20 秒 | RSS 回落到 **709MB**(jemalloc 生效,碎片可归还) |
-| 空载常驻 | 约 250MB RSS |
+| 一次性处理约 **2 万个**图片 + 视频混合文件(生成缩略图/预览图、提取元数据、视频抽帧) | 总耗时约 **2 小时**(折合约 2.8 个/秒;随文件大小与类型不同浮动,仅作参考) |
+| 处理期间 **RSS 峰值** | **438MB**(约占容器上限的 36%,远低于自适应预算 556MB / 硬上限 834MB) |
+| 容器工作集(稳态) | **105MB / 1.2GB**,内存水位始终保持在 **15% 以下** |
+| 处理期间 CPU | 约 **85%**(单核被后台出图占满,这是该机器的瓶颈所在) |
+| 处理期间前端体验 | **依然流畅**:后台出图在队列与准入控制下运行,不会拖垮页面与接口 |
+
+> 怎么理解:耗时由「CPU 弱 + 机械盘」决定,**内存不是瓶颈**——准入控制按像素加权的预算排队,即使 CPU 满载,内存也稳定在很低的水位,不会 OOM。CPU 更强或换 SSD,耗时会按比例缩短。
+
+<details>
+<summary>这台机器上的实际生效配置(<code>GET /api/v1/status</code> 的 <code>config</code> 字段,全部为自适应 / 默认值,未手工调优)</summary>
+
+```json
+{
+  "dataDir": "/app/data",
+  "thumbConcurrency": 5,
+  "videoConcurrency": 4,
+  "heicConcurrency": 1,
+  "thumbWidth": 720,
+  "previewWidth": 1600,
+  "hdWidth": 2560,
+  "hdCacheMaxMb": 2048,
+  "hdCacheTtlDays": 7,
+  "mediaMaxInputMp": 268,
+  "mediaMaxStreamMp": 4000,
+  "sharpConcurrency": 2,
+  "mediaPressureGuard": true,
+  "mediaBudget": {
+    "budgetMB": 556,
+    "hardMaxMB": 834,
+    "heavyMB": 139,
+    "derivation": { "limitMb": 1229, "cgroup": 2, "margin": 0.15, "baseRssMb": 250, "factor": 0.7, "autoBudgetMb": 556 }
+  },
+  "hdConcurrency": 3,
+  "maxUploadMb": 0,
+  "scanIntervalMin": 0,
+  "guestMeta": "basic",
+  "trustProxy": 0,
+  "sessionSecretSource": "file"
+}
+```
+
+内存预算的自适应推导:`(容器上限 1229MB × (1 − 15% 余量) − 基线 RSS 250MB) × 0.7 = 556MB`(`budgetMB`);硬上限 `hardMaxMB` = 预算的 1.5 倍;`heavyMB` = 预算的 1/4,超过的任务按「重任务」排队。详见 `project.md` §16。
+
+</details>
 
 > 内存主要开销在 *sharp/libvips* 的原生缓冲区,不受 `--max-old-space-size` 约束。1C1G 机器请把 `HD_CONCURRENCY` 降到 1、`THUMB_CONCURRENCY` 降到 2,并限制 `HD_CACHE_MAX_MB`。
 
@@ -339,8 +385,8 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 
 ### 数据与存储说明
 
-- **原图不重复存储**:上传后按 `SHA-256` 去重,同一相册内重复文件直接返回已有记录;磁盘原图总字节与源文件一致(实测 208 个文件 1468MB → 磁盘 1468MB)。
-- **派生图很小**:缩略图(宽 ≤720)平均约 50KB,预览图(宽 ≤1600)平均约 176KB;208 个文件全部派生图仅约 53MB,约为原图的 3.6%。
+- **原图不重复存储**:上传后按 `SHA-256` 去重,同一相册内重复文件直接返回已有记录;磁盘原图总字节与源文件一致,不会因入库而膨胀。
+- **派生图很小**:缩略图(宽 ≤720)平均约 50KB,预览图(宽 ≤1600)平均约 176KB;全部派生图的体积通常只有原图的几个百分点。
 - **元数据提取**:JPEG 的 EXIF/IPTC/XMP/ICC 提取率与数值正确率均为 100%;TIFF 在 v1.3.5 起改为整文件解析(受 `EXIF_MAX_BYTES` 约束),不再因截断丢字段;仅含 XMP 的文件也能取到标题、关键词与创建时间。
 - **可安全删除的目录**:`DATA_DIR/derived`(派生图)、`DATA_DIR/cache`、`DATA_DIR/tmp`、`DATA_DIR/hdCache` 均可删除并重建;备份只需 `pg_dump` + `DATA_DIR/{albums,branding}`。
 - **磁盘保护**:剩余空间低于 `MIN_FREE_DISK_MB` 时上传返回 `507 insufficient_storage`,`/api/v1/health/ready` 同步降级为 503,便于编排系统感知。

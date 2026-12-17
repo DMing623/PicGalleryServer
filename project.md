@@ -197,6 +197,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ jobs.ts                 任务表读写、进程内实时进度 `__pgsJobs`、串行泳道 inLane、密码加密保存 sealSecret、全局横幅 addBanner、任务日志 logs/jobs.log、jobDto
    │   │   ├─ session.ts              压缩包分片上传会话:initArchive(指纹续传)/saveArchiveChunk/completeArchive/cancelUpload/sweepStaleUploads
    │   │   ├─ fetch.ts                直链后台下载(kind=fetch):createFetchJob(校验目标/上限/登记任务)/scheduleFetch/runFetch(泳道 fetch,任务内 2 路并发 downloadToTmp → ingestOne,进度/取消/横幅)/retryFetch(只重试失败链接)
+   │   │   ├─ zipfetch.ts             压缩包直链下载(kind=extract,status=downloading):createZipFetchJob/scheduleZipFetch/runZipFetch(泳道 zipfetch,一次一个;downloadArchive → jobs/<id>/data.part → archive.zip → 转 queued 交给 extract;进度/速度、取消、失败清理、重启重下 recoverZipFetch)
    │   │   ├─ extract.ts              解压入库:zip.js 读目录 → 流式解到 tmp(边写边算 SHA-256)→ ingestOne;自动建子相册(受管/挂载)
    │   │   ├─ pack.ts                 打包分享:planPack(相册层级命名)/createPack/runPack/setShareExpiry/expireShare/deletePack/findShareByToken
    │   │   ├─ zipwrite.ts             自写 stored ZIP 写入器(单遍写、回填 CRC、自动 Zip64、可选 WinZip AES-256)
@@ -289,7 +290,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
        ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
-       ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
+       ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式——来源两种:**本地上传**(3 路并行分片、断线自动重连、指纹续传)与**直链下载**(服务器下载远端 .zip,显示进度/速度/剩余时间,可取消/后台执行);共用密码弹窗、可信来源 + ZIP 格式提示、解压进度/后台执行
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
        ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
@@ -622,6 +623,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 6.16 `archive/*`(压缩包上传解压 · 打包分享 · 横幅)
 - `session.ts`:`initArchive(user, {filename(.zip), size, lastModified, album, storage, autoSub, duplicate})`:按 `sha256(用户+文件名+大小+修改时间)` 指纹查找 **24 小时内** 未完成的同一压缩包 → 命中返回已收分片 `received[]`(`resumed:true`),否则新建 `DATA_DIR/jobs/<jobId>/`(`data.part` 稀疏预分配 + `ok/<序号>` 标记);单用户未完成 ≤4、全站 ≤40;分片大小 = `UPLOAD_CHUNK_MB`(0 时用 50MB);体积受 `ARCHIVE_MAX_MB`、磁盘受 `MIN_FREE_DISK_MB` 约束。`saveArchiveChunk` 按偏移流式写入并严格校验长度,可并行/乱序/幂等;`completeArchive` 校验分片齐全后 rename 为 `archive.zip`,记录加密后的密码并转 `queued`。
+- `zipfetch.ts`(**压缩包直链下载**,v1.6.11):`createZipFetchJob(user,{url,password?,album,storage,autoSub,duplicate,keepName})` 校验链接/目标/密码(每人下载中 ≤3、全站 ≤10)后登记 `kind=extract, status=downloading` 任务(`params.source="url"`、`params.url`;密码同样 AES-GCM 加密存 `params.pw`),入串行泳道 `zipfetch` 一次下一个;`media/fetch-url.ts#downloadArchive` 与图片/视频直链**共用 SSRF 防护**(逐跳解析固定公网 IP、重定向 ≤5、30 秒空闲超时),并校验:非 HTML、**文件头必须是 ZIP 魔数**(rar/7z/网页立即中止)、声明大小 ≤ `ARCHIVE_MAX_MB`、剩余磁盘 ≥ 体积 + `MIN_FREE_DISK_MB`(下载中每 128MB 复查)、声明长度与实收一致。落盘 `jobs/<id>/data.part` → 改名 `archive.zip` → 转 `queued` → `scheduleExtract`,之后与本地上传完全相同。下载失败 → 清理目录、任务 `failed`(`clearedAt` 立即写入,不可重试需重新提交);仅 `params.background=true` 时才发失败横幅。**不防范压缩包内容恶意**,界面只做「请使用可信来源」与「必须是标准 .zip」提示。
 - `extract.ts#runExtract`(泳道 `extract`,一次一个包):zip.js 读中央目录(文件名按 UTF-8 标志 / 合法 UTF-8 / GB18030 解码)→ 过滤(目录、`__MACOSX`、点号开头、`Thumbs.db`、不支持类型、空文件计入 `skipped`)→ 加密包先 `checkPasswordOnly` 校验密码 → 逐个条目流式解到 `tmp/ex-*`(边写边算 SHA-256)→ `ingestOne`(**同名不同内容自动改名不覆盖,仅内容哈希相同才跳过**;`duplicate=keep` 时不跳过)。`autoSub=true` 时压缩包内文件夹逐层映射为同名子相册:受管相册 `createManaged`(同名已存在则复用),挂载相册则 `resolveTarget({dir})` 在服务器目录下建同名文件夹并建挂载子相册(UI 中链接显示);`false` 时全部放入当前相册。全部成功 → 删除压缩包、横幅 success;有失败 → 保留压缩包 24 小时(`retryExtract` 可重试,重试强制按哈希跳过已入库项)、横幅 error。
 - `pack.ts`:`planPack` 按相册树展开(只含调用者可见的相册与文件,`includeSub=false` 仅本相册),**zip 内路径用相册显示名**(同级重名自动加 (2),非法字符替换为 `_`),不出现服务器目录/ID;选中文件打包放在压缩包根。`createPack` 校验磁盘后入泳道 `pack`,`runPack` 用 `zipwrite.ts` 写 `shares/<id>.zip.part` → rename,生成 24 字节随机 `token`,过期时间 `expireHours`(null=永久,最长 87600 小时)。`setShareExpiry` 从现在起重新计时;`expireShare` 删除文件、令牌置空、状态 `expired`、`cleared_at` 记录并写 `logs/jobs.log`(记录保留供设置页查看)。
 - `zipwrite.ts`:**不压缩**(stored),1MB 读缓冲;CRC32 用 `zlib.crc32`,单遍写后回填本地头 CRC(不用 data descriptor,兼容性最好);自动 Zip64(单文件/偏移 ≥4GB、条目 >65535);密码 = WinZip AES-256(AE-2,PBKDF2-SHA1 1000 次 + 小端计数器 CTR + HMAC-SHA1 截断 10 字节)。
@@ -758,6 +760,16 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
   进度:doneFiles/totalFiles + stats.curPct(正在下载各文件完成度之和)合成总进度,stage = 「文件名 · 34%」;托盘每 2 秒轮询,每完成一个文件静默刷新图库
   完成:横幅(成功/部分失败,失败链接与原因列在正文,最多 5 条)+ pgs:changed/pgs:albums 静默刷新;取消 = DELETE /jobs/:id(中止下载、已入库保留);重启 → recoverJobs 重新入队(强制 duplicate=skip,幂等)
   POST /jobs/:id/retry:只重下 stats.errors 里的失败链接
+```
+
+### 7.7.2 压缩包直链下载(v1.6.11)
+```
+前端 UploadDialog「压缩包」→ 来源切到「🔗 直链下载」,填 .zip 直链(可勾选「压缩包有密码」「自动创建同名子相册」,选项与本地上传一致)
+  POST /jobs/archive/fetch {url, password?, album, storage, autoSub, duplicate, keepName} → 任务 status=downloading(泳道 zipfetch 串行)
+  GET /jobs/:id 每 0.7 秒轮询:progress.doneBytes/totalBytes + stats.speed(字节/秒)→ 进度条 / 速度 / 剩余时间(远端未声明大小时只显示已下载量)
+  下载完成 → status 变 queued/running → 前端自动切到「解压中」(同 §7.7);失败 → 回到表单并显示原因(链接是网页 / 不是 ZIP / 超过上限 / 内网地址 / 磁盘不足…)
+  「取消下载」= DELETE /jobs/:id(中止下载流并清除残留);「后台执行」/ 关闭对话框 = POST /jobs/:id/background,完成或失败由全局横幅通知
+  重启:downloading 任务从头重新下载(maintenance.ts#recoverJobs → recoverZipFetch)
 ```
 
 ### 7.8 打包分享
@@ -950,6 +962,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | POST `/jobs/fetch` | upload | `{urls[]\|url, album?, dir?, storage?, duplicate?, keepName?, note?(需 media.edit)}` | 创建**直链后台下载**任务(单任务 ≤200 条、每人进行中 ≤10 个),立即返回任务 DTO(`kind:"fetch"`);下载入库在后台泳道进行,流程见 §7.7.1 |
+| POST `/jobs/archive/fetch` | upload | `{url(.zip 直链), password?, album?, storage?, autoSub?, duplicate?, keepName?}` | 创建**压缩包直链下载**任务(每人下载中 ≤3 个):服务器下载到数据目录并显示进度,完成后与本地上传同流程解压;返回任务 DTO(`status:"downloading"`、`params.source:"url"`);链接/目标/密码非法 → 400,目标只读/不可见 → 403/404,`autoSub` 需 `album.manage`;下载阶段的失败(内网地址、非 ZIP、超限等)体现在任务 `failed` + `error`,流程见 §7.7.2 |
 | POST `/jobs/archive/init` | upload | `{filename(.zip), size, lastModified?, album?, storage?, autoSub?, duplicate?, keepName?}` | 创建或续传压缩包上传:返回 `{jobId, chunkSize, total, size, received[], resumed}`;目标只读/不可见 → 403/404,`autoSub` 需 `album.manage` |
 | GET `/jobs/archive/:id` | upload | — | 已收分片(断点续传) |
 | PUT `/jobs/archive/:id/chunk` | upload | query `index`;body 原始二进制 | 上传一个分片(并行/乱序/幂等,长度须等于应有大小) |
@@ -1191,11 +1204,13 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改相册内多选/批量移动/批量删除(小黑球、圆圈选框、目标相册选择、垃圾桶) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`、`deleteSelected`/`askDeleteMode`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(move 逐项搬移返回 `results[]`;delete 返回 `{affected,failed[]}`) |
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
+| 改在线分享页(`/v/<token>`)的相册瀑布流 | `components/ShareView.tsx#ShareMasonry/shareCols`(JS 分列:最矮列优先、按真实宽高比;手机恒 2 列,其余按内容区宽度 3/4/5 列);样式复用 `app/globals.css` 的 `.masonry/.masonry-col/.mtile`,**不要改回 CSS `column-width`**(手机浏览器上会退化成一行一个) |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
 | 改图库首页的展示方式(上传时间 / 相册 / 收藏夹、右下角视图球、顶部状态条、记忆上次选择) | `components/GalleryHome.tsx`(`HomeView`、`pickMode`、`STORE_KEY`;传给 `Gallery` 的 `source`)、`components/ViewBall.tsx`(三个功能球)、`components/Gallery.tsx#GallerySource`(`source` 决定请求路径与参数:upload→`GET /media?by=upload&from&to`,album→`GET /media?album&recursive`,fav→`GET /favorites/media`)、挂载点 `Shell.tsx`(`<GalleryHome>`、首页也有「回到顶部」);样式复用 `app/globals.css` 的 `.selball*`、`.subbar` |
 | 改时间线(日历/区间/按天统计/时区换算) | 前端 `components/TimelinePicker.tsx`(日历、快捷项)、`lib/tzday.ts`(日→UTC 区间换算,夏令时按当天真实偏移);服务端 `media/service.ts#mediaDays`(每天计数)与 `listMedia` 的 `by=upload`、路由 `api/media.ts#/media-days`;「一天」以站点时区(设置→系统状态→时区)为准 |
 | 改收藏夹(收藏按钮 / 归类面板 / 分类管理 / 用户隔离) | 数据 `db/schema.ts` 的 `favFolders/favorites` + `bootstrap.ts` 双 DDL;服务端 `server/favorites.ts`(分类与收藏读写)、`media/service.ts#listFavoriteMedia`(列表)、路由 `api/favorites.ts`;前端 `lib/favstore.ts`(共享状态 + 乐观更新)、`components/Favorites.tsx`(`FavHeart / FavPickerHost / FolderManager`)、瓦片按钮在 `Gallery.tsx#MasonryTile`、查看器按钮在 `Viewer.tsx` 顶栏;样式 `.favbtn / .favcircle`;所有查询必须带 `user_id` 条件 |
 | 改上传界面 | `components/UploadDialog.tsx`;目标相册选择 `components/AlbumField.tsx` + `components/AlbumPickerDialog.tsx`(文件树展开/收起、初始展开方式 `expandMode`);服务端 `api/media.ts` + `media/ingest.ts` |
+| 改压缩包直链下载(进度/限额/文件头校验/重启恢复/提示文案) | 服务端 `archive/zipfetch.ts`(任务生命周期)+ `media/fetch-url.ts#downloadArchive`(SSRF/ZIP 魔数/体积/磁盘)+ `api/jobs.ts#/jobs/archive/fetch` + `archive/maintenance.ts#recoverJobs`;前端 `components/ArchiveUpload.tsx`(来源切换 `source`、`startUrl`、`downloading` 阶段、提示框)与 `TaskCenter.tsx`(托盘) |
 | 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
 | 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
 | 改顶栏「全局 / 相册名」范围标签与相册跳转弹窗 | `components/ScopeChip.tsx`(标签文案/截断/跳转)、`components/AlbumPickerDialog.tsx`(浏览模式属性)、`app/globals.css` 的 `.scope-chip`、`Shell.tsx#SearchForm`(搜索范围) |
@@ -1285,7 +1300,7 @@ CI:`ci.yml`(一致性校验 + 单元测试 + typecheck + lint + build,Node 22);`
 
 端到端冒烟:启动后依次验证 `POST /albums` → `POST /media/upload` → `GET /media?q=` → `GET /f/:id`(无 key=预览,有 key=原图)→ `POST /keys` → 游客访问私有相册应 404。
 
-## 16. 性能与内存模型(实测基线)
+## 16. 性能与内存模型(合成基准 + 真实部署实测)
 
 > 本节回答"内存/并发到底由什么决定"。基准套件位于 `scripts/bench/`(详见 `scripts/bench/README.md`),改动队列 / 准入预算 / 估算系数 / 出图流程后请重跑基准并更新本节。
 
@@ -1332,6 +1347,24 @@ CI:`ci.yml`(一致性校验 + 单元测试 + typecheck + lint + build,Node 22);`
 | 派生图(**启用像素加权预算**) | 1×100MP 隔行 PNG + 20×24MP JPEG | 4 | 549MB·2.5s → **406MB·3.7s** |
 | HD `convert` | 100MP 非隔行 PNG vs **隔行** PNG | 1 / 3 | 非隔行 145 / 311;隔行 409 / **1099** |
 | HD 水印合成(2560×1707 WebP) | 首次合成 vs 游客成品缓存命中 | 1 / 24 | 未缓存 24 并发 ~931MB;游客成品缓存命中零重合成 |
+
+### 16.3.1 真实部署参考(作者自有服务器,v1.6.10)
+
+上表是沙箱里的**合成素材**基准(用于估算系数与回归对比);下面是**真实线上部署**的实测,硬件老旧且性能很弱,可视为「低配也能跑」的参考:
+
+| 项目 | 数据 |
+|---|---|
+| CPU / 内存 / 磁盘 | Intel Xeon E5-2660 v2 @ 2.20GHz(老旧、单核性能弱)· **1 核 / 1.4GB**(cgroup v2 上限 1229MB)· 仅一块 1.5T HDD(无 SSD 缓存盘、无独立系统盘) |
+| 系统 | Debian GNU/Linux 13 (trixie),内核 6.12.41+deb13-amd64,x86_64 |
+| 负载 | 约 2 万个图片 + 视频混合文件一次性入库并出图 |
+| 总耗时 | 约 2 小时(≈2.8 个/秒;随文件大小与类型浮动,仅作参考) |
+| RSS 峰值 | **438MB**(自适应预算 `budgetMB`=556,`hardMaxMB`=834,`heavyMB`=139) |
+| 容器工作集 | 稳态 **105MB / 1.2GB**,水位保持在 **15% 以下** |
+| CPU | 处理期间约 **85%**(瓶颈是 CPU 与 HDD 而非内存);前端与 API 依然流畅 |
+
+该机器的实际生效配置(`/status.config`,均为自适应/默认值):`thumbConcurrency=5`、`videoConcurrency=4`、`heicConcurrency=1`、`sharpConcurrency=2`、`hdConcurrency=3`、`thumbWidth=720`、`previewWidth=1600`、`hdWidth=2560`、`hdCacheMaxMb=2048`、`hdCacheTtlDays=7`、`mediaMaxInputMp=268`、`mediaMaxStreamMp=4000`、`mediaPressureGuard=true`、`maxUploadMb=0`、`scanIntervalMin=0`、`guestMeta=basic`、`trustProxy=0`、`sessionSecretSource=file`。预算推导:`(限额 1229MB × (1 − 余量 0.15) − 基线 RSS 250MB) × 因子 0.7 = 556MB`;`hardMaxMB = 1.5 × budgetMB`,`heavyMB = budgetMB / 4`。
+
+> 解读:峰值 RSS 只用到容器上限的约 36%,说明准入预算(§16.1-3)与压力保护(§16.1-5)在 1C/1.4G 上留有充足余量;耗时主要由单核 CPU + 机械盘决定,换更强 CPU / SSD 会按比例缩短。完整数据与说明见 `README.md`「真实部署实测」。
 
 ### 16.4 局限与校准约定
 

@@ -77,6 +77,10 @@ docker run --rm -v "$PWD/bench-data:/bench" --entrypoint '' \
 这些数字就是 `src/server/media/estimate.ts` 里系数表的来源(标注为 `measured-synthetic`,置信度 `medium`)。
 HEIC / BMP / 视频没有合成素材可测,系数是 `guess`(置信度 `low`,估算自动 ×1.5)——**有真实样张后请补测并更新系数表**。
 
+## 真实部署对照
+
+入库的基线是**合成素材**,只用于相对比较。真实线上数据(作者自有部署:Xeon E5-2660 v2 · 1 核 1.4GB · 单块 1.5T HDD,约 2 万图片/视频混合文件,总耗时约 2 小时,RSS 峰值 438MB,稳态工作集 105MB,CPU 约 85%)见 `project.md` §16.3.1 与 `README.md`「真实部署实测」;改动队列 / 准入预算后,除了重跑本目录的基准,也应关注这类低配环境下的峰值是否仍明显低于自适应预算(`budgetMB`)。
+
 ## 更新基线的规则
 
 1. 只在「媒体处理逻辑」或「环境/依赖版本」变化后更新;

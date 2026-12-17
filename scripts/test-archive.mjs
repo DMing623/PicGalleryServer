@@ -159,6 +159,19 @@ const after = (await call("GET", `/jobs/${pj.id}`)).data;
 ok(after.status === "expired" && after.share.expired, "记录保留为 expired(已自动清除)");
 ok(!fs.existsSync(path.join(DATA, "shares", `${pj.id}.zip`)), "服务器上的压缩包已删除");
 
+console.log("# 8. 压缩包直链下载(不依赖外网:校验与 SSRF 失败路径)");
+let fr = await call("POST", "/jobs/archive/fetch", { url: "" });
+ok(fr.status === 400, "空链接 400");
+fr = await call("POST", "/jobs/archive/fetch", { url: "http://127.0.0.1/a.zip", password: "x".repeat(200) });
+ok(fr.status === 400, "密码无效 400");
+fr = await call("POST", "/jobs/archive/fetch", { url: "http://127.0.0.1/a.zip", album: "no-such-album" });
+ok(fr.status >= 400 && fr.status < 500, "目标相册不存在被拒绝");
+fr = await call("POST", "/jobs/archive/fetch", { url: "http://10.0.0.1/a.zip" });
+ok(fr.status === 200 && ["downloading", "failed"].includes(fr.data?.status) && fr.data.params.source === "url", "内网链接:任务登记成功(source=url)");
+const fj = await waitJob(fr.data.id);
+ok(fj.status === "failed" && /内网/.test(fj.error ?? ""), "内网地址下载失败并给出原因");
+ok(!fs.existsSync(path.join(DATA, "jobs", fj.id)), "失败后任务目录已清理");
+
 for (const x of (await call("GET", "/shares")).data.items) await call("DELETE", `/shares/${x.id}`);
 console.log(failed ? `\n✗ ${failed} 项失败` : "\n✓ 压缩包上传/打包分享 全部通过");
 process.exit(failed ? 1 : 0);
