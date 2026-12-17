@@ -941,11 +941,16 @@ async function sFiles() {
     }
   }
 
-  // 游客元数据裁剪 / 备注
+  // 游客元数据裁剪 / 备注(备注是公开属性:公开相册里游客可读,但不能改)
   r = await admin.patch(`/media/${id}`, { note: "管理员秘密备注-" + tag });
   ok(r.status === 200, "PATCH 备注");
   r = await guest.get(`/media/${id}`);
-  ok(r.status === 200 && !r.data.note, "游客看不到管理员备注");
+  ok(r.status === 200 && r.data.note === "管理员秘密备注-" + tag, "公开相册里游客可看到备注");
+  ok(r.data.canEdit === false, "游客详情 canEdit=false(前端不给编辑入口)");
+  r = await guest.patch(`/media/${id}`, { note: "guest-hack" });
+  ok(r.status === 401 || r.status === 403, "游客不能改备注", String(r.status));
+  r = await guest.get(`/media/${id}`);
+  eq(r.data.note, "管理员秘密备注-" + tag, "游客改备注被拒后备注不变");
   ok(!r.data.storageKey && !r.data.hash, "游客看不到 storageKey/hash");
   ok(Object.keys(r.data.meta?.raw || {}).length === 0 && r.data.meta?.summary?.gps?.latitude == null, "游客元数据裁剪(无 raw/GPS)");
   ok(r.data.error == null, "游客 error 置空");
@@ -1069,7 +1074,7 @@ async function sSearch() {
     eq(d.items.length, 0, "% 不被当作通配符");
     if (uid) await admin.del(`/media/${uid}?purge=1`);
   }
-  // issue #10:上传带备注 → 入库瞬间(pending 期间)游客也不能通过搜索探测到备注
+  // 备注是公开属性:上传带备注 → 公开相册里游客也能按备注搜到(pending 期间同样)
   {
     const nt = `pendnote${tag}`;
     const files = [];
@@ -1078,12 +1083,12 @@ async function sSearch() {
     const ids = (up.data?.results ?? []).map((x) => x.id).filter(Boolean);
     eq(ids.length, 10, "带备注批量上传(不等待处理)", up.buf.toString().slice(0, 120));
     d = await q(`q=${nt}`, guest);
-    eq(d.items.length, 0, "pending 期间游客搜不到备注内容");
+    ok(d.items.length > 0 && d.items.every((i) => i.hasNote), "pending 期间游客可按备注搜到(hasNote=true)", String(d.items.length));
     d = await q(`q=pend-note-${tag}&album=${st.A.code}&limit=50`, guest);
     ok(d.items.length > 0, "但游客可按文件名搜到这些文件(pending/ready 均可)", String(d.items.length));
     await waitProcessed(admin, ids);
-    d = await q(`q=${nt}`, guest);
-    eq(d.items.length, 0, "处理完成后游客仍搜不到备注");
+    d = await q(`q=${nt}&limit=50`, guest);
+    eq(d.items.length, 10, "处理完成后游客可按备注搜到", String(d.items.length));
     d = await q(`q=${nt}`);
     eq(d.items.length, 10, "登录用户可按备注搜到", String(d.items.length));
     for (const id of ids) await admin.del(`/media/${id}?purge=1`);
@@ -1092,11 +1097,11 @@ async function sSearch() {
   ok(d.items.every((i) => i.kind === "video"), "kind=video 过滤");
   d = await q(`kind=image&album=${st.A.code}&limit=200`);
   ok(d.items.length > 5 && d.items.every((i) => i.kind === "image"), "kind=image 过滤");
-  // 备注:管理员可搜,游客不可
+  // 备注是公开属性:管理员与游客(公开相册范围内)都可按备注搜索
   d = await q(`q=${encodeURIComponent("秘密备注-" + tag)}`);
   ok(d.items.some((i) => i.id === st.exifId), "登录用户可按备注搜索");
   d = await q(`q=${encodeURIComponent("秘密备注-" + tag)}`, guest);
-  eq(d.items.length, 0, "游客无法通过搜索探测备注");
+  ok(d.items.some((i) => i.id === st.exifId), "游客可按备注搜索公开相册里的文件");
 
   // 父子不重复
   let r = await admin.upload({ album: st.A1.code, wait: 1 }, [{ data: await sharp({ create: { width: 50, height: 50, channels: 3, background: "#00ff88" } }).jpeg().toBuffer(), filename: `child-only-${tag}.jpg` }]);

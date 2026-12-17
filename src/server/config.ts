@@ -211,8 +211,6 @@ export const config = {
   trustProxy: int("TRUST_PROXY", 0, 0, 10),
   /** 游客可见的元数据级别:full | basic | none */
   guestMeta: enumOf("GUEST_META", "basic", ["full", "basic", "none"] as const),
-  /** 游客可见管理员备注(默认关闭,避免内部备注外泄) */
-  guestNote: flag("GUEST_NOTE", false),
   /** 匿名搜索限流(每 IP 每分钟) */
   searchRatePerMin: int("SEARCH_RATE_PER_MIN", 60, 1, 100_000),
   /** 无效下载密钥限流(每 IP 每分钟),挡住未认证的 key 校验放大(issue §10.5) */
