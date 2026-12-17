@@ -9,7 +9,7 @@ import net from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { dirs, config } from "../config";
-import { E } from "../http";
+import { ApiError as ApiErrorCtor, E } from "../http";
 import { isPrivateAddress } from "./ip-guard";
 import { SNIFF_BYTES, sniffExt } from "./sniff";
 import { detectKind } from "./types";
@@ -110,7 +110,7 @@ const NAME_QUERY_KEYS = ["filename", "file_name", "fname", "fn", "name", "title"
 const hasMediaExt = (name: string): boolean => !!detectKind(name);
 
 /** 从 URL / Content-Disposition 推断文件名(可能没有扩展名,扩展名由嗅探补全) */
-function guessName(u: URL, disposition: string | null): string {
+export function guessName(u: URL, disposition: string | null): string {
   const cd = disposition ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition) : null;
   if (cd?.[1]) {
     try {
@@ -187,7 +187,7 @@ const BMFF = new Set(["mp4", "mov", "m4v", "3gp"]);
 const RETRY_STATUS = new Set([400, 401, 403, 405, 406, 416, 418, 429]);
 
 /** 发起请求并跟随重定向;被拒绝(403 等)时换一套请求头重试同一跳 */
-async function openResponse(startUrl: string, signal: AbortSignal): Promise<{ res: IncomingMessage; url: string }> {
+export async function openResponse(startUrl: string, signal: AbortSignal): Promise<{ res: IncomingMessage; url: string }> {
   let url = startUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const u = new URL(url);
@@ -348,4 +348,145 @@ export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}):
   }
 
   return { name, mime: kind.mime, tmp, size, hash: hash.digest("hex"), truncated: false };
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * 压缩包直链下载(上传对话框「压缩包 → 直链下载」):与图片/视频直链共用同一套 SSRF 防护(逐跳解析并固定公网 IP 直连、
+ * 重定向上限、空闲超时),但落盘到调用方指定的文件(任务目录 jobs/<id>/data.part),不做媒体嗅探,改为:
+ *  - 校验文件头必须是 ZIP 魔数(PK\x03\x04 / PK\x05\x06 / PK\x07\x08),网页或其它格式立即中止,不下载整个文件;
+ *  - 受 ARCHIVE_MAX_MB 与剩余磁盘空间(MIN_FREE_DISK_MB)约束,下载过程中每 128MB 复查一次磁盘。
+ * 注意:这里**不**检查压缩包内容是否恶意(需由使用者自行确保来源可信),只保证下载本身安全、格式正确。
+ * ------------------------------------------------------------------------------------------- */
+
+export interface ArchiveDownloadOptions {
+  signal?: AbortSignal;
+  /** 已下载字节、远端声明的总字节(未知为 0) */
+  onProgress?: (done: number, total: number) => void;
+}
+
+const ZIP_MAGICS = [Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.from([0x50, 0x4b, 0x07, 0x08])];
+const isZipHead = (b: Buffer) => b.length >= 4 && ZIP_MAGICS.some((m) => b.subarray(0, 4).equals(m));
+
+async function freeBytesOf(dir: string): Promise<number | null> {
+  const st = await fs.statfs(dir).catch(() => null);
+  return st ? Number(st.bavail) * Number(st.bsize) : null;
+}
+
+/** 把远端 .zip 下载到 destPart,返回推断出的文件名(保证以 .zip 结尾)与字节数;失败时已清理 destPart */
+export async function downloadArchive(rawUrl: string, destPart: string, opts: ArchiveDownloadOptions = {}): Promise<{ name: string; size: number }> {
+  const ctrl = new AbortController();
+  const onExternalAbort = () => ctrl.abort();
+  if (opts.signal?.aborted) throw E.badRequest("已取消");
+  opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  let opened: { res: IncomingMessage; url: string };
+  try {
+    opened = await openResponse(normalizeUrl(rawUrl), ctrl.signal);
+  } catch (e) {
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+    if (opts.signal?.aborted) throw E.badRequest("已取消");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+  const { res, url } = opened;
+  const status = res.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    res.destroy();
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+    throw E.badRequest(`远端返回 HTTP ${status}`);
+  }
+  const hdr = (k: string): string | null => {
+    const v = res.headers[k];
+    return Array.isArray(v) ? v[0] : v ?? null;
+  };
+  const reject = (e: Error): never => {
+    res.destroy();
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+    throw e;
+  };
+
+  const ctype = (hdr("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (ctype === "text/html" || ctype === "application/xhtml+xml") reject(E.badRequest("链接返回的是网页(HTML)而不是文件。请确认填写的是 .zip 文件的直链(网盘分享页、跳转页一般不是直链)"));
+  let name = guessName(new URL(url), hdr("content-disposition")).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200);
+  if (!name || /^remote-[0-9a-f]{8}$/.test(name)) name = `remote-${randomBytes(4).toString("hex")}`;
+  if (!/\.zip$/i.test(name)) name = `${name}.zip`;
+
+  const limitBytes = config.archiveMaxMb > 0 ? config.archiveMaxMb * 1024 * 1024 : Infinity;
+  const minFree = config.minFreeDiskMb * 1048576;
+  const declared = Number(hdr("content-length") ?? "");
+  const total = Number.isFinite(declared) && declared > 0 ? declared : 0;
+  if (total > limitBytes) reject(E.payloadTooLarge(`压缩包超过 ARCHIVE_MAX_MB(${config.archiveMaxMb}MB)限制`));
+  await fs.mkdir(path.dirname(destPart), { recursive: true });
+  const free0 = await freeBytesOf(path.dirname(destPart));
+  if (free0 !== null && free0 < total + minFree) {
+    reject(new ApiErrorCtor(507, "insufficient_storage", `服务器剩余空间不足(${Math.round(free0 / 1048576)}MB),已拒绝下载`));
+  }
+
+  let size = 0;
+  let nextDiskCheck = 128 * 1048576;
+  let head: Buffer = Buffer.alloc(0);
+  let headOk = false;
+  let failure: Error | null = null;
+  res.setTimeout(30_000, () => res.destroy(new Error("下载超时(30 秒无数据)")));
+  const counter = new (await import("node:stream")).Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      if (size > limitBytes) {
+        failure = E.payloadTooLarge(`压缩包超过 ARCHIVE_MAX_MB(${config.archiveMaxMb}MB)限制`);
+        cb(failure);
+        return;
+      }
+      if (!headOk) {
+        head = Buffer.concat([head, chunk.subarray(0, 4 - head.length)]);
+        if (head.length >= 4) {
+          if (!isZipHead(head)) {
+            failure = E.badRequest("下载到的文件不是 ZIP 压缩包(文件头不符,可能是 rar / 7z / 网页等其它格式)。请确认链接指向的是 .zip 文件");
+            cb(failure);
+            return;
+          }
+          headOk = true;
+        }
+      }
+      opts.onProgress?.(size, total);
+      if (size >= nextDiskCheck) {
+        nextDiskCheck = size + 128 * 1048576;
+        void freeBytesOf(path.dirname(destPart)).then((f) => {
+          if (f !== null && f < minFree) {
+            failure = new ApiErrorCtor(507, "insufficient_storage", `下载过程中服务器剩余空间不足(${Math.round(f / 1048576)}MB),已中止`);
+            cb(failure);
+          } else cb(null, chunk);
+        });
+        return;
+      }
+      cb(null, chunk);
+    },
+  });
+
+  const onAbort = () => res.destroy(new Error("已取消"));
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    await pipeline(res, counter, createWriteStream(destPart));
+  } catch (e) {
+    await fs.unlink(destPart).catch(() => undefined);
+    if (opts.signal?.aborted) throw E.badRequest("已取消");
+    if (failure) throw failure;
+    throw E.badRequest(`下载中断:${(e as Error).message}`);
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    opts.signal?.removeEventListener("abort", onExternalAbort);
+  }
+  if (size === 0) {
+    await fs.unlink(destPart).catch(() => undefined);
+    throw E.badRequest("远端文件为空");
+  }
+  if (!headOk) {
+    await fs.unlink(destPart).catch(() => undefined);
+    throw E.badRequest("下载到的文件不是 ZIP 压缩包(文件过小或文件头不符)");
+  }
+  if (total > 0 && size < total) {
+    await fs.unlink(destPart).catch(() => undefined);
+    throw E.badRequest(`下载不完整(已收 ${size} / ${total} 字节),请重试`);
+  }
+  return { name, size };
 }

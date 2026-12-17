@@ -834,7 +834,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line/60 px-5 py-3" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
           {mode === "archive" ? (
             <>
-              <span className="muted text-xs">{arc.busy ? "上传中,请勿退出本页" : "支持 .zip(含加密 ZIP、ZIP64)"}</span>
+              <span className="muted text-xs">{arc.hint}</span>
               {arc.footer}
             </>
           ) : (

@@ -122,16 +122,19 @@ export default function TaskCenter() {
 
   /** 托盘里点 ✕:先弹确认框;解压 = 中止并删除压缩包(已入库的文件保留),打包 = 中止并清除产物 */
   async function cancelJob(j: JobDto) {
-    const extract = j.kind === "extract";
+    const downloading = j.kind === "extract" && j.status === "downloading";
+    const extract = j.kind === "extract" && !downloading;
     const fetching = j.kind === "fetch";
     const ok = await dlg.confirm({
-      title: extract ? "取消解压并删除压缩包?" : fetching ? "取消后台下载?" : "取消打包?",
-      message: extract
+      title: downloading ? "取消压缩包下载?" : extract ? "取消解压并删除压缩包?" : fetching ? "取消后台下载?" : "取消打包?",
+      message: downloading
+        ? `是否取消「${j.title}」的下载?已下载的部分会被清除。`
+        : extract
         ? `是否取消「${j.title}」的解压,并删除已上传的压缩包?\n已经解压入库的文件会保留,压缩包删除后无法继续解压或重试。`
         : fetching
           ? `是否取消「${j.title}」的后台下载?\n已经下载入库的文件会保留,尚未完成的链接将被放弃。`
           : `是否取消「${j.title}」的打包并清除已生成的内容?`,
-      confirmText: extract ? "取消解压并删除压缩包" : fetching ? "取消下载" : "取消打包",
+      confirmText: downloading ? "取消下载" : extract ? "取消解压并删除压缩包" : fetching ? "取消下载" : "取消打包",
       cancelText: "继续执行",
       danger: true,
     });
@@ -199,8 +202,8 @@ export default function TaskCenter() {
                 return (
                   <div key={j.id} className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? "📦 解压" : j.kind === "fetch" ? "⬇️ 直链下载" : "🗜️ 打包"} · {j.title}</span>
-                      <span className="muted text-xs">{j.status === "queued" ? "排队" : `${Math.round(f * 100)}%`}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="muted text-xs">{j.status === "queued" ? "排队" : j.status === "downloading" && j.progress.totalBytes <= 0 ? bytes(j.progress.doneBytes) : `${Math.round(f * 100)}%`}</span>
                       <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕
                       </button>
@@ -209,7 +212,9 @@ export default function TaskCenter() {
                       <div className="h-full rounded-full transition-all" style={{ width: `${Math.round(f * 100)}%`, background: "var(--accent)" }} />
                     </div>
                     <div className="muted truncate text-[11px]" title={j.stage}>
-                      {j.kind === "fetch"
+                      {j.status === "downloading"
+                        ? j.stage
+                        : j.kind === "fetch"
                         ? `${j.progress.doneFiles}/${j.progress.totalFiles} 个 · 已下载 ${bytes(j.progress.doneBytes)} · ${j.stage}`
                         : `${j.progress.doneFiles}/${j.progress.totalFiles} · ${bytes(j.progress.doneBytes)}/${bytes(j.progress.totalBytes)} · ${j.stage}`}
                     </div>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, ApiErr } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { type JobDto, jobFraction } from "@/lib/jobs";
 import { scanZip, type ZipScan } from "@/lib/zipscan";
@@ -13,8 +13,10 @@ const MEDIA_RE = new RegExp(`\\.(${[...Object.keys(IMAGE_EXT), ...Object.keys(VI
 const isMedia = (n: string) => MEDIA_RE.test(n);
 const PARALLEL = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const etaText = (sec: number) => (sec < 60 ? `${Math.max(1, Math.round(sec))} 秒` : sec < 3600 ? `${Math.round(sec / 60)} 分钟` : `${Math.floor(sec / 3600)} 小时 ${Math.round((sec % 3600) / 60)} 分钟`);
 
-type Phase = "idle" | "uploading" | "extracting" | "done" | "failed";
+type Phase = "idle" | "uploading" | "downloading" | "extracting" | "done" | "failed";
+type Source = "file" | "url";
 
 interface Init {
   jobId: string;
@@ -55,6 +57,8 @@ function putChunk(url: string, blob: Blob, onLoaded: (n: number) => void, signal
  * 解压阶段可「后台执行」。返回 body / footer 两段 JSX 供 UploadDialog 拼装,busy=true 时不可关闭对话框。
  */
 export function useArchiveUpload(opts: { album: string; storage: string; dupSkip: boolean; keepName: boolean; canSub: boolean; blocked: boolean; onViewAlbum: () => void }) {
+  const [source, setSource] = useState<Source>("file");
+  const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [scan, setScan] = useState<ZipScan | null>(null);
   const [autoSub, setAutoSub] = useState(false);
@@ -99,18 +103,32 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     return () => window.removeEventListener("beforeunload", h);
   }, [phase]);
 
-  /** 解压阶段:轮询任务进度;结束后静默刷新相册与图库 */
+  /** 下载 / 解压阶段:轮询任务进度(下载完成后任务自动转入解压);结束后静默刷新相册与图库 */
   useEffect(() => {
-    if (phase !== "extracting" || !jobId.current) return;
+    if ((phase !== "extracting" && phase !== "downloading") || !jobId.current) return;
     let stop = false;
     const id = jobId.current;
+    const inDownload = phase === "downloading";
     (async () => {
       while (!stop) {
         try {
           const j = await api<JobDto>(`/jobs/${id}`);
           if (stop) return;
           setJob(j);
-          if (j.status === "done" || j.status === "failed" || j.status === "canceled") {
+          if (inDownload) {
+            if (j.status === "queued" || j.status === "running" || j.status === "done") {
+              setPhase("extracting"); // 下载完成 → 进入解压阶段(effect 重新订阅)
+              return;
+            }
+            if (j.status === "failed" || j.status === "canceled") {
+              jobId.current = null;
+              setError(j.status === "failed" ? j.error || "下载失败" : "下载已取消");
+              setJob(null);
+              setPhase("idle");
+              window.dispatchEvent(new Event("pgs:jobs"));
+              return;
+            }
+          } else if (j.status === "done" || j.status === "failed" || j.status === "canceled") {
             setPhase(j.status === "done" ? "done" : "failed");
             if (j.status !== "failed") {
               window.dispatchEvent(new Event("pgs:changed"));
@@ -119,10 +137,17 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             window.dispatchEvent(new Event("pgs:jobs"));
             return;
           }
-        } catch {
+        } catch (e) {
+          if (inDownload && e instanceof ApiErr && e.status === 404) {
+            jobId.current = null;
+            setJob(null);
+            setError("下载任务已不存在(可能已被取消)");
+            setPhase("idle");
+            return;
+          }
           /* 网络抖动:下一轮重试 */
         }
-        await sleep(1000);
+        await sleep(inDownload ? 700 : 1000);
       }
     })();
     return () => {
@@ -133,7 +158,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
   /** 对话框被关闭时若仍在解压,标记为后台任务(完成后由全局横幅提示) */
   useEffect(
     () => () => {
-      if (phaseRef.current === "extracting" && jobId.current) void api(`/jobs/${jobId.current}/background`, { method: "POST" }).catch(() => undefined);
+      if ((phaseRef.current === "extracting" || phaseRef.current === "downloading") && jobId.current) void api(`/jobs/${jobId.current}/background`, { method: "POST" }).catch(() => undefined);
     },
     [],
   );
@@ -222,6 +247,36 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     }
   }
 
+  /** 直链下载:服务器自己去下载远端 .zip(进度在对话框里显示),下载完成后自动进入与本地上传相同的解压入库流程 */
+  async function startUrl() {
+    const u = url.trim();
+    if (!u) return;
+    setError("");
+    setNetMsg("");
+    setJob(null);
+    setPhase("downloading");
+    try {
+      const j = await api<JobDto>("/jobs/archive/fetch", {
+        method: "POST",
+        json: { url: u, password: hasPw ? password : undefined, album: opts.album || null, storage: opts.storage, autoSub: opts.canSub && autoSub, duplicate: opts.dupSkip ? "skip" : "keep", keepName: opts.keepName },
+      });
+      jobId.current = j.id;
+      setJob(j);
+    } catch (e) {
+      setError((e as Error).message);
+      setPhase("idle");
+    }
+  }
+
+  async function cancelDownload() {
+    const id = jobId.current;
+    jobId.current = null;
+    if (id) await api(`/jobs/${id}`, { method: "DELETE" }).catch(() => undefined);
+    setJob(null);
+    setPhase("idle");
+    window.dispatchEvent(new Event("pgs:jobs"));
+  }
+
   async function cancelUpload() {
     cancelled.current = true;
     ctl.current?.abort();
@@ -267,6 +322,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     setError("");
     setHasPw(false);
     setPassword("");
+    setUrl("");
   }
 
   const busy = phase === "uploading";
@@ -280,24 +336,74 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
   const body = (
     <div className="mt-3 space-y-3 text-sm">
       {phase === "idle" && (
-        <div
-          className={`rounded-2xl border-2 border-dashed border-line p-5 text-center transition ${opts.blocked ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[var(--accent)]"}`}
-          onClick={() => !opts.blocked && input.current?.click()}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (!opts.blocked) void pick(e.dataTransfer.files[0]);
-          }}
-        >
-          {file ? <span className="font-medium">{file.name}</span> : "拖拽 .zip 压缩包到这里,或点击选择"}
-          {file && <span className="muted ml-2 text-xs">{bytes(file.size)}</span>}
-          <input ref={input} type="file" accept=".zip,application/zip" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
-        </div>
+        <>
+          <div className="rounded-xl p-2.5 text-xs leading-relaxed" style={{ background: "rgba(245,158,11,.16)" }}>
+            <div className="font-medium">⚠️ 上传前请注意</div>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <li>请只上传、下载<b>你信任来源</b>的压缩包:服务器会按原样解压其中的图片 / 视频,不会对压缩包内容做安全审查。</li>
+              <li>压缩包必须是<b>格式正确的标准 .zip</b>(含 ZIP64 与加密 ZIP);rar / 7z / tar.gz 等其它格式不支持,请勿只改后缀名冒充;损坏或格式不对的包会解压失败。</li>
+            </ul>
+          </div>
+
+          <div className="flex gap-1.5" role="tablist" aria-label="压缩包来源">
+            <button role="tab" aria-selected={source === "file"} className={`btn !py-1 text-xs ${source === "file" ? "btn-primary" : ""}`} onClick={() => setSource("file")}>
+              💻 本地上传
+            </button>
+            <button role="tab" aria-selected={source === "url"} className={`btn !py-1 text-xs ${source === "url" ? "btn-primary" : ""}`} onClick={() => setSource("url")}>
+              🔗 直链下载
+            </button>
+          </div>
+
+          {source === "file" ? (
+            <div
+              className={`rounded-2xl border-2 border-dashed border-line p-5 text-center transition ${opts.blocked ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[var(--accent)]"}`}
+              onClick={() => !opts.blocked && input.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (!opts.blocked) void pick(e.dataTransfer.files[0]);
+              }}
+            >
+              {file ? <span className="font-medium">{file.name}</span> : "拖拽 .zip 压缩包到这里,或点击选择"}
+              {file && <span className="muted ml-2 text-xs">{bytes(file.size)}</span>}
+              <input ref={input} type="file" accept=".zip,application/zip" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 rounded-xl border border-line bg-transparent px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                  placeholder="https://example.com/photos.zip"
+                  value={url}
+                  disabled={opts.blocked}
+                  onChange={(e) => setUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && url.trim() && !opts.blocked && !(hasPw && !password)) void startUrl();
+                  }}
+                  aria-label=".zip 文件直链"
+                />
+                {url && (
+                  <button className="btn !py-1 text-xs" onClick={() => setUrl("")} aria-label="清除链接">
+                    ✕
+                  </button>
+                )}
+              </div>
+              <p className="muted text-xs leading-relaxed">
+                填写指向 <b>.zip 文件本身</b>的下载直链(网盘分享页、需要登录或跳转的页面通常不是直链)。服务器会直接下载到本项目的数据目录并显示进度,完成后与本地上传一样自动解压入库;仅允许访问公网地址。
+              </p>
+            </div>
+          )}
+        </>
       )}
 
-      {phase === "idle" && file && (
+      {phase === "idle" && (source === "file" ? !!file : !!url.trim()) && (
         <>
-          {scan && (
+          {source === "file" && scan && (
             <p className="muted text-xs">
               🔍 压缩包内共 {scan.files} 个文件,其中图片/视频 {scan.media} 个{scan.nested ? `,分布在 ${scan.folders.length} 个文件夹中` : ",没有嵌套文件夹"}
               {scan.encrypted ? ",检测到已加密(请勾选「压缩包有密码」)" : ""}。
@@ -308,7 +414,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             <span>
               自动创建与压缩包内文件夹同名的子相册
               <span className="muted block text-xs">
-                {scan?.nested ? `检测到嵌套文件夹(${scan.folders.slice(0, 3).join("、")}${scan.folders.length > 3 ? " 等" : ""})。` : ""}
+                {source === "file" && scan?.nested ? `检测到嵌套文件夹(${scan.folders.slice(0, 3).join("、")}${scan.folders.length > 3 ? " 等" : ""})。` : ""}
                 勾选:文件夹 → 同名子相册(挂载目录相册则在服务器目录下建同名文件夹并链接为子相册);不勾选:所有文件统一放入当前相册。
                 {!opts.canSub ? "(需要「管理相册」权限)" : ""}
               </span>
@@ -351,6 +457,41 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
         </div>
       )}
 
+      {phase === "downloading" && (
+        <div className="space-y-2">
+          {(() => {
+            const dl = job?.progress.doneBytes ?? 0;
+            const total = job?.progress.totalBytes ?? 0;
+            const speed = job?.stats.speed ?? 0;
+            const f = total > 0 ? Math.min(1, dl / total) : 0;
+            const started = dl > 0;
+            return (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium">⬇️ {job?.title ?? (url.trim() || "…")}</span>
+                  <span className="muted text-xs">{total > 0 ? `${Math.floor(f * 100)}%` : started ? bytes(dl) : "准备中"}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {total > 0 ? (
+                    bar(f)
+                  ) : (
+                    <div className="h-2 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
+                      <div className="h-full w-full animate-pulse rounded-full" style={{ background: "var(--accent)", opacity: started ? 0.7 : 0.3 }} />
+                    </div>
+                  )}
+                </div>
+                <p className="muted truncate text-xs" title={job?.stage}>
+                  {started ? `${bytes(dl)}${total > 0 ? ` / ${bytes(total)}` : ""}${speed > 0 ? ` · ${bytes(speed)}/s` : ""}${total > 0 && speed > 0 ? ` · 剩余约 ${etaText((total - dl) / speed)}` : ""}` : job?.stage || "正在连接…"}
+                </p>
+              </>
+            );
+          })()}
+          <p className="muted text-xs">
+            下载由服务器在后台完成,<b>不占用你的本机流量</b>。可点「后台执行」关闭本窗口,下载与解压完成后会弹出全局横幅提示;若链接不是 ZIP 或下载失败,这里会给出原因。
+          </p>
+        </div>
+      )}
+
       {phase === "extracting" && job && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
@@ -363,7 +504,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             {job.progress.totalBytes ? `${bytes(job.progress.doneBytes)}/${bytes(job.progress.totalBytes)} · ` : ""}
             {job.stage || "处理中…"}
           </p>
-          <p className="muted text-xs">上传已完成。解压在服务器后台进行,可点「后台执行」关闭本窗口,完成后会弹出全局横幅提示。</p>
+          <p className="muted text-xs">{source === "url" ? "下载已完成。" : "上传已完成。"}解压在服务器后台进行,可点「后台执行」关闭本窗口,完成后会弹出全局横幅提示。</p>
         </div>
       )}
 
@@ -411,11 +552,27 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     <>
       {phase === "idle" && (
         <>
-          <button className="btn ml-auto" onClick={reset} disabled={!file}>
+          <button className="btn ml-auto" onClick={reset} disabled={source === "file" ? !file : !url.trim()}>
             清空
           </button>
-          <button className="btn btn-primary" onClick={() => void start()} disabled={!file || opts.blocked || (hasPw && !password)}>
-            开始上传并解压
+          {source === "file" ? (
+            <button className="btn btn-primary" onClick={() => void start()} disabled={!file || opts.blocked || (hasPw && !password)}>
+              开始上传并解压
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => void startUrl()} disabled={!url.trim() || opts.blocked || (hasPw && !password)}>
+              开始下载并解压
+            </button>
+          )}
+        </>
+      )}
+      {phase === "downloading" && (
+        <>
+          <button className="btn btn-danger ml-auto" onClick={() => void cancelDownload()}>
+            取消下载
+          </button>
+          <button className="btn btn-primary" onClick={() => void background()} disabled={!jobId.current}>
+            后台执行
           </button>
         </>
       )}
@@ -456,5 +613,6 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
     </>
   );
 
-  return { body, footer, busy };
+  const hint = phase === "uploading" ? "上传中,请勿退出本页" : phase === "downloading" ? "服务器下载中,可转后台" : source === "url" ? "直链下载 .zip(含加密 ZIP、ZIP64)" : "支持 .zip(含加密 ZIP、ZIP64)";
+  return { body, footer, busy, hint };
 }

@@ -4,18 +4,18 @@
 export interface JobDto {
   id: string;
   kind: "extract" | "pack" | "fetch";
-  status: "uploading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
+  status: "uploading" | "downloading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
   title: string;
   stage: string;
   progress: { doneFiles: number; totalFiles: number; doneBytes: number; totalBytes: number };
-  stats: { created?: number; duplicate?: number; skipped?: number; failed?: number; albums?: number; missing?: number; archiveRetained?: boolean; errors?: Array<{ name: string; error: string }>; curPct?: number };
+  stats: { created?: number; duplicate?: number; skipped?: number; failed?: number; albums?: number; missing?: number; archiveRetained?: boolean; errors?: Array<{ name: string; error: string }>; curPct?: number; speed?: number };
   error: string | null;
   owner: { id: string; name: string };
   background: boolean;
   createdAt: string;
   finishedAt: string | null;
   clearedAt: string | null;
-  params: { album: string | null; albumName: string | null; autoSub: boolean; hasPassword: boolean; mode: string | null; includeSub: boolean; filename: string | null };
+  params: { album: string | null; albumName: string | null; autoSub: boolean; hasPassword: boolean; mode: string | null; includeSub: boolean; filename: string | null; source: "url" | "upload" };
   detail: {
     source: "album" | "files";
     albumName: string | null;
@@ -30,7 +30,7 @@ export interface JobDto {
   share: { ready: boolean; expired: boolean; url: string | null; fileName: string | null; fileSize: number; expiresAt: string | null; downloads: number; lastDownloadAt: string | null } | null;
 }
 
-export const jobActive = (j: Pick<JobDto, "status">) => j.status === "queued" || j.status === "running";
+export const jobActive = (j: Pick<JobDto, "status">) => j.status === "downloading" || j.status === "queued" || j.status === "running";
 
 /** 进度 0..1:有字节总量按字节,否则按文件数 */
 export function jobFraction(j: JobDto): number {
