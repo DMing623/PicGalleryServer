@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { GAME_IDS, GAME_LABELS, LEVEL_NAMES, MAX_LEVEL, gameParams, type GameId } from "@/lib/gate-games";
 import { SEQ_MAX, SEQ_MIN, SIGNS } from "@/lib/zodiac";
 import { useDialog } from "../DialogProvider";
+import { SetCard, SetRow, Switch } from "./ui";
 
 interface GateConf {
   enabled: boolean;
@@ -90,22 +91,14 @@ export default function GateTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="space-y-4">
-      <section className="panel rounded-2xl p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">入口门禁</h2>
-            <p className="muted mt-1 text-xs leading-relaxed">
-              开启后,没有登录、也没有通行证的访客在主域名只会看到「小游戏 + 星座背景」入口页,看不到任何图库内容(含公开相册)。
-              通关小游戏、或按暗号顺序点击背景里的星座,即可获得限时通行证并进入启动页与公开图库;成员/管理员点「我有许可」登录即可。
-              关闭后恢复为游客直接浏览公开相册。
-            </p>
-          </div>
-          <label className="flex shrink-0 items-center gap-2 text-sm">
-            <input type="checkbox" checked={g.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
-            启用
-          </label>
-        </div>
-      </section>
+      <SetCard
+        title="入口门禁"
+        desc="开启后,没有登录、也没有通行证的访客在主域名只会看到「小游戏 + 星座背景」入口页,看不到任何图库内容(含公开相册)。通关小游戏、或按暗号顺序点击背景里的星座,即可获得限时通行证并进入启动页与公开图库;成员 / 管理员点「我有许可」登录即可。关闭后恢复为游客直接浏览公开相册。"
+      >
+        <SetRow label="启用入口门禁" desc={g.enabled ? "已开启:游客必须先通过入口页" : "已关闭:游客可直接浏览公开相册"}>
+          <Switch checked={g.enabled} onChange={(v) => set({ enabled: v })} label="启用入口门禁" />
+        </SetRow>
+      </SetCard>
 
       <section className="panel rounded-2xl p-5">
         <h2 className="mb-3 font-semibold">小游戏与难度</h2>
@@ -203,10 +196,12 @@ export default function GateTab({ active = true }: { active?: boolean }) {
         {!seqOk && <p className="mt-2 text-xs text-red-600">暗号长度需要 {SEQ_MIN}~{SEQ_MAX} 个</p>}
       </section>
 
-      <div className="flex items-center gap-3">
-        <button className="btn btn-primary" disabled={busy || !dirty || !seqOk} onClick={() => void save()}>{busy ? "保存中…" : "保存入口设置"}</button>
+      <div className="set-savebar">
+        <span className="min-w-0 flex-1 truncate text-sm" role="status">
+          {msg || (dirty ? "有未保存的修改" : <span className="muted">入口设置已是最新</span>)}
+        </span>
         {dirty && <button className="btn" onClick={() => setG({ ...saved, sequence: [...saved.sequence] })}>放弃修改</button>}
-        {msg && <span className="muted text-sm">{msg}</span>}
+        <button className="btn btn-primary" disabled={busy || !dirty || !seqOk} onClick={() => void save()}>{busy ? "保存中…" : "保存入口设置"}</button>
       </div>
     </div>
   );
