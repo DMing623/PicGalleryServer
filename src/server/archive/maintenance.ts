@@ -8,6 +8,7 @@ import { dirs } from "../config";
 import { purgeExpiredShares } from "../shares";
 import { scheduleExtract } from "./extract";
 import { scheduleFetch } from "./fetch";
+import { recoverZipFetch } from "./zipfetch";
 import { DAY_MS, deleteJobRow, getJob, isRunningHere, jobLog, paramsOf, patchJob } from "./jobs";
 import { expireShare, schedulePack } from "./pack";
 import { archivePath, sessionDir, sweepStaleUploads } from "./session";
@@ -44,7 +45,14 @@ async function recoverJobs(): Promise<void> {
       schedulePack(r.id);
     }
   }
-  if (rows.length) console.log(`[jobs] 已恢复 ${rows.length} 个未完成的后台任务`);
+  // 压缩包直链下载:重启时下载被中断,链接在任务参数里 → 从头重新下载
+  const dl = await db.select().from(jobs).where(and(eq(jobs.kind, "extract"), eq(jobs.status, "downloading")));
+  for (const r of dl) {
+    if (isRunningHere(r.id)) continue;
+    if (typeof paramsOf(r).url === "string") await recoverZipFetch(r);
+    else await patchJob(r.id, { status: "failed", error: "服务重启时下载链接已丢失", finishedAt: new Date(), clearedAt: new Date() });
+  }
+  if (rows.length + dl.length) console.log(`[jobs] 已恢复 ${rows.length + dl.length} 个未完成的后台任务`);
 }
 
 export async function sweepJobs(): Promise<void> {

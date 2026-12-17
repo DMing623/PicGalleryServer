@@ -8,6 +8,7 @@ import { resolveAlbum } from "../albums";
 import { retryExtract, scheduleExtract } from "../archive/extract";
 import { createFetchJob, retryFetch } from "../archive/fetch";
 import { abortJob, ackBanner, getJob, isJobId, jobDto, listBanners, mayTouch, paramsOf, patchJob, patchParams, type JobRow } from "../archive/jobs";
+import { createZipFetchJob } from "../archive/zipfetch";
 import { createPack, deletePack, setShareExpiry } from "../archive/pack";
 import { archiveStatus, cancelUpload, completeArchive, initArchive, saveArchiveChunk, sessionDir } from "../archive/session";
 import { E, boolParam, readJson } from "../http";
@@ -55,6 +56,13 @@ route("POST", "/jobs/archive/:id/complete", "upload", async (ctx) => {
   return jobDto(done);
 });
 
+/** 压缩包直链下载:服务器直接下载远端 .zip 到项目目录(显示进度),完成后与本地上传走同一条解压入库流程;body { url, password?, album?, storage?, autoSub?, duplicate?, keepName? } */
+route("POST", "/jobs/archive/fetch", "upload", async (ctx) => {
+  const b = await readJson(ctx.req);
+  await checkArchiveTarget(ctx, b.album, b.storage, b.autoSub);
+  return jobDto(await createZipFetchJob(ctx.user!, b));
+});
+
 /* ---------- 直链后台下载 ---------- */
 
 /** 提交后台直链下载任务(「后台静默下载」):body { urls[], album?, storage?, duplicate?, keepName?, note? },立即返回任务 */
@@ -68,7 +76,7 @@ route("GET", "/jobs", "user", async (ctx) => {
   const rows = await db
     .select()
     .from(jobs)
-    .where(and(eq(jobs.ownerId, ctx.user!.id), or(inArray(jobs.status, ["queued", "running"]), and(inArray(jobs.status, ["done", "failed"]), gt(jobs.finishedAt, recent)))))
+    .where(and(eq(jobs.ownerId, ctx.user!.id), or(inArray(jobs.status, ["downloading", "queued", "running"]), and(inArray(jobs.status, ["done", "failed"]), gt(jobs.finishedAt, recent)))))
     .orderBy(desc(jobs.createdAt))
     .limit(30);
   return { items: rows.map((r) => ({ ...jobDto(r), detail: null })) };
@@ -101,7 +109,8 @@ route("DELETE", "/jobs/:id", "user", async (ctx) => {
     await deletePack(row);
     return { deleted: true };
   }
-  if (row.status === "uploading") {
+  if (row.status === "uploading" || row.status === "downloading") {
+    if (row.status === "downloading") abortJob(row.id); // 中止下载流;残留目录与记录随即清除
     await cancelUpload(row);
   } else if (row.status === "queued" || row.status === "running") {
     abortJob(row.id);

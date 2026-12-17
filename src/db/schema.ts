@@ -195,7 +195,7 @@ export const noticeReads = pgTable(
 
 /**
  * 后台任务(压缩包上传/解压 kind=extract、相册/文件打包分享 kind=pack),见 server/archive/*。
- * status: uploading(分片上传中) | assembling | queued | running | done | failed | canceled | expired(打包文件已按期清除)
+ * status: uploading(分片上传中) | downloading(压缩包直链下载中) | assembling | queued | running | done | failed | canceled | expired(打包文件已按期清除)
  * 进度的实时值在进程内存(jobs.ts#live),这里每 ~2 秒落库一次,重启后用于恢复展示。
  */
 export const jobs = pgTable(

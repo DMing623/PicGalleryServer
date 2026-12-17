@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration as fmtDuration } from "@/lib/format";
 import { remainText } from "./ShareDialog";
@@ -44,6 +44,98 @@ interface Info {
 }
 
 const PAGE = 80;
+/** 瓦片间距 1mm,与主图库(Gallery.tsx 的 MM)一致 */
+const MM = 96 / 25.4;
+
+/**
+ * 分享页瀑布流列数(与主图库规则一致:手机恒为 2 列,不随宽度退化成「一行一个」)。
+ *  - 手机(宽 < 640,或触屏设备且短边 < 640 的横屏)恒 2 列;
+ *  - 其余按「内容区宽度」分档(内容区最宽 72rem),所有列等宽。
+ */
+function shareCols(contentW: number, winW: number, winH: number): number {
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  if (winW < 640 || (coarse && Math.min(winW, winH) < 640)) return 2;
+  if (contentW < 760) return 3;
+  if (contentW < 1000) return 4;
+  return 5;
+}
+
+const ShareTile = memo(function ShareTile({ it, idx, ar, onOpen }: { it: Item; idx: number; ar: number; onOpen: (i: number) => void }) {
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      className="mtile"
+      style={{ aspectRatio: String(ar), background: it.color || "var(--border)" }}
+      title={it.filename}
+      aria-label={it.filename}
+      onClick={() => onOpen(idx)}
+      onKeyDown={(e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+          e.preventDefault();
+          onOpen(idx);
+        }
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={it.thumbUrl} alt={it.filename} loading="lazy" decoding="async" draggable={false} />
+      {it.kind === "video" && <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 py-px text-[10px] text-white">▶ {it.duration ? fmtDuration(it.duration) : ""}</span>}
+    </div>
+  );
+});
+
+/** 瀑布流:每张图放进当前最矮的列,所有列等宽,按真实宽高比显示(与主图库同一套 .masonry / .mtile 样式) */
+function ShareMasonry({ items, onOpen }: { items: Item[]; onOpen: (i: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(360);
+  const [cols, setCols] = useState(2);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const update = () => {
+      const cw = el.clientWidth;
+      if (cw > 0) setWidth((p) => (Math.abs(p - cw) < 0.5 ? p : cw));
+      const c = shareCols(cw > 0 ? cw : window.innerWidth, window.innerWidth, window.innerHeight);
+      setCols((p) => (p === c ? p : c));
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    window.addEventListener("orientationchange", update);
+    update();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("orientationchange", update);
+    };
+  }, []);
+
+  const columns = useMemo(() => {
+    const colW = Math.max(40, (width - MM * 2 - MM * (cols - 1)) / cols);
+    const heights = new Array<number>(cols).fill(0);
+    const out: Array<Array<{ it: Item; idx: number; ar: number }>> = Array.from({ length: cols }, () => []);
+    items.forEach((it, idx) => {
+      const raw = it.width && it.height ? it.width / it.height : 1;
+      const ar = Math.min(3, Math.max(0.35, raw));
+      let c = 0;
+      for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 0.5) c = i;
+      out[c].push({ it, idx, ar });
+      heights[c] += colW / ar + MM;
+    });
+    return out;
+  }, [items, cols, width]);
+
+  return (
+    <div ref={box} className="masonry mt-3 w-full">
+      {columns.map((col, ci) => (
+        <div key={ci} className="masonry-col">
+          {col.map(({ it, idx, ar }) => (
+            <ShareTile key={it.id} it={it} idx={idx} ar={ar} onOpen={onOpen} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function wantWidth(): number {
   const dpr = Math.min(3, window.devicePixelRatio || 1);
@@ -373,23 +465,7 @@ export default function ShareView({ token }: { token: string }) {
           </div>
         )}
 
-        <div className="mt-3" style={{ columnWidth: 170, columnGap: 8 }}>
-          {items.map((it, i) => (
-            <button
-              key={it.id}
-              className="relative mb-2 block w-full overflow-hidden rounded-xl"
-              style={{ breakInside: "avoid", aspectRatio: it.width && it.height ? `${it.width} / ${it.height}` : "1 / 1", background: it.color || "rgba(128,128,128,.2)" }}
-              onClick={() => setOpen(i)}
-              aria-label={it.filename}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={it.thumbUrl} alt={it.filename} loading="lazy" className="h-full w-full object-cover transition duration-300 hover:scale-[1.03]" />
-              {it.kind === "video" && (
-                <span className="absolute bottom-1.5 right-1.5 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-white">▶ {it.duration ? fmtDuration(it.duration) : ""}</span>
-              )}
-            </button>
-          ))}
-        </div>
+        <ShareMasonry items={items} onOpen={setOpen} />
         <div ref={sentinel} className="h-6" />
         {loadingMore && <p className="muted py-3 text-center text-xs">加载中…</p>}
         {!loadingMore && !items.length && !a.children.length && <p className="muted py-16 text-center text-sm">这个相册里暂时没有文件</p>}

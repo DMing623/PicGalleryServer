@@ -180,6 +180,8 @@ node scripts/test-unit.mjs        # 纯逻辑单测
 
 ## 压缩包上传 / 打包分享冒烟(`scripts/test-archive.mjs`)
 
+> 含**压缩包直链下载**的不依赖外网用例(`POST /jobs/archive/fetch`:空链接 400、内网地址 → 任务 failed 且清理目录);带真实外网的下载进度/格式校验需手动用公网 .zip 直链验证。
+
 对一个已运行的 **SQLite 模式**服务做端到端验证(分片上传、自动建子相册、同名不覆盖 / 哈希相同才跳过、加密压缩包、断点续传命中、全局横幅确认、打包直链 / Range / `unzip -t`、有效期修改与过期清除)。需要系统 `zip` / `unzip` 命令:
 
 ```bash

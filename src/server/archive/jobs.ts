@@ -15,7 +15,7 @@ import { config, dirs } from "../config";
 
 export type JobRow = typeof jobs.$inferSelect;
 export type JobKind = "extract" | "pack" | "fetch";
-export type JobStatus = "uploading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
+export type JobStatus = "uploading" | "downloading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
 
 export interface JobStats {
   created?: number;
@@ -29,6 +29,8 @@ export interface JobStats {
   errors?: Array<{ name: string; error: string }>;
   /** fetch 任务:正在下载的各文件完成度之和(0..并发数),与 doneFiles 合成总进度 */
   curPct?: number;
+  /** 压缩包直链下载:当前下载速度(字节/秒,指数平滑) */
+  speed?: number;
 }
 
 interface Live {
@@ -130,7 +132,7 @@ export function dropLive(id: string): void {
 /** 把进程内的实时进度叠加到数据库行上 */
 export function overlay(row: JobRow): JobRow {
   const l = reg.live.get(row.id);
-  if (!l || (row.status !== "running" && row.status !== "queued")) return row;
+  if (!l || (row.status !== "running" && row.status !== "queued" && row.status !== "downloading")) return row;
   return {
     ...row,
     stage: l.stage ?? row.stage,
@@ -264,6 +266,7 @@ export function jobDto(raw: JobRow) {
       mode: (p.mode as string | undefined) ?? null,
       includeSub: p.includeSub === true,
       filename: (p.filename as string | undefined) ?? null,
+      source: p.source === "url" ? "url" : "upload",
     },
     detail: row.detail ?? null,
     share:
