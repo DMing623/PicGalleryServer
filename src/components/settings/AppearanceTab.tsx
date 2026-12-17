@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { PRESETS, themeBarColors, themeCss, type ThemeSetting } from "@/lib/theme";
 import { useApp } from "../AppProvider";
+import { SaveBar, Segmented, SetCard, SetRow, Switch } from "./ui";
 
 interface Site {
   siteName: string;
@@ -118,79 +119,72 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
     }
   }
 
+  const swatch = (c: string) => <span className="inline-block h-4 w-4 rounded-full border border-line" style={{ background: c }} />;
   return (
     <div className="space-y-4">
-      <section className="panel rounded-2xl p-5">
-        <h2 className="mb-3 font-semibold">站点</h2>
-        <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
-          <label className="text-sm">
-            <span className="muted mb-1 block text-xs">站点名称</span>
-            <input className="field" value={s.siteName} maxLength={60} onChange={(e) => setS({ ...s, siteName: e.target.value })} />
-          </label>
-          <div className="flex items-end gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img key={iconKey} src={`${me?.site.iconUrl ?? "/api/v1/branding/icon"}&r=${iconKey}`} alt="图标" className="h-12 w-12 rounded-xl border border-line" />
-            <button className="btn" onClick={() => file.current?.click()}>上传自定义图标</button>
-            <button className="btn" onClick={async () => { await api("/settings/icon", { method: "DELETE" }); await reload(); setIconKey((k) => k + 1); }}>恢复默认</button>
-            <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadIcon(e.target.files[0])} />
-          </div>
-        </div>
-        <p className="muted mt-2 text-xs">图标用于顶栏 Logo 与浏览器标签页(favicon);支持 PNG / JPG / WebP / SVG,最大 2MB。</p>
-        <label className="mt-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={s.guestBrowse} onChange={(e) => setS({ ...s, guestBrowse: e.target.checked })} />
-          允许游客浏览「公开」相册(关闭后游客必须登录)
-        </label>
-      </section>
+      <SetCard title="站点" desc="站点名称显示在顶栏与浏览器标签页;图标用于顶栏 Logo 与 favicon。">
+        <SetRow label="站点名称">
+          <input className="field !w-64 max-w-full" value={s.siteName} maxLength={60} onChange={(e) => setS({ ...s, siteName: e.target.value })} />
+        </SetRow>
+        <SetRow label="站点图标" desc="支持 PNG / JPG / WebP / SVG,最大 2MB;浏览器标签页图标可能需要刷新后才变化。">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img key={iconKey} src={`${me?.site.iconUrl ?? "/api/v1/branding/icon"}&r=${iconKey}`} alt="图标" className="h-11 w-11 rounded-xl border border-line" />
+          <button className="btn" onClick={() => file.current?.click()}>上传图标</button>
+          <button className="btn" onClick={async () => { await api("/settings/icon", { method: "DELETE" }); await reload(); setIconKey((k) => k + 1); }}>恢复默认</button>
+          <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadIcon(e.target.files[0])} />
+        </SetRow>
+        <SetRow label="允许游客浏览公开相册" desc="关闭后游客必须登录才能看到任何内容。">
+          <Switch checked={s.guestBrowse} onChange={(v) => setS({ ...s, guestBrowse: v })} label="允许游客浏览公开相册" />
+        </SetRow>
+      </SetCard>
 
-      <section className="panel rounded-2xl p-5">
-        <h2 className="mb-3 font-semibold">主题配色</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {Object.entries(PRESETS).map(([id, p]) => (
-            <button
-              key={id}
-              onClick={() => setTheme({ preset: id, accent: "", background: "" })}
-              className="tile overflow-hidden rounded-xl border text-left"
-              style={{ borderColor: s.theme.preset === id ? "var(--accent)" : "var(--border)", outline: s.theme.preset === id ? "2px solid var(--accent)" : "none" }}
-            >
-              <div className="flex h-12">
-                <div className="flex-1" style={{ background: p.light.bg }} />
-                <div className="flex-1" style={{ background: p.light.accent }} />
-                <div className="flex-1" style={{ background: p.dark.bg }} />
-                <div className="flex-1" style={{ background: p.dark.accent }} />
-              </div>
-              <div className="px-2 py-1.5 text-xs">{p.label}{id === "claude" && " (默认)"}</div>
-            </button>
-          ))}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-4 text-sm">
-          <div className="flex items-center gap-1.5">
-            明暗:
-            {([["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]] as const).map(([v, l]) => (
-              <button key={v} className="btn !py-1" style={s.theme.mode === v ? { background: "var(--accent)", color: "var(--accent-fg)" } : undefined} onClick={() => setTheme({ mode: v })}>
-                {l}
+      <SetCard title="主题配色" desc="修改会立即预览,点击底部「保存设置」后对所有访问者生效。">
+        <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-3 lg:grid-cols-6">
+          {Object.entries(PRESETS).map(([id, p]) => {
+            const on = s.theme.preset === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setTheme({ preset: id, accent: "", background: "" })}
+                aria-pressed={on}
+                className="tile overflow-hidden rounded-xl border text-left"
+                style={{ borderColor: on ? "var(--accent)" : "var(--border)", outline: on ? "2px solid var(--accent)" : "none" }}
+              >
+                <div className="flex h-12">
+                  <div className="flex-1" style={{ background: p.light.bg }} />
+                  <div className="flex-1" style={{ background: p.light.accent }} />
+                  <div className="flex-1" style={{ background: p.dark.bg }} />
+                  <div className="flex-1" style={{ background: p.dark.accent }} />
+                </div>
+                <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate">{p.label}{id === "claude" && " (默认)"}</span>
+                  {on && <span style={{ color: "var(--accent)" }}>✓</span>}
+                </div>
               </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2">
-            自定义主色
-            <input type="color" value={s.theme.accent || PRESETS[s.theme.preset]?.light.accent || "#d97757"} onChange={(e) => setTheme({ accent: e.target.value })} />
-            {s.theme.accent && <button className="btn !py-0.5 text-xs" onClick={() => setTheme({ accent: "" })}>清除</button>}
-          </label>
-          <label className="flex items-center gap-2">
-            自定义背景
-            <input type="color" value={s.theme.background || PRESETS[s.theme.preset]?.light.bg || "#f0eee6"} onChange={(e) => setTheme({ background: e.target.value })} />
-            {s.theme.background && <button className="btn !py-0.5 text-xs" onClick={() => setTheme({ background: "" })}>清除</button>}
-          </label>
+            );
+          })}
         </div>
-        <p className="muted mt-2 text-xs">修改会立即预览,点击底部「保存」后对所有访问者生效。</p>
-      </section>
+        <SetRow label="明暗模式" desc="跟随系统会随操作系统的深浅色自动切换。">
+          <Segmented label="明暗模式" value={s.theme.mode} options={[["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]] as const} onChange={(v) => setTheme({ mode: v })} />
+        </SetRow>
+        <SetRow label="自定义主色" desc="覆盖预设里的强调色(按钮、选中态、链接)。">
+          {swatch(s.theme.accent || PRESETS[s.theme.preset]?.light.accent || "#d97757")}
+          <input type="color" aria-label="自定义主色" value={s.theme.accent || PRESETS[s.theme.preset]?.light.accent || "#d97757"} onChange={(e) => setTheme({ accent: e.target.value })} />
+          {s.theme.accent && <button className="btn !py-0.5 text-xs" onClick={() => setTheme({ accent: "" })}>清除</button>}
+        </SetRow>
+        <SetRow label="自定义背景" desc="覆盖预设里的页面底色。">
+          {swatch(s.theme.background || PRESETS[s.theme.preset]?.light.bg || "#f0eee6")}
+          <input type="color" aria-label="自定义背景" value={s.theme.background || PRESETS[s.theme.preset]?.light.bg || "#f0eee6"} onChange={(e) => setTheme({ background: e.target.value })} />
+          {s.theme.background && <button className="btn !py-0.5 text-xs" onClick={() => setTheme({ background: "" })}>清除</button>}
+        </SetRow>
+      </SetCard>
 
-      <section className="panel rounded-2xl p-5">
-        <h2 className="mb-3 font-semibold">启动页</h2>
-        <label className="mb-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={s.splash.enabled} onChange={(e) => setS({ ...s, splash: { ...s.splash, enabled: e.target.checked } })} /> 启用启动页(每个浏览器标签页会话只显示一次)
-        </label>
-        <div className="grid gap-3 sm:grid-cols-2">
+      <SetCard
+        title="启动页"
+        desc="每个浏览器标签页会话只显示一次,访客可点「跳过」或按 Esc / 空格关闭。"
+        right={<Switch checked={s.splash.enabled} onChange={(v) => setS({ ...s, splash: { ...s.splash, enabled: v } })} label="启用启动页" />}
+      >
+        <div className={`grid gap-3 pt-2 sm:grid-cols-2 ${s.splash.enabled ? "" : "pointer-events-none opacity-50"}`} aria-disabled={!s.splash.enabled}>
           <label className="text-sm">
             <span className="muted mb-1 block text-xs">样式</span>
             <select className="field" value={s.splash.mode} onChange={(e) => setS({ ...s, splash: { ...s.splash, mode: e.target.value as "builtin" | "url" } })}>
@@ -205,28 +199,17 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
           {s.splash.mode === "builtin" ? (
             <>
               <label className="text-sm">
-                <span className="muted mb-1 block text-xs">3D 主标题文字(可自由替换中英文/符号,自动适配字号与逐字动效)</span>
+                <span className="muted mb-1 block text-xs">3D 主标题文字(可自由替换中英文 / 符号,自动适配字号与逐字动效)</span>
                 <input className="field" maxLength={40} placeholder="PicGalleryServer" value={s.splash.title} onChange={(e) => setS({ ...s, splash: { ...s.splash, title: e.target.value } })} />
               </label>
               <label className="text-sm">
-                <span className="muted mb-1 block text-xs">副标题 / 标语(可自由替换,留空则隐藏)</span>
-                <input
-                  className="field"
-                  maxLength={60}
-                  placeholder="LIGHT & MEMORY · 视觉典藏画廊"
-                  value={s.splash.subtitle ?? ""}
-                  onChange={(e) => setS({ ...s, splash: { ...s.splash, subtitle: e.target.value } })}
-                />
+                <span className="muted mb-1 block text-xs">副标题 / 标语(留空则隐藏)</span>
+                <input className="field" maxLength={60} placeholder="LIGHT & MEMORY · 视觉典藏画廊" value={s.splash.subtitle ?? ""} onChange={(e) => setS({ ...s, splash: { ...s.splash, subtitle: e.target.value } })} />
               </label>
               <div className="flex flex-wrap items-center gap-1.5 text-xs sm:col-span-2">
                 <span className="muted">快捷文案预设:</span>
                 {SPLASH_TEXT_PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className="btn !px-2.5 !py-1 text-xs"
-                    onClick={() => setS({ ...s, splash: { ...s.splash, title: p.title, subtitle: p.subtitle } })}
-                  >
+                  <button key={p.label} type="button" className="btn !px-2.5 !py-1 text-xs" onClick={() => setS({ ...s, splash: { ...s.splash, title: p.title, subtitle: p.subtitle } })}>
                     {p.label}
                   </button>
                 ))}
@@ -239,15 +222,14 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
             </label>
           )}
         </div>
-        <button className="btn mt-3" onClick={() => { try { sessionStorage.removeItem("pgs-splash"); } catch {} location.reload(); }}>
-          ▶ 保存后点此重新预览
-        </button>
-      </section>
+        <div className="pt-3">
+          <button className="btn" onClick={() => { try { sessionStorage.removeItem("pgs-splash"); } catch {} location.reload(); }}>
+            ▶ 保存后点此重新预览
+          </button>
+        </div>
+      </SetCard>
 
-      <div className="flex items-center gap-3">
-        <button className="btn btn-primary" onClick={save} disabled={busy}>保存设置</button>
-        {msg && <span className="text-sm">{msg}</span>}
-      </div>
+      <SaveBar onSave={save} busy={busy} msg={msg} />
     </div>
   );
 }

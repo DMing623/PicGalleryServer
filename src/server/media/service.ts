@@ -24,12 +24,12 @@ const listCols = {
 };
 type ListRow = Pick<Row, keyof typeof listCols>;
 
-export function mediaDto(r: ListRow, albumCode: string | null, showNote = true, fav = false) {
+export function mediaDto(r: ListRow, albumCode: string | null, fav = false) {
   return {
     id: r.id, kind: r.kind, filename: r.filename, mime: r.mime, size: r.size, width: r.width, height: r.height,
     duration: r.duration, takenAt: r.takenAt, sortAt: r.sortAt, createdAt: r.createdAt, status: r.status, color: r.color,
     fav,
-    album: albumCode, hasNote: showNote && !!r.note,
+    album: albumCode, hasNote: !!r.note,
     thumbUrl: `/api/v1/media/${r.id}/thumb`, previewUrl: `/api/v1/media/${r.id}/preview`,
   };
 }
@@ -91,14 +91,11 @@ function pushCommonFilters(conds: SQL[], o: { user: AuthUser | null; kind?: stri
   const terms = (o.q ?? "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
   for (const term of terms) {
     const pat = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
-    // 备注只对登录用户参与匹配:公开搜索若包含 note 会形成逐字探测备注的侧信道(issue §11.3)
+    // 备注是公开属性(v1.6.10):与文件详情的可见范围一致,所有访问者(含游客)都可按备注搜索;
+    // 范围限制由相册可见性(visibleIds)保证,游客搜不到私有相册里的文件,也就探测不到其备注
     // 必须显式 ESCAPE '\':PostgreSQL 默认以反斜杠转义,而 SQLite 的 LIKE 默认没有转义符,
     // 否则含 _ / % 的词(IMG_001)在 SQLite 下永远匹配不到
-    conds.push(
-      o.user
-        ? sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\')`
-        : sql`${media.searchText} LIKE ${pat} ESCAPE '\\'`,
-    );
+    conds.push(sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\')`);
   }
 }
 
@@ -144,7 +141,7 @@ export async function listMedia(o: ListOptions) {
   const last = page[page.length - 1];
   const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
   return {
-    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, !!o.user || config.guestNote, favSet?.has(r.id) ?? false)),
+    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false)),
     nextCursor: more && last ? enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id) : null,
   };
 }
@@ -198,7 +195,7 @@ export async function listFavoriteMedia(o: FavListOptions) {
   const page = more ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
-    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, true, true)),
+    items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, true)),
     nextCursor: more && last ? enc(new Date(last.favAt as unknown as string), last.id) : null,
   };
 }
@@ -323,9 +320,10 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   const privileged = can(user, "album.mount");
   const isGuest = !user;
   return {
-    ...mediaDto(row, album?.code ?? null, !!user || config.guestNote, user ? (await favIdsOf(user.id, [row.id])).has(row.id) : false),
-    // 备注默认只对登录用户可见;错误信息可能含服务器路径,同样只给登录用户(issue §11.4)
-    note: isGuest && !config.guestNote ? null : row.note,
+    ...mediaDto(row, album?.code ?? null, user ? (await favIdsOf(user.id, [row.id])).has(row.id) : false),
+    // 备注是公开属性:能看到该文件(相册公开,或具备 browse.private)的人都能读到;编辑仍需 media.edit(PATCH 路由 + canEdit)。
+    // 错误信息可能含服务器路径,只给登录用户(issue §11.4)
+    note: row.note,
     error: isGuest ? null : row.error,
     meta: isGuest ? guestMetaView((row.meta as MediaMeta | null) ?? null) : ((row.meta as MediaMeta | null) ?? null),
     storage: row.storage,

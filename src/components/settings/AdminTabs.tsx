@@ -8,6 +8,7 @@ import { deferWhileScrolling, keepStable } from "@/lib/perf";
 import { ACTOR_DEFS, type Actor } from "@/lib/perms";
 import { bytes, dateTime } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "../AlbumActions";
+import AlbumField from "../AlbumField";
 import { useApp } from "../AppProvider";
 import DirTree from "../DirTree";
 import { useDialog } from "../DialogProvider";
@@ -55,27 +56,6 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-
-  const treeOptions = useMemo(() => {
-    const byParent = new Map<string | null, AlbumDto[]>();
-    const codes = new Set(albums.map((a) => a.code));
-    for (const a of albums) {
-      const p = a.parent && codes.has(a.parent) ? a.parent : null;
-      const list = byParent.get(p);
-      if (list) list.push(a);
-      else byParent.set(p, [a]);
-    }
-    const out: Array<{ a: AlbumDto; d: number }> = [];
-    const walk = (p: string | null, d: number) => {
-      if (d > 16) return;
-      for (const a of byParent.get(p) ?? []) {
-        out.push({ a, d });
-        walk(a.code, d + 1);
-      }
-    };
-    walk(null, 0);
-    return out;
-  }, [albums]);
 
   async function mount() {
     if (!path.trim()) return;
@@ -140,17 +120,18 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
               <span className="muted mb-1 block text-xs">相册名称(默认取目录名)</span>
               <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder={path.split("/").filter(Boolean).pop() ?? ""} />
             </label>
-            <label className="text-sm">
+            <div className="text-sm">
               <span className="muted mb-1 block text-xs">放在哪个相册下(嵌套)</span>
-              <select className="field" value={parentAlbum} onChange={(e) => setParentAlbum(e.target.value)}>
-                <option value="">顶层</option>
-                {treeOptions.map(({ a, d }) => (
-                  <option key={a.code} value={a.code}>
-                    {"　".repeat(d)}{a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <AlbumField
+                albums={albums}
+                value={parentAlbum}
+                onChange={setParentAlbum}
+                rootLabel="顶层"
+                title="选择挂载到哪个相册下"
+                description="点左侧小箭头展开 / 收起子文件夹,点文件夹名选中。挂载只改变相册的层级位置,不会移动服务器上的物理目录。"
+                allowReadonly
+              />
+            </div>
             <label className="text-sm">
               <span className="muted mb-1 block text-xs">可见性</span>
               <select className="field" value={visibility} onChange={(e) => setVisibility(e.target.value)}>

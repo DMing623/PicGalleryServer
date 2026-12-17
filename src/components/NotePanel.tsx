@@ -14,6 +14,9 @@ import { copyText } from "@/lib/jobs";
 
 export const NOTE_MAX = 5000;
 
+/** 备注是公开属性:能看到该文件的人(相册公开时包括游客)都能读;只有具备编辑权限的账户能改 */
+export const NOTE_PUBLIC_HINT = "备注是公开属性:能看到此文件的人(相册公开时包括游客)都可以查看;只有具备编辑权限的账户才能修改。";
+
 /** 复制按钮:优先 Clipboard API,不可用(非 HTTPS 等)时回退 execCommand;点击后短暂显示对勾 */
 export function NoteCopyButton({ text, className = "btn !px-2 !py-0.5 text-xs" }: { text: string; className?: string }) {
   const [state, setState] = useState<"idle" | "ok" | "fail">("idle");
@@ -60,6 +63,9 @@ export function NoteCard({
     <section className="panel cv-item rounded-2xl p-3" aria-label="备注">
       <div className="flex items-center gap-2">
         <h4 className="text-sm font-semibold">备注</h4>
+        <span className="chip !py-0 text-[10px]" title={NOTE_PUBLIC_HINT}>
+          公开
+        </span>
         {note && <span className="muted text-[11px]">{note.length} 字</span>}
         <span className="flex-1" />
         <NoteCopyButton text={note} />
@@ -179,6 +185,7 @@ export function NoteModal({
             <h3 className="text-base font-semibold leading-tight">{editing ? "编辑备注" : "备注"}</h3>
             <p className="muted truncate text-[11px]" title={fileName}>
               {fileName}
+              {canEdit ? "" : " · 只读"}
             </p>
           </div>
           <button type="button" className="btn !px-2.5 !py-1 text-xs" onClick={onClose} aria-label="关闭">
@@ -193,7 +200,7 @@ export function NoteModal({
               className="field min-h-[40vh] w-full flex-1 resize-none text-[14px] leading-relaxed"
               value={draft}
               maxLength={NOTE_MAX}
-              placeholder="仅用于展示,不会写入原文件"
+              placeholder="公开备注:相册公开时游客也能看到;仅用于展示,不会写入原文件"
               onChange={(e) => onDraft(e.target.value)}
             />
           </div>
@@ -202,6 +209,8 @@ export function NoteModal({
             {saved ? <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed">{saved}</p> : <p className="muted text-sm">暂无备注{canEdit ? ",点下方「编辑」添加" : ""}</p>}
           </div>
         )}
+
+        {editing && <p className="muted shrink-0 px-5 pb-1 text-[11px]">🌐 {NOTE_PUBLIC_HINT}</p>}
 
         {error && (
           <p role="alert" className="shrink-0 px-5 pb-1 text-xs text-red-600">

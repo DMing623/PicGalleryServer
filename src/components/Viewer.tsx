@@ -288,7 +288,7 @@ export default function Viewer({
    * 失败则回滚并把草稿放回编辑框,不丢内容。
    */
   async function saveNote() {
-    if (!d) return;
+    if (!d || !d.canEdit) return; // 备注对所有可见者公开,但只有 media.edit 能改(服务端同样强制)
     const id = cur.id;
     const text = note;
     const before = d;

@@ -51,7 +51,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
 - **高清预览(HD)**:查看器放大时按需生成 1280~3840 宽的 WebP(默认上限 2560),**服务端把文字水印合成进像素**,短期令牌 + 独立限流 + 异常批量访问封禁,与原图下载完全分离(§7.6)。
-- 管理员备注(只存数据库,不写入原文件)。
+- 备注(只存数据库,不写入原文件)。**备注是公开属性**:能看到该文件的人(相册公开时包括游客)都能读,只有具备 `media.edit` 的账户能改。
 - 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
 
@@ -253,7 +253,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │       └─ admin.ts                /keys*  /users*  /health*  /status*
    ├─ app/
    │   ├─ layout.tsx                  根布局:注入主题 <style id="pgs-theme">、站点图标 metadata、免责声明启动脚本、Splash、AppProvider、Pwa
-   │   ├─ globals.css                 CSS 变量兜底、毛玻璃(.glass)、按钮/输入样式、瀑布流(.masonry)、页面级常驻工具条(.subbar / .subbar-tabs)、启动页多轴 3D 星环与逐字流光动画、通知面板
+   │   ├─ globals.css                 CSS 变量兜底、毛玻璃(.glass)、按钮/输入样式、瀑布流(.masonry)、页面级常驻工具条(.subbar / .subbar-tabs)、设置页布局(.set-*)、启动页多轴 3D 星环与逐字流光动画、通知面板
    │   ├─ manifest.ts                 PWA 清单(站点名/图标/状态栏颜色跟随设置;theme_color 取页面背景色而非主色)
    │   ├─ pwa-icon/[name]/route.ts    PWA 图标 PNG(192/512/512-maskable/180,由站点图标按需渲染)
    │   ├─ (app)/layout.tsx            带 Shell 的页面分组
@@ -278,7 +278,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ ViewBall.tsx                图库首页右下角「视图球」(复用 `.selball` 样式与位置):分裂出 上传时间 / 相册 / 收藏夹 三个球;只切换展示批次,没有多选/移动/删除;Portal 到 body
        ├─ TimelinePicker.tsx          「上传时间」日历弹窗:月历每天显示当日上传数(`GET /media-days`),点两下选区间,今天/近 7 天/近 30 天/本月/全部时间快捷项;按站点时区以天为最小单位
        ├─ Favorites.tsx               收藏相关 UI:`FavHeart`(瓦片/查看器「♥」)、`Sheet`(居中毛玻璃弹窗外壳,z=250,低于 `DialogProvider` 的 300)、`FavPickerHost`(Shell 挂一次,响应 `pgs:favpick` 弹出归类面板,多选分类立即保存)、`NewFolderRow`、`FolderManager`(新建/重命名/删除分类)
-       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注(独立卡片 + 弹窗浏览/编辑,见 NotePanel.tsx)、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
+       ├─ Viewer.tsx                  全屏查看器:HD 图(加载中转圈→带水印大图,手势缩放直接写 DOM transform)、会话详情 LRU 缓存、文件链接、备注(独立卡片 + 弹窗浏览/编辑,见 NotePanel.tsx;游客只读)、文件名内联重命名(铅笔按钮)、元数据侧栏、视频兼容格式留存时间下拉、删除/重处理
        ├─ NotePanel.tsx               详情页「备注」独立项:`NoteCard`(详情面板里的独立卡片:字数 / 复制 / 浏览·编辑 + 最多 4 行预览,不再是基本信息表格的一行)、`NoteModal`(Portal 到 body 的居中毛玻璃弹窗,背后整屏 `backdrop-blur` 遮罩;浏览 / 编辑 / 复制,Esc 与 Ctrl/⌘+Enter 走 window 捕获阶段)、`NoteCopyButton`(Clipboard API + execCommand 回退);受控组件,草稿 / 保存 / 放弃确认在 Viewer.tsx
        ├─ ZoomStage.tsx               缩放舞台(从 Viewer 抽出):滚轮/双击/拖动/双指缩放/滑动切换;支持 `overlay`(随图缩放的覆盖层)、`onViewChange`(视图回调)、`maxPixelRatio`(超大图放大上限)、`lockNat`、`crisp`
        ├─ OriginalView.tsx            原图原画查看(仅 admin 入口):读取 original-info → direct 整图加载 / tiles 按视野 + 缩放层级只请求需要的方块(低层级底图 → 逐级细化,旧层级垫底,视野外卸载)
@@ -288,14 +288,15 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
+       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
        ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
-       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用
+       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用;`expandMode="path"` 时默认全部收起、只展开已选相册的祖先链并滚动到它(点行只选中,展开/收起靠箭头或双击),供 `AlbumField` 使用;S3 受管相册带 `S3` 标记
+       ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
@@ -311,7 +312,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DevI18n.tsx                 仅 `next dev` 生效:Next 开发悬浮球汉化(生产不渲染)
        ├─ LoginForm.tsx               登录表单
        └─ settings/
-           ├─ SettingsView.tsx        设置页标签容器(按权限显示标签,已访问子面板常驻保活;标签栏是吸附在搜索栏下方的常驻工具条,页面不再显示「设置」标题)
+           ├─ SettingsView.tsx        设置页容器(v1.6.10 重构,参考大厂设置页):≥768px 左侧分组导航(个性化 / 内容管理 / 访问与安全 / 系统,`.set-nav` 吸附在搜索栏下方,图标 + 选中指示条),窄屏回退为吸附的横向标签栏(`.subbar-tabs` + `.set-tab`);右侧顶部是分区页头(图标 + 标题 + 说明,`TabDef` 里维护),下面是各标签面板(按权限显示,已访问子面板常驻保活);当前分区同步到地址栏 `#<tabId>`,刷新 / 分享链接后停留原处
+           ├─ ui.tsx                  设置页通用小组件:`SetIcon`(内联 SVG 图标)、`SetCard`(分区卡片:标题 / 说明 / 右上角操作)、`SetRow`(左说明右控件的设置行,窄屏自动上下排列)、`Switch`(role=switch 开关)、`Segmented`(分段选择)、`SaveBar`(吸附底部的保存条);样式为 `globals.css` 的 `.set-*`
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择)/BlocklistTab/KeysTab/UsersTab
@@ -343,7 +345,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 相册 `visibility` ∈ `public | private`。**有效公开 = 自身及全部祖先都是 public**。
 - 游客(未登录)只能看到有效公开相册及其媒体;未归类媒体对游客不可见;`guestBrowse=false` 时游客什么都看不到。
 - 拥有 `browse.private` 的称号(默认:除游客外的所有登录称号;管理员可在权限管理中收回或授予游客)可以看到全部相册(含私有、未归类)的缩略图/预览图/元数据;其余按游客规则只看有效公开相册。判定入口:`albums.ts#visibleIds` 与 `media/service.ts#canSee`。
-- 不可见资源一律返回 404(不泄露存在性)。带 `?key=` 访问 `/f/:id` 时,「文件不存在」与「密钥无效/不适用」同样返回 403 `invalid_key`,避免借错误密钥探测存在性;媒体列表项的 `hasNote` 仅登录用户(或开启 `GUEST_NOTE` 时)可见;`includeFailed=1` 需 `media.edit`。
+- **备注是公开属性(v1.6.10)**:`GET /media/:id` 的 `note`、列表项的 `hasNote` 与按备注搜索,对所有能看到该文件的访问者开放——游客只能看到有效公开相册里的文件,所以也只能读到这些文件的备注;私有相册 / 未归类里的备注对游客与文件一样不可见(404)。**编辑权不变**:`PATCH /media/:id` 仍需 `media.edit`,详情的 `canEdit=false` 时前端不显示「编辑」入口。例外:在线分享(§4.6)不输出备注。已删除的环境变量 `GUEST_NOTE` 不再生效。
+- 不可见资源一律返回 404(不泄露存在性)。带 `?key=` 访问 `/f/:id` 时,「文件不存在」与「密钥无效/不适用」同样返回 403 `invalid_key`,避免借错误密钥探测存在性;媒体列表项的 `hasNote` 与详情的 `note` 对所有能看到该文件的访问者可见(备注是公开属性,见下);`includeFailed=1` 需 `media.edit`。
 - 例外:携带**有效下载密钥**访问 `/f/:id` 或 `/media/:id/file|thumb|preview` 时跳过相册可见性(密钥即授权)。
 
 ### 4.3 原文件保护
@@ -367,7 +370,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `GET /media?q=&album=<code>` → **只在该相册内**(默认 `recursive=0` 仅限该相册自身;显式 `recursive=1` 才把子相册一并纳入)。
 - 相册浏览同样默认只看本相册文件:父相册不会重复显示子相册里的图片/视频。
 - 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册;搜索框右侧的 `ScopeChip` 标签在全局时显示「全局」、在相册内显示该相册名,点击可打开相册文件夹树并跳转到所选相册(图库页与相册页行为一致)。
-- 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**管理员备注不进 `search_text`**:登录用户搜索时额外匹配 `note` 列,游客无法通过搜索探测备注。
+- 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**备注不进 `search_text`**(备注可随时编辑):搜索时额外匹配 `note` 列;备注是公开属性,游客(公开相册范围内)也可按备注搜索。
 
 ### 4.5 称号与权限矩阵
 
@@ -814,7 +817,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
-| GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 默认置空、`error` 置空 |
+| GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 公开(与文件同可见范围)、`error` 置空 |
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
 | POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;**ids 先按调用者可见性过滤**(看不见的静默忽略);`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}`;`delete` 返回 `{affected, purge, failed:[{id,error}]}`(`purge=true` 需 `media.purge`;只读挂载目录里的文件不能物理删除 → 403)。前端相册页垃圾桶即调用它(受管相册可选 purge,挂载相册恒 `purge=false` 进黑名单) |
@@ -1065,7 +1068,6 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `SCAN_MAX_DEPTH` | 32 | 递归扫描最大目录深度(1-128);超出时计入 `truncated` 并在扫描结果中提示 |
 | `SCAN_PRUNE_MAX_RATIO` / `SCAN_PRUNE_MIN_COUNT` | 0.3 / 20 | 扫描熔断:一次允许清理的最大消失比例与最小样本数 |
 | `GUEST_META` | `basic` | 游客元数据级别:`full` / `basic`(去 GPS/序列号/作者邮箱/raw)/ `none` |
-| `GUEST_NOTE` | false | 游客是否可见管理员备注 |
 | `SEARCH_RATE_PER_MIN` / `KEY_RATE_PER_MIN` | 60 / 30 | 匿名搜索与无效密钥校验的每 IP 每分钟上限 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | 视频工具路径 |
 | `S3_BUCKET` `S3_REGION` `S3_ENDPOINT` `S3_ACCESS_KEY` `S3_SECRET_KEY` `S3_FORCE_PATH_STYLE` `S3_PREFIX` | — | 配置 `S3_BUCKET` 即启用对象存储 |
@@ -1174,7 +1176,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改详情页「文件链接」/单文件临时链接 | 前端 `components/FileKeyPanel.tsx`(过期选项 `CHOICES`)、挂载点 `components/Viewer.tsx`;服务端 `server/keys.ts#createFileKey/listFileKeys/verifyKey`、路由 `server/api/admin.ts`(`/media/:id/keys`) |
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |
 | 改扫描熔断阈值 / 软删除宽限期 | `SCAN_PRUNE_MAX_RATIO`、`SCAN_PRUNE_MIN_COUNT`;宽限期在 `albums.ts#MISSING_GRACE_MS` |
-| 改游客可见元数据 | `GUEST_META` / `GUEST_NOTE`;裁剪逻辑在 `media/service.ts#guestMetaView` |
+| 改游客可见元数据 | `GUEST_META`;裁剪逻辑在 `media/service.ts#guestMetaView` |
+| 改备注的公开范围 / 备注搜索 | `media/service.ts`(`mediaDetail` 的 `note`、`mediaDto#hasNote`、`pushCommonFilters` 的 `note` 匹配);编辑权限仍在 `api/media.ts` 的 `PATCH /media/:id`(`media.edit`)与前端 `Viewer.tsx#saveNote`;在线分享不输出备注见 `shares.ts` |
 | 改限流阈值 | 登录:`auth.ts` 的 `FAIL_MAX_IP/FAIL_MAX_USER`;匿名搜索与密钥:`SEARCH_RATE_PER_MIN`、`KEY_RATE_PER_MIN`(`server/rate.ts`) |
 | 改令牌有效期 / 强制下线 | `SESSION_DAYS`;强制下线调用 `auth.ts#bumpTokenVersion(userId)` |
 | 改挂载目录白名单 / 只读 | `ALLOWED_MOUNT_ROOTS`;`albums.ts#assertMountAllowed`、`pgs_albums.readonly` |
@@ -1183,7 +1186,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改在线分享(范围 / 有效期 / 页面) | 服务端 `server/shares.ts` + `server/api/shares.ts`(输出复用 `files.ts#serveMedia` 的 `shareOk` 与 `hd/service.ts` 的 `bypassVisibility`);表 `pgs_shares`;前端 `components/ShareDialog.tsx`(弹窗)、`ShareView.tsx`(`/v/<token>` 只读页)、`settings/ShareTab.tsx`(总览);入口:`AlbumsView.tsx` 页头 / `Viewer.tsx` 顶栏;测试 e2e `share` 章节 |
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
 | 改挂载相册「重新扫描」的提示与自动刷新 | `components/AlbumActions.tsx#rescan`(扫描结果 → 先派发 `pgs:albums`(相册头部计数/子相册)与 `pgs:changed`(图库 `silentRefresh`,不整页刷新、不清空、不动滚动位置),再用 `lib/favstore.ts#favToast(msg, ms)` 的不阻塞轻提示报告;仅深层目录被截断时弹对话框);服务端 `albums.ts#scanAlbum`、路由 `api/albums.ts#/albums/:code/scan` |
-| 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页标签栏在 `settings/SettingsView.tsx`(标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
+| 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页导航在 `settings/SettingsView.tsx`(桌面左侧栏 `.set-nav`、窄屏顶部 `.subbar-tabs`;标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
+| 改设置页外观 / 新增设置分区 / 设置行与开关样式 | 导航、分组、页头说明在 `settings/SettingsView.tsx#all(TabDef)`;通用组件 `settings/ui.tsx`;样式 `app/globals.css` 末尾「设置页」段(`.set-*`;`.set-main` 作用域会统一美化仍用 `<section class="panel">` 的旧分区、表单控件与复选框);新增标签 = 在 `all` 加一项并渲染对应面板 |
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改相册内多选/批量移动/批量删除(小黑球、圆圈选框、目标相册选择、垃圾桶) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`、`deleteSelected`/`askDeleteMode`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(move 逐项搬移返回 `results[]`;delete 返回 `{affected,failed[]}`) |
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
@@ -1191,7 +1195,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改图库首页的展示方式(上传时间 / 相册 / 收藏夹、右下角视图球、顶部状态条、记忆上次选择) | `components/GalleryHome.tsx`(`HomeView`、`pickMode`、`STORE_KEY`;传给 `Gallery` 的 `source`)、`components/ViewBall.tsx`(三个功能球)、`components/Gallery.tsx#GallerySource`(`source` 决定请求路径与参数:upload→`GET /media?by=upload&from&to`,album→`GET /media?album&recursive`,fav→`GET /favorites/media`)、挂载点 `Shell.tsx`(`<GalleryHome>`、首页也有「回到顶部」);样式复用 `app/globals.css` 的 `.selball*`、`.subbar` |
 | 改时间线(日历/区间/按天统计/时区换算) | 前端 `components/TimelinePicker.tsx`(日历、快捷项)、`lib/tzday.ts`(日→UTC 区间换算,夏令时按当天真实偏移);服务端 `media/service.ts#mediaDays`(每天计数)与 `listMedia` 的 `by=upload`、路由 `api/media.ts#/media-days`;「一天」以站点时区(设置→系统状态→时区)为准 |
 | 改收藏夹(收藏按钮 / 归类面板 / 分类管理 / 用户隔离) | 数据 `db/schema.ts` 的 `favFolders/favorites` + `bootstrap.ts` 双 DDL;服务端 `server/favorites.ts`(分类与收藏读写)、`media/service.ts#listFavoriteMedia`(列表)、路由 `api/favorites.ts`;前端 `lib/favstore.ts`(共享状态 + 乐观更新)、`components/Favorites.tsx`(`FavHeart / FavPickerHost / FolderManager`)、瓦片按钮在 `Gallery.tsx#MasonryTile`、查看器按钮在 `Viewer.tsx` 顶栏;样式 `.favbtn / .favcircle`;所有查询必须带 `user_id` 条件 |
-| 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
+| 改上传界面 | `components/UploadDialog.tsx`;目标相册选择 `components/AlbumField.tsx` + `components/AlbumPickerDialog.tsx`(文件树展开/收起、初始展开方式 `expandMode`);服务端 `api/media.ts` + `media/ingest.ts` |
 | 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
 | 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
 | 改顶栏「全局 / 相册名」范围标签与相册跳转弹窗 | `components/ScopeChip.tsx`(标签文案/截断/跳转)、`components/AlbumPickerDialog.tsx`(浏览模式属性)、`app/globals.css` 的 `.scope-chip`、`Shell.tsx#SearchForm`(搜索范围) |
@@ -1235,7 +1239,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 根布局注入 `<style id="pgs-theme">`(`themeCss()`),设置页修改主题时直接替换其 `textContent` 实现实时预览;保存后全站生效。CSS 变量:`--bg --bg2 --surface --fg --muted --accent --accent-fg --border`;毛玻璃类 `.glass / .glass-strong`;按钮 `.btn / .btn-primary / .btn-danger`;输入 `.field`。
 - 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)、`pgs:favchanged`(收藏/取消/归类/分类增删改,收藏夹视图与分类条静默刷新)、`pgs:favpick`(请求弹出归类面板)、`pgs:favtoast`(全局轻提示,detail 为 `string` 或 `{msg, ms}`,由 `FavPickerHost` 渲染;收藏与相册重扫结果共用)。
 - **滚动性能约定(重要)**:`backdrop-filter` 每帧都要对背后内容重新模糊,**只允许用于悬浮在滚动内容之上的少量外壳**(`.topbar` / `.dock` / `.subbar` / `.albumbar` / `.scrolltop` / 弹窗 `.glass-strong`)。随页面滚动的内容(相册卡片 / 列表行、设置分区、元数据面板等)一律用扁平半透明的 `.panel`(无 backdrop-filter、无大半径阴影),**不要再给列表条目加 `.glass`**。长列表条目加 `.cv-card` / `.cv-row` / `.cv-item`(`content-visibility: auto`,离屏跳过布局与绘制,只约束块方向尺寸)。悬停动效包进 `@media (hover: hover) and (pointer: fine)`。后台轮询(设置页、任务中心)必须用 `lib/perf.ts#deferWhileScrolling` 包装,列表状态用 `keepStable` 合并——轮询返回相同数据时不重渲染;`Shell` 挂载 `installScrollWatcher()`,滚动期间 `<html data-scrolling>` 会暂停无限动画(`.crumb::after` / `.bell-dot` / `.notice-date.unread`)。新增无限动画时要同步加到 `globals.css` 里的 `html[data-scrolling]` 暂停规则。
-- **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
+- **设置页布局(v1.6.10)**:桌面端左侧分组导航(`.set-nav`,sticky,`top` 与 `.subbar` 相同)+ 右侧「页头 + 分区卡片」;窄屏只显示顶部横向标签栏。分区用 `SetCard` / `SetRow` / `Switch` / `Segmented`(`settings/ui.tsx`),即时生效型偏好用开关,需保存的用吸附底部的保存条(`.set-savebar` / `SaveBar`,无 backdrop-filter)。其余标签页暂沿用 `<section class="panel">`,由 `.set-main` 作用域统一圆角 / 标题 / 下拉箭头 / 复选框样式。导航的 sticky 祖先链同样不能有 `overflow`。
+- **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页窄屏(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。
 - **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。**「删除」(垃圾桶)**:按相册类型分流——**受管相册**(`alb_`)弹 `confirmCheck`,勾选「同时删除服务器上的原文件」才 `purge=true`(需 `media.purge`,无权限时按仅排除处理并提示);**挂载相册**(`dir_`,含自动生成的子目录相册)只弹普通确认框,一律 `purge=false` → 文件进入删除黑名单、服务器源文件保持原样;成功后从列表移除并退出多选,源文件删除失败的项在弹窗列出;确认框打开期间 `Esc` 只关确认框。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。
 - **视频截图**:`Viewer` 顶栏(详情 ⓘ 按钮左侧)对具备 `upload` + `original` 权限的用户显示相机图标「截图」按钮(`VideoFrameCapture`)。点击 → 暂停视频并取 `currentTime` → 全屏毛玻璃蒙版「截图抽帧进行中…」(`Esc`/取消按钮 = 中止请求 + `DELETE /media/frame/:token`,后端杀 ffmpeg 并删残留;抽帧期间屏蔽查看器快捷键)→ 成功后弹出 `AlbumPickerDialog` 选择保存相册(默认选中视频所在相册,可选「未归类」;取消 = 放弃并清除暂存)→ 保存成功提示文件名;查看器关闭时若有保存则触发 `pgs:changed` 刷新图库(查看器打开期间不刷新,否则列表重置会关掉查看器)。
@@ -1244,7 +1249,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 高清图查看:`Viewer.tsx` 在 HD 就绪前只显示转圈加载态,不先渲染无水印预览图;HD 响应本身已在服务端合成水印(`x-pgs-wm: 1`),客户端在生成 Blob URL 后先完成 `img.decode()` 异步预解码再挂载舞台,缩放/平移手势期间直接更新 DOM `transform`(`translate3d + scale`)避免逐帧触发 React 重渲染。
 - **原图原画(仅 admin)**:`Viewer` 顶栏对 `can("original.view")` 的用户显示「原 / HD」切换按钮(只是体验层;授权在服务端三个 `original-*` 路由)。切换图片自动回到 HD,避免连续翻页时批量拉原图。`ZoomStage` 已从 `Viewer.tsx` 抽成独立组件,供 HD 与原图两种模式复用。
 - **详情页滚动性能**:详情面板(`.viewer-panel`)盖在会缩放的大图 / `<video>` 之上,**不能用 `backdrop-filter`**(每帧重取背景模糊是手机上下滑动卡顿的主因),使用不透明背景 + `contain` + 独立滚动容器(`.viewer-scroll`),元数据分组用 `.cv-item`;查看器顶栏圆形按钮、缩放按钮同样不加 `backdrop-blur`;根容器背景不透明,浏览器可以剔除其后被完全遮挡的图库。
-- **备注(独立项)**:详情面板里备注不再是「基本信息」表格的一行,而是单独的卡片(标题行:字数 / 「⧉ 复制」/「⤢ 浏览 / 编辑」;正文最多 4 行预览,点击或「展开全文」打开弹窗;无备注且可编辑时显示「＋ 添加备注」,无备注的只读用户不显示该卡片)。弹窗 `NoteModal` Portal 到 `document.body`(z-200,低于 `DialogProvider` 的 300),背后整屏压暗 + 高斯模糊;浏览态可复制 / 切到编辑,编辑态有字数计数(≤5000)、Ctrl/⌘+Enter 保存、Esc 取消;编辑中有未保存修改时关闭 / 取消 / 点蒙版都会先弹「放弃未保存的修改?」确认。
+- **备注(独立项)**:详情面板里备注不再是「基本信息」表格的一行,而是单独的卡片(标题行:字数 / 「⧉ 复制」/「⤢ 浏览 / 编辑」;正文最多 4 行预览,点击或「展开全文」打开弹窗;无备注且可编辑时显示「＋ 添加备注」,无备注的只读用户 / 游客不显示该卡片;卡片标题旁有「公开」标记,说明备注对所有能看到该文件的人可见;只读时只有「浏览 / 复制」,弹窗副标题标「只读」,`saveNote` 对 `canEdit=false` 直接拒绝)。弹窗 `NoteModal` Portal 到 `document.body`(z-200,低于 `DialogProvider` 的 300),背后整屏压暗 + 高斯模糊;浏览态可复制 / 切到编辑,编辑态有字数计数(≤5000)、Ctrl/⌘+Enter 保存、Esc 取消;编辑中有未保存修改时关闭 / 取消 / 点蒙版都会先弹「放弃未保存的修改?」确认。
 - **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻切回浏览态,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。
@@ -1258,7 +1263,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 列表走键集分页 `(sort_at,id)` 与复合索引;相册树、统计与游客可见集合在内存短时缓存,`loadTree/loadStats` 有 in-flight 合并;媒体入库只做 2 秒防抖失效,避免批量上传期间反复全表聚合;搜索走 `pg_trgm` GIN 索引。
 - 文件输出与派生/HD 查询均做列投影(不含 `meta`/`search_text`);派生图 `ETag` + `max-age=300`,原文件 `no-store`;所有 S3 访问懒加载 SDK。
 - 密码 scrypt;失败路径只跑 1 次 scrypt(时序均衡复用固定哈希);Basic 与登录共用 IP + 用户名双维度限流;下载密钥只存哈希、最小长度 16、校验单条 SQL 完成并通过 `clientIp()` 限流;令牌 HMAC 常量时间比较并携带 `token_version`(改密码即失效);`local` 存储路径防穿越;挂载路径 `realpath` 后比对白名单并检查重叠;自定义图标光栅化重编码、SVG 以 `sandbox` CSP 输出;媒体 `Content-Type` 来自扩展名白名单且附带 `nosniff`。
-- 全局安全响应头在 `next.config.ts` 统一注入;`/f/*` 与 `/api/v1/media/*` 带 `X-Robots-Tag: noindex`;`public/robots.txt` 默认 `Disallow: /`;游客元数据按 `GUEST_META` 裁剪(GPS/序列号/作者邮箱/raw 不返回),备注不进公开搜索、`error` 对游客置空。
+- 全局安全响应头在 `next.config.ts` 统一注入;`/f/*` 与 `/api/v1/media/*` 带 `X-Robots-Tag: noindex`;`public/robots.txt` 默认 `Disallow: /`;游客元数据按 `GUEST_META` 裁剪(GPS/序列号/作者邮箱/raw 不返回),备注是公开属性(与文件同可见范围,游客读得到但改不了)、`error` 对游客置空。
 - 水印在服务端合成进最终 WebP 像素(默认透明度 8%),前端不会先展示无水印大图;游客且域名可信时缓存水印成品(`cache/hd/` 下带 `.<wmFp8>` 后缀的文件),每次请求仍先完整校验令牌、限流与可见性;高清缓存目录不对外暴露;水印层缓存变体上限 24,**FIFO** 淘汰。
 - 数据库连接池无条件缓存到 `globalThis` 并监听 `error` 事件(避免空闲连接出错杀死进程),带 `statement_timeout`。
 - **内存模型**:进程 RSS 的主要来源是 sharp/libvips 的解码工作集(随输入像素、格式布局、并发数增长),而不是 V8 堆,也不是输出 Buffer;实测数据与推导见 §16。

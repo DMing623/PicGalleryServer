@@ -194,7 +194,7 @@ async function ingestOneInner(
       const key = await uniqueKey(target.storage, target.dirKey, name, !!opts.keepName);
       const id = randomId(12);
       try {
-        // search_text 只放文件名:管理员备注不进 search_text(游客搜索会逐字探测到备注);完成派生后由 buildSearchText 追加元数据
+        // search_text 只放文件名:备注不进 search_text(备注可随时编辑,搜索时单独匹配 note 列);完成派生后由 buildSearchText 追加元数据
         await db.insert(media).values({
           id, albumId: target.album?.id ?? null, kind: kind.kind, filename: path.basename(key), mime: kind.mime, size: file.size,
           hash: file.hash, sortAt: new Date(), storage: target.storage, storageKey: key, status: "pending", note,
