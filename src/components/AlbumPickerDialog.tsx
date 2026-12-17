@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import type { AlbumDto } from "./AlbumActions";
@@ -14,6 +14,8 @@ import type { AlbumDto } from "./AlbumActions";
  *  - `rootLabel` 非空时顶部多出一个「无相册」根选项(对应 album=null,即未归类收件箱)。
  * 浏览模式(顶栏「全局 / 当前相册」标签打开的「跳转到相册」):`allowReadonly` 放开只读相册的选择、`currentCode` 仅给当前相册打「当前所在」标记(不禁用)、
  * `initialRoot` 让顶部根选项初始即选中。
+ * `expandMode`:`top`(默认,展开顶层有子级的相册)/ `path`(默认全部收起,只展开已选相册的祖先链,层级多时更好找);
+ * 打开后会把已选相册滚动到可视区中间。`path` 模式下点击行只选中,展开 / 收起靠左侧箭头或双击。
  * 必须 Portal 到 body(祖先带 backdrop-filter 时 fixed 会塌缩,见 project.md §13)。
  */
 export default function AlbumPickerDialog({
@@ -25,6 +27,7 @@ export default function AlbumPickerDialog({
   allowReadonly = false,
   initialRoot = false,
   rootLabel = null,
+  expandMode = "top",
   confirmLabel = "确定",
   busyLabel = "处理中…",
   onConfirm,
@@ -42,6 +45,8 @@ export default function AlbumPickerDialog({
   /** 根选项(rootLabel)是否初始选中 */
   initialRoot?: boolean;
   rootLabel?: string | null;
+  /** 初始展开方式:top = 展开顶层有子级的相册;path = 全部收起,只展开已选相册的祖先链 */
+  expandMode?: "top" | "path";
   confirmLabel?: string;
   busyLabel?: string;
   /** 返回后对话框由调用方关闭;抛错时对话框保持打开并显示错误 */
@@ -88,7 +93,7 @@ export default function AlbumPickerDialog({
         const hasKids = new Set<string>();
         for (const a of r.albums) if (a.parent) hasKids.add(a.parent);
         const init = new Set<string>();
-        for (const a of r.albums) if (!a.parent && hasKids.has(a.code)) init.add(a.code);
+        if (expandMode === "top") for (const a of r.albums) if (!a.parent && hasKids.has(a.code)) init.add(a.code);
         // 展开初始选中相册 / 当前相册的整条祖先链
         for (const start of [initialCode, disabledCode, currentCode]) {
           let cur = start ? byCode.get(start) : undefined;
@@ -106,7 +111,20 @@ export default function AlbumPickerDialog({
     return () => {
       alive = false;
     };
-  }, [initialCode, disabledCode, currentCode]);
+  }, [initialCode, disabledCode, currentCode, expandMode]);
+
+  // 文件树加载完成后,把已选相册滚动到可视区中间(层级多时不用自己翻找)
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrolledOnce = useRef(false);
+  useEffect(() => {
+    if (loading || scrolledOnce.current || !initialCode) return;
+    scrolledOnce.current = true;
+    const id = requestAnimationFrame(() => {
+      const el = bodyRef.current?.querySelector<HTMLElement>(`[data-code="${CSS.escape(initialCode)}"]`);
+      el?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [loading, initialCode]);
 
   const byCode = useMemo(() => new Map(albums.map((a) => [a.code, a])), [albums]);
 
@@ -193,6 +211,10 @@ export default function AlbumPickerDialog({
       return (
         <div key={node.code}>
           <div
+            data-code={node.code}
+            role="treeitem"
+            aria-selected={isSelected}
+            aria-expanded={hasKids ? isOpen : undefined}
             className={`flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-sm transition ${
               blocked ? "cursor-not-allowed opacity-45" : isSelected ? "font-medium" : "cursor-pointer hover:bg-black/5"
             }`}
@@ -204,7 +226,10 @@ export default function AlbumPickerDialog({
             onClick={() => {
               if (blocked) return;
               setSelected(node.code);
-              if (hasKids && !expanded.has(node.code)) toggleExpand(node.code);
+              if (expandMode === "top" && hasKids && !expanded.has(node.code)) toggleExpand(node.code);
+            }}
+            onDoubleClick={() => {
+              if (hasKids && !visibleCodes) toggleExpand(node.code);
             }}
           >
             {hasKids ? (
@@ -225,6 +250,7 @@ export default function AlbumPickerDialog({
             <span className="shrink-0 text-base">{isOpen && hasKids ? "📂" : "📁"}</span>
             <span className="min-w-0 flex-1 break-all text-left">{node.name}</span>
             {node.kind === "mounted" && <span className="chip shrink-0">目录</span>}
+            {node.kind === "managed" && node.storage === "s3" && <span className="chip shrink-0">S3</span>}
             {node.readonly && <span className="chip shrink-0">只读</span>}
             {(isCurrent || node.code === currentCode) && <span className="chip shrink-0">当前所在</span>}
             {hasKids && <span className="muted shrink-0 text-xs">{kids.length}</span>}
@@ -283,7 +309,7 @@ export default function AlbumPickerDialog({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1" style={{ WebkitOverflowScrolling: "touch" }}>
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-1" style={{ WebkitOverflowScrolling: "touch" }}>
           <div className="panel rounded-2xl p-2">
             {rootLabel !== null && (
               <>
@@ -304,7 +330,7 @@ export default function AlbumPickerDialog({
             {loading ? (
               <p className="muted py-6 text-center text-xs">正在加载相册文件树…</p>
             ) : (childrenMap.get(null)?.length ?? 0) > 0 ? (
-              <div className="space-y-0.5">{renderNodes(null, 0)}</div>
+              <div className="space-y-0.5" role="tree">{renderNodes(null, 0)}</div>
             ) : (
               <p className="muted py-4 text-center text-xs">暂无相册</p>
             )}

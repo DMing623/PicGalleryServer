@@ -288,14 +288,15 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册下拉、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
+       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式(3 路并行分片、断线自动重连、指纹续传、密码弹窗、解压进度/后台执行)
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
        ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
        ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
-       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用
+       ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用;`expandMode="path"` 时默认全部收起、只展开已选相册的祖先链并滚动到它(点行只选中,展开/收起靠箭头或双击),供 `AlbumField` 使用;S3 受管相册带 `S3` 标记
+       ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
@@ -1191,7 +1192,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改图库首页的展示方式(上传时间 / 相册 / 收藏夹、右下角视图球、顶部状态条、记忆上次选择) | `components/GalleryHome.tsx`(`HomeView`、`pickMode`、`STORE_KEY`;传给 `Gallery` 的 `source`)、`components/ViewBall.tsx`(三个功能球)、`components/Gallery.tsx#GallerySource`(`source` 决定请求路径与参数:upload→`GET /media?by=upload&from&to`,album→`GET /media?album&recursive`,fav→`GET /favorites/media`)、挂载点 `Shell.tsx`(`<GalleryHome>`、首页也有「回到顶部」);样式复用 `app/globals.css` 的 `.selball*`、`.subbar` |
 | 改时间线(日历/区间/按天统计/时区换算) | 前端 `components/TimelinePicker.tsx`(日历、快捷项)、`lib/tzday.ts`(日→UTC 区间换算,夏令时按当天真实偏移);服务端 `media/service.ts#mediaDays`(每天计数)与 `listMedia` 的 `by=upload`、路由 `api/media.ts#/media-days`;「一天」以站点时区(设置→系统状态→时区)为准 |
 | 改收藏夹(收藏按钮 / 归类面板 / 分类管理 / 用户隔离) | 数据 `db/schema.ts` 的 `favFolders/favorites` + `bootstrap.ts` 双 DDL;服务端 `server/favorites.ts`(分类与收藏读写)、`media/service.ts#listFavoriteMedia`(列表)、路由 `api/favorites.ts`;前端 `lib/favstore.ts`(共享状态 + 乐观更新)、`components/Favorites.tsx`(`FavHeart / FavPickerHost / FolderManager`)、瓦片按钮在 `Gallery.tsx#MasonryTile`、查看器按钮在 `Viewer.tsx` 顶栏;样式 `.favbtn / .favcircle`;所有查询必须带 `user_id` 条件 |
-| 改上传界面 | `components/UploadDialog.tsx`;服务端 `api/media.ts` + `media/ingest.ts` |
+| 改上传界面 | `components/UploadDialog.tsx`;目标相册选择 `components/AlbumField.tsx` + `components/AlbumPickerDialog.tsx`(文件树展开/收起、初始展开方式 `expandMode`);服务端 `api/media.ts` + `media/ingest.ts` |
 | 改压缩包上传/解压(分片、续传、子相册、密码、重试) | 前端 `components/ArchiveUpload.tsx`;服务端 `archive/session.ts`(会话)+ `archive/extract.ts`(解压入库)+ `api/jobs.ts`;24 小时规则在 `archive/jobs.ts#DAY_MS` 与 `maintenance.ts` |
 | 改打包分享(目录命名、过期、直链、密码) | `archive/pack.ts`(planPack/过期)、`archive/zipwrite.ts`(ZIP 格式/AES)、`app/s/[token]/[[...name]]/route.ts`(下载)、前端 `PackDialog.tsx` / `settings/ShareTab.tsx`、多选球 `SelectionBall.tsx`(压缩包图标)、相册页头 `AlbumsView.tsx` |
 | 改顶栏「全局 / 相册名」范围标签与相册跳转弹窗 | `components/ScopeChip.tsx`(标签文案/截断/跳转)、`components/AlbumPickerDialog.tsx`(浏览模式属性)、`app/globals.css` 的 `.scope-chip`、`Shell.tsx#SearchForm`(搜索范围) |

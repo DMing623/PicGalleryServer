@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api, type ApiErr } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { IMAGE_EXT, VIDEO_EXT } from "@/server/media/types";
 import { useApp } from "./AppProvider";
+import AlbumField from "./AlbumField";
 import { useArchiveUpload } from "./ArchiveUpload";
 
 /** 浏览器没识别出 MIME(f.type 为空)时,按服务端支持的全部扩展名兜底(与 detectKind 同源) */
@@ -351,28 +352,6 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     return () => clearTimeout(t);
   }, [banner]);
 
-  const options = useMemo(() => {
-    const byParent = new Map<string | null, AlbumLite[]>();
-    for (const a of albums) {
-      const p = a.parent ?? null;
-      const list = byParent.get(p);
-      if (list) list.push(a);
-      else byParent.set(p, [a]);
-    }
-    const out: Array<{ a: AlbumLite; d: number }> = [];
-    const walk = (parent: string | null, d: number) => {
-      if (d > 10) return;
-      const children = byParent.get(parent);
-      if (!children) return;
-      for (const a of children) {
-        out.push({ a, d });
-        walk(a.code, d + 1);
-      }
-    };
-    walk(null, 0);
-    return out;
-  }, [albums]);
-
   const target = albums.find((a) => a.code === album);
   const targetName = target?.name ?? "未归类(收件箱)";
   // 只读挂载目录不允许写入,提前禁用上传按钮并给出说明,避免用户上传后才收到 403
@@ -708,17 +687,18 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-3" style={{ WebkitOverflowScrolling: "touch" }}>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">
+            <div className="text-sm">
               <span className="muted mb-1 block text-xs">上传到相册</span>
-              <select className="field" value={album} onChange={(e) => setAlbum(e.target.value)} disabled={locked}>
-                <option value="">未归类(收件箱)</option>
-                {options.map(({ a, d }) => (
-                  <option key={a.code} value={a.code}>
-                    {"　".repeat(d)}{a.name} {a.kind === "mounted" ? (a.readonly ? "· 目录(只读)" : "· 目录") : a.storage === "s3" ? "· S3" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <AlbumField
+                albums={albums}
+                value={album}
+                onChange={setAlbum}
+                rootLabel="未归类(收件箱)"
+                title="选择上传到哪个相册"
+                description="点左侧小箭头展开 / 收起子文件夹(双击文件夹名也可),点文件夹名选中,最后点「选定」。只读挂载相册不能写入,已置灰。"
+                disabled={locked}
+              />
+            </div>
             {!album && me?.features.s3 ? (
               <label className="text-sm">
                 <span className="muted mb-1 block text-xs">存储位置</span>
