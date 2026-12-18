@@ -1051,6 +1051,17 @@ async function sSearch() {
   ok(d.items.some((i) => i.id === st.exifId), "按文件名搜索");
   d = await q(`q=TestCam`);
   ok(d.items.some((i) => i.id === st.exifId), "按相机型号搜索(全局)");
+  // v1.6.12:按图片 ID 搜索(整串 / 带扩展名 / 文件链接 / ≥6 位片段;更短的词不查 ID)
+  d = await q(`q=${st.exifId}`);
+  ok(d.items.length === 1 && d.items[0].id === st.exifId, "按图片 ID 搜索(整串精确)");
+  d = await q(`q=${st.exifId}.jpg`);
+  ok(d.items.some((i) => i.id === st.exifId), "按「ID.扩展名」搜索");
+  d = await q(`q=${encodeURIComponent(`http://127.0.0.1/f/${st.exifId}?key=abc`)}`);
+  ok(d.items.some((i) => i.id === st.exifId), "粘贴 /f/<ID>?key= 文件链接搜索");
+  d = await q(`q=${st.exifId.slice(0, 8)}`);
+  ok(d.items.some((i) => i.id === st.exifId), "按 ID 片段(≥6 位)搜索");
+  d = await q(`q=${st.exifId} zzzznotthere`);
+  eq(d.items.length, 0, "ID + 不存在的词 → AND 后 0 条");
   d = await q(`q=${encodeURIComponent("red panda")}`);
   ok(d.items.some((i) => i.filename === "ai-a1111.png"), "按 AI 提示词搜索");
   d = await q(`q=${encodeURIComponent("panda zzzznotthere")}`);

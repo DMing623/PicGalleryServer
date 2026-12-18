@@ -36,7 +36,15 @@ interface UrlJob {
   state: "wait" | "up" | "done" | "dup" | "err";
   msg?: string;
   id?: string;
+  /** 下载阶段:已下载字节 / 远端声明总字节(未知为 0) */
+  done?: number;
+  total?: number;
+  /** 下载完成后进入服务端入库阶段 */
+  ingest?: boolean;
+  name?: string;
 }
+
+const urlFrac = (j: UrlJob) => (j.state === "up" ? (j.ingest ? 0.98 : j.total && j.total > 0 ? Math.min(0.97, (j.done ?? 0) / j.total) : 0) : j.state === "wait" ? 0 : 1);
 
 const ROW_CLS = "flex items-center gap-2 rounded-lg border border-line/60 px-3 py-1.5";
 const ROW_STYLE = { background: "color-mix(in srgb, var(--surface) 62%, transparent)" };
@@ -60,6 +68,71 @@ const FileJobRow = memo(function FileJobRow({ i, j }: { i: number; j: Job }) {
   );
 });
 
+function Bar({ frac }: { frac: number }) {
+  return (
+    <div className="h-1.5 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
+      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`, background: "var(--accent)" }} />
+    </div>
+  );
+}
+
+/** 直链下载进度:多文件时分两条——「当前文件」(正在下载的那一条的字节进度)与「总进度」(已结束数 + 在途分数) */
+function UrlProgress({ jobs, running, settled, failed }: { jobs: UrlJob[]; running: boolean; settled: number; failed: number }) {
+  const cur = jobs.find((j) => j.state === "up");
+  const total = jobs.length;
+  const totalFrac = total ? jobs.reduce((a, j) => a + urlFrac(j), 0) / total : 0;
+  const curFrac = cur ? urlFrac(cur) : 0;
+  const curName = cur ? cur.name || cur.url : "";
+  return (
+    <div className="muted mt-2 space-y-1 pb-1 text-xs">
+      {running && cur && (
+        <div className="flex items-center gap-2">
+          <span className="w-12 shrink-0">当前</span>
+          <span className="min-w-0 max-w-[40%] shrink truncate" title={curName}>{curName}</span>
+          <Bar frac={curFrac} />
+          <span className="w-28 shrink-0 text-right tabular-nums">
+            {cur.ingest ? "入库中…" : cur.total ? `${bytes(cur.done ?? 0)} / ${bytes(cur.total)}` : cur.done ? bytes(cur.done) : "连接中…"}
+          </span>
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <span className="w-12 shrink-0">{running ? "总进度" : "本轮"}</span>
+        <span className="shrink-0 tabular-nums">{settled}/{total}</span>
+        {failed > 0 && <span className="shrink-0 text-red-600">失败 {failed}</span>}
+        <Bar frac={running ? totalFrac : total ? settled / total : 0} />
+        <span className="w-28 shrink-0 text-right tabular-nums">{Math.round((running ? totalFrac : total ? settled / total : 0) * 100)}%</span>
+      </div>
+    </div>
+  );
+}
+
+/** 本地文件上传进度:当前文件(字节进度)+ 总进度(按字节加权) */
+function FileProgress({ jobs, running, settled, failed }: { jobs: Job[]; running: boolean; settled: number; failed: number }) {
+  const cur = jobs.find((j) => j.state === "up");
+  const sizeSum = jobs.reduce((a, j) => a + Math.max(1, j.file.size), 0);
+  const doneSum = jobs.reduce((a, j) => a + Math.max(1, j.file.size) * (j.state === "up" ? j.pct / 100 : j.state === "wait" ? 0 : 1), 0);
+  const totalFrac = sizeSum ? doneSum / sizeSum : 0;
+  return (
+    <div className="muted mt-3 space-y-1 pb-1 text-xs">
+      {running && cur && jobs.length > 1 && (
+        <div className="flex items-center gap-2">
+          <span className="w-12 shrink-0">当前</span>
+          <span className="min-w-0 max-w-[40%] shrink truncate" title={cur.file.name}>{cur.file.name}</span>
+          <Bar frac={cur.pct / 100} />
+          <span className="w-28 shrink-0 text-right tabular-nums">{bytes((cur.file.size * cur.pct) / 100)} / {bytes(cur.file.size)}</span>
+        </div>
+      )}
+      <div className="flex items-center gap-2">
+        <span className="w-12 shrink-0">{running ? "总进度" : "待处理"}</span>
+        <span className="shrink-0 tabular-nums">{settled}/{jobs.length}</span>
+        {failed > 0 && <span className="shrink-0 text-red-600">失败 {failed}</span>}
+        <Bar frac={running ? totalFrac : jobs.length ? settled / jobs.length : 0} />
+        <span className="w-28 shrink-0 text-right tabular-nums">{Math.round((running ? totalFrac : jobs.length ? settled / jobs.length : 0) * 100)}%</span>
+      </div>
+    </div>
+  );
+}
+
 const UrlJobRow = memo(function UrlJobRow({ i, j }: { i: number; j: UrlJob }) {
   return (
     <li data-i={i} className={ROW_CLS} style={ROW_STYLE}>
@@ -69,7 +142,7 @@ const UrlJobRow = memo(function UrlJobRow({ i, j }: { i: number; j: UrlJob }) {
       </span>
       <span className="w-20 shrink-0 text-right text-xs">
         {j.state === "wait" && "等待"}
-        {j.state === "up" && "下载中…"}
+        {j.state === "up" && (j.ingest ? "入库中…" : j.total ? `${Math.round(urlFrac(j) * 100)}%` : j.done ? bytes(j.done) : "连接中…")}
         {j.state === "done" && <span style={{ color: "var(--accent)" }}>✓ 完成</span>}
         {j.state === "dup" && <span className="muted">已存在</span>}
         {j.state === "err" && <span className="text-red-600" title={j.msg}>✗ 失败</span>}
@@ -324,6 +397,8 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   const input = useRef<HTMLInputElement>(null);
   const fileList = useRef<HTMLUListElement>(null);
   const urlList = useRef<HTMLUListElement>(null);
+  const urlAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => urlAbort.current?.abort(), []);
   const bannerSeq = useRef(0);
 
   useEffect(() => {
@@ -514,40 +589,97 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     let created = 0;
     let dups = 0;
     let failed = 0;
+    const ac = new AbortController();
+    urlAbort.current = ac;
     for (let from = 0; from < batchUrls.length; from += URL_BATCH) {
       const slice = batchUrls.slice(from, from + URL_BATCH);
       const to = from + slice.length;
-      for (let i = from; i < to; i++) final[i] = { ...final[i], state: "up" };
+      for (let i = from; i < to; i++) final[i] = { ...final[i], state: "up", done: 0, total: 0, ingest: false };
       setUrlJobs(final.slice());
-      let results: Array<{ status?: string; id?: string; error?: string } | undefined> = [];
+      const results: Array<{ status?: string; id?: string; error?: string } | undefined> = [];
       let fallback = "";
+      let lastPaint = 0;
+      const paint = (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastPaint < 120) return;
+        lastPaint = now;
+        setUrlJobs(final.slice());
+      };
+      const onEvent = (ev: { t: string; i?: number; d?: number; tot?: number; name?: string; r?: { status?: string; id?: string; error?: string } }) => {
+        const k = from + (ev.i ?? 0);
+        if (ev.i === undefined || k < from || k >= to) return;
+        if (ev.t === "p") {
+          final[k] = { ...final[k], done: ev.d ?? 0, total: ev.tot ?? 0 };
+          paint();
+        } else if (ev.t === "ingest") {
+          final[k] = { ...final[k], ingest: true, name: ev.name };
+          paint(true);
+        } else if (ev.t === "r") {
+          results[ev.i] = ev.r;
+          const res = ev.r;
+          if (res?.status === "created") {
+            final[k] = { url: final[k].url, state: "done", id: res.id, name: final[k].name };
+          } else if (res?.status === "duplicate") {
+            final[k] = { url: final[k].url, state: "dup", id: res.id, msg: "已存在,已跳过", name: final[k].name };
+          } else {
+            final[k] = { url: final[k].url, state: "err", msg: res?.error || "没有返回结果", name: final[k].name };
+          }
+          paint(true);
+        }
+      };
       try {
-        const r = await api<{ results: Array<{ filename: string; status: string; id?: string; error?: string }> }>("/media/upload-url", {
+        const resp = await fetch("/api/v1/media/upload-url", {
           method: "POST",
-          json: { urls: slice, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName },
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ urls: slice, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName, stream: true }),
+          credentials: "same-origin",
+          signal: ac.signal,
         });
-        results = r.results;
+        if (!resp.ok || !resp.body) {
+          let msg = `请求失败 (${resp.status})`;
+          try {
+            const j = await resp.json();
+            msg = j?.error?.message || msg;
+          } catch {
+            /* 非 JSON */
+          }
+          throw new Error(msg);
+        }
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (value) buf += dec.decode(value, { stream: !done });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            try {
+              onEvent(JSON.parse(line));
+            } catch {
+              /* 忽略坏行 */
+            }
+          }
+          if (done) break;
+        }
       } catch (e) {
-        // 整批失败时后端返回 422,逐条原因在 error.details.results 里,按顺序还原到每一行
-        const det = (e as ApiErr).details as { results?: Array<{ error?: string }> } | undefined;
-        results = Array.isArray(det?.results) ? det.results : [];
-        fallback = (e as Error).message;
+        fallback = ac.signal.aborted ? "已取消" : (e as Error).message;
       }
       for (let i = from; i < to; i++) {
         const res = results[i - from];
-        if (res?.status === "created") {
-          created++;
-          final[i] = { url: final[i].url, state: "done", id: res.id };
-        } else if (res?.status === "duplicate") {
-          dups++;
-          final[i] = { url: final[i].url, state: "dup", id: res.id, msg: "已存在,已跳过" };
-        } else {
+        if (res?.status === "created") created++;
+        else if (res?.status === "duplicate") dups++;
+        else {
           failed++;
-          final[i] = { url: final[i].url, state: "err", msg: res?.error || fallback || "没有返回结果" };
+          if (final[i].state !== "err") final[i] = { url: final[i].url, state: "err", msg: res?.error || fallback || "没有返回结果" };
         }
       }
       setUrlJobs(final.slice());
+      if (ac.signal.aborted) break;
     }
+    urlAbort.current = null;
     // 失败链接回填到文本框(连同本轮未处理的剩余链接),成功项从文本框移除;有失败时历史只保留失败行
     const failedRows = final.filter((j) => j.state === "err");
     setUrlText([...failedRows.map((j) => j.url), ...rest].join("\n"));
@@ -767,15 +899,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
 
               {jobs.length > 0 && (
                 <>
-                  <div className="muted mt-3 flex items-center gap-2 pb-1 text-xs">
-                    <span>
-                      {running ? "上传中" : "待处理"} {settled}/{jobs.length}
-                    </span>
-                    {jobFailed > 0 && <span className="text-red-600">失败 {jobFailed}</span>}
-                    <div className="h-1 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
-                      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((settled / jobs.length) * 100)}%`, background: "var(--accent)" }} />
-                    </div>
-                  </div>
+                  <FileProgress jobs={jobs} running={running} settled={settled} failed={jobFailed} />
                   <ul ref={fileList} className={LIST_CLS}>
                     {jobs.map((j, i) => (
                       <FileJobRow key={`${i}-${j.file.name}-${j.file.size}`} i={i} j={j} />
@@ -811,15 +935,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               </label>
               {urlJobs.length > 0 && (
                 <>
-                  <div className="muted mt-2 flex items-center gap-2 pb-1 text-xs">
-                    <span>
-                      {running ? "下载中" : "本轮结果"} {urlSettled}/{urlJobs.length}
-                    </span>
-                    {urlFailed > 0 && <span className="text-red-600">失败 {urlFailed}</span>}
-                    <div className="h-1 flex-1 overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }}>
-                      <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((urlSettled / urlJobs.length) * 100)}%`, background: "var(--accent)" }} />
-                    </div>
-                  </div>
+                  <UrlProgress jobs={urlJobs} running={running} settled={urlSettled} failed={urlFailed} />
                   <ul ref={urlList} className={LIST_CLS}>
                     {urlJobs.map((j, i) => (
                       <UrlJobRow key={`${i}-${j.url}`} i={i} j={j} />

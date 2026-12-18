@@ -46,11 +46,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 自托管图片 / 视频相册服务。核心能力:
 
 - 相册分类(树形嵌套);两类相册:**受管相册**(文件存放在 `DATA_DIR` 或 S3)与**挂载相册**(把 VPS 上任意绝对路径目录就地索引,子目录自动成为嵌套子相册)。
-- 缩略图 / 预览图自动生成(并发可控),详尽元数据提取(EXIF/XMP/IPTC/ICC、PNG 文本块、Stable Diffusion / NovelAI / ComfyUI / InvokeAI 生成参数、视频流信息),缺失字段展示 `N/A`。
+- 缩略图 / 预览图自动生成(并发可控),详尽元数据提取(EXIF/XMP/IPTC/ICC、PNG 文本块与 WebP EXIF 块、Stable Diffusion / NovelAI / ComfyUI / InvokeAI 生成参数、视频流信息),缺失字段展示 `N/A`。
 - 原文件保护:游客只能看到管理员"公开"的相册;文件链接默认只返回预览图;原图/原视频必须带下载密钥(或具备 `original` 权限的登录用户)。
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
 - **高清预览(HD)**:查看器放大时按需生成 1280~3840 宽的 WebP(默认上限 2560),**服务端把文字水印合成进像素**,短期令牌 + 独立限流 + 异常批量访问封禁,与原图下载完全分离(§7.6)。
+- **相册备注(v1.6.12)**:相册详情头部面板底部有折叠的「备注」(默认收起,点开可看全文 / 复制,有 `album.manage` 的账户带「编辑」);存于 `pgs_albums.description`。与文件备注不同,它只在完整详情头部出现,不进滚动后弹出的路径栏。
 - 备注(只存数据库,不写入原文件)。**备注是公开属性**:能看到该文件的人(相册公开时包括游客)都能读,只有具备 `media.edit` 的账户能改。
 - 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
@@ -127,7 +128,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -237,7 +238,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ compat.ts               视频兼容播放(浏览器解不了的视频:MKV/HEVC 10-bit/DivX/AC-3 等):后台 FFmpeg 无损 remux 或 H.264 转码为 MP4 派生缓存(cache/video/…compat-<kind>.mp4)、进度/状态查询、describePlayback() 生成详情里的 playback 方案
    │   │   ├─ frame.ts                视频截图(原画质无损 PNG 抽帧):extractFrame(前端传真实时间点 → ffmpeg 对原视频抽帧 → `tmp/frame-<token>.png` 暂存)/ saveFrame(选定相册后走 ingestOne 入库)/ cancelFrame(杀 ffmpeg + 清残留);文件名 `文件名_抽帧截图_时间点_截图时间.png`
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
-   │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
+   │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取(PNG 与带 alpha 的 WebP 共用 `readStealthInfo`)
+   │   │   ├─ webpmeta.ts             WebP 元数据读取(exifr 不认 RIFF/WEBP):扫 EXIF/XMP/ICCP 块 → 迷你 TIFF IFD 读取 ImageDescription/Software/UserComment(`ASCII\0\0\0`+JSON,NovelAI)→ 整理成与 PNG 文本块同构的键值交给 `ai.ts#detectAi`;`webpAsJpeg` 合成最小 JPEG 外壳让 exifr 解析相机 EXIF/XMP/ICC;有 `scripts/unit/webpmeta.test.mjs`
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
    │   │   ├─ corrupt.ts              疑似损坏文件汇总与自动清理(硬性排除 [LIMIT]/[INTERRUPTED],绝不误删超限或中断原图)
    │   │   └─ service.ts              listMedia()、mediaDetail()、updateMedia()、batchAction()、可见性判断、baseUrl/hostTrusted
@@ -274,7 +276,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ ScopeChip.tsx               顶栏搜索框右侧的范围标签:不在相册内显示「全局」,在相册内显示相册名(长名省略号截断,`.scope-chip` 限宽);点击弹出相册文件夹树(复用 `AlbumPickerDialog` 浏览模式:只读相册可选、顶部「全局(所有相册)」根项),选中后点「打开」→ `navigateApp(/albums/<code>)`(选全局回 `/`,在 `/albums` 页则回 `/albums`);相册名按 code 取 `GET /albums/:code` 并缓存,`pgs:albums` 事件刷新
-       ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem
+       ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem(v1.6.12 空状态:去掉了「这里还没有内容」大方块——相册有子相册时自身为空不提示(`hasSubAlbums` 属性),既无子相册也无文件只显示一行轻提示;搜索无结果 / 空收藏夹 / 空日期区间仍保留带说明的卡片)
        ├─ GalleryHome.tsx             图库首页(底栏「图库」)的外壳:持有展示方式 `HomeView`(upload 上传时间[可限日期区间] / album 相册[可含子相册] / fav 收藏夹[全部|未分类|分类]),记在 localStorage `pgs:homeView:v1`;渲染 `Gallery source=…` + 顶部 `.subbar` 状态条 + `ViewBall` + 时间线/相册/分类管理弹窗。不跳转相册页、无文件夹属性、无多选球
        ├─ ViewBall.tsx                图库首页右下角「视图球」(复用 `.selball` 样式与位置):分裂出 上传时间 / 相册 / 收藏夹 三个球;只切换展示批次,没有多选/移动/删除;Portal 到 body
        ├─ TimelinePicker.tsx          「上传时间」日历弹窗:月历每天显示当日上传数(`GET /media-days`),点两下选区间,今天/近 7 天/近 30 天/本月/全部时间快捷项;按站点时区以天为最小单位
@@ -287,9 +289,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ useVideoPlayback.ts         视频播放 hook:按 canPlayType 选 direct/remux/h264 起点、轮询兼容格式生成进度、检测「有声无画面」并沿阶梯自动降级
        ├─ useHd.ts                    HD 加载 hook:申请令牌→取图→Blob URL→异步预解码(img.decode);只保留当前±1 张,预加载相邻 2 张
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
-       ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
+       ├─ MetaPanel.tsx               元数据渲染(AI 区块、原始段折叠):长文本默认折叠几行、点「展开全部」显示完整内容(无嵌套滚动框、不截断);提示词 / 文本块 / 较长或含中文的字段都带「复制」按钮(HTTP 非安全上下文回退 execCommand);文本块若是 JSON(含内嵌 JSON 字符串)会把像提示词的字符串叶子单独列出各自可复制
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
+       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框),**走 `/media/upload-url` 的 NDJSON 流式模式显示实时进度**:多文件时两条进度条(「当前」文件字节进度 + 「总进度」按各文件进度加权),每行显示百分比 / 入库中;本地文件上传也有同样的两条进度条(总进度按字节加权);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式——来源两种:**本地上传**(3 路并行分片、断线自动重连、指纹续传)与**直链下载**(服务器下载远端 .zip,显示进度/速度/剩余时间,可取消/后台执行);共用密码弹窗、可信来源 + ZIP 格式提示、解压进度/后台执行
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
@@ -300,6 +302,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
+       ├─ AlbumNote.tsx               相册详情头部面板最底部的「备注」(v1.6.12):默认折叠,点标题行展开,可复制、有 `album.manage` 时带「编辑」(textarea,Ctrl/⌘+Enter 保存,`PATCH /albums/:code {description}`);备注复用 `pgs_albums.description` 列(上限 `ALBUM_NOTE_MAX`=5000,服务端 `albums.ts` 同名常量);只渲染在完整详情头部,不进滚动后弹出的 `.albumbar` 常驻路径栏
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
        ├─ ShareDialog.tsx             在线分享弹窗(相册页头 / 查看器顶栏的分享图标):时长预设 + 自定义(必须设有效期)、生成随机链接、复制、续期、撤销、已有链接列表
@@ -372,6 +375,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 相册浏览同样默认只看本相册文件:父相册不会重复显示子相册里的图片/视频。
 - 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册;搜索框右侧的 `ScopeChip` 标签在全局时显示「全局」、在相册内显示该相册名,点击可打开相册文件夹树并跳转到所选相册(图库页与相册页行为一致)。
 - 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**备注不进 `search_text`**(备注可随时编辑):搜索时额外匹配 `note` 列;备注是公开属性,游客(公开相册范围内)也可按备注搜索。
+- **图片 ID 搜索(v1.6.12)**:每个词除匹配 `search_text` / 备注外,还会匹配图片 ID(`pgs_media.id`,12 位小写字母数字):词本身是 12 位 ID 时精确匹配;6~11 位按片段 `LIKE`(更短的词不查 ID,避免噪声);也接受 `<id>.<扩展名>` 与整条文件链接 `https://host/f/<id>?key=…`(取其中的 ID)。提取规则见 `media/service.ts#idCandidate`,可见性与相册范围限制不变。
 
 ### 4.5 称号与权限矩阵
 
@@ -532,7 +536,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url` 与下方「直链上传的类型判定」。
 - **直链上传的类型判定**(`fetch-url.ts#downloadToTmp` + `sniff.ts`):① 文件名取 Content-Disposition → URL 最后一段 → 查询参数里带扩展名的 `filename/name/...`,**允许没有扩展名**;② Content-Type 只在「明确非媒体」(`text/*`、json/xml/pdf/zip/m3u8、`font/*`)时直接拒绝,其余(含缺失、`application/octet-stream`、未知)一律下载;③ 下载中凑满 512 字节就嗅探:既无可信扩展名、类型也不是 image/video、魔数又识别不了 → 立即中止(不下载整个文件);④ 最终扩展名:魔数识别结果优先(无扩展名则追加、图/视频种类冲突则替换),ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头近似,此时信任远端 Content-Type;嗅探不出才回退 Content-Type 映射;⑤ 请求头为浏览器 UA + 同源 Referer,被 400/401/403/405/416/418/429 拒绝时换「Range: bytes=0-」方案重试同一跳;下载中 30 秒无数据即中断。
-- `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
+- `metadata.ts`、`png.ts`、`webpmeta.ts`、`ai.ts`:见 §7.3。
 - `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`(`reprocess` 会 `markForce`)、`reprocessFailed`(先读失败原因再清空;`[LIMIT]` / `[INTERRUPTED]` 的文件标记强制重试并排在队尾,返回 `{total,limited,interrupted}`)、`baseUrl`、`hostTrusted`。
 
 ### 6.9 `keys.ts`
@@ -683,7 +687,7 @@ MediaMeta {
   raw:   { "IFD0"|"EXIF"|"GPS"|"XMP"|"IPTC"|"ICC"|"JFIF"|"Interop"|"PNG-IHDR"|"FFprobe-Tags": {原始字段} }
 }
 ```
-AI 参数来源:PNG `parameters`(Stable Diffusion WebUI)、`Comment`+`Software`(NovelAI,含 alpha 通道 LSB 隐写 `stealth_pngcomp/pnginfo`)、`prompt`(ComfyUI API 图)、`invokeai_metadata`、JPEG/WebP 的 EXIF `UserComment`。无则 `ai=null`,前端显示 N/A。
+AI 参数来源:PNG `parameters`(Stable Diffusion WebUI)、`Comment`+`Software`(NovelAI,含 alpha 通道 LSB 隐写 `stealth_pngcomp/pnginfo`;**WebP 同样支持两处来源**:`EXIF` 块的 UserComment/ImageDescription JSON,与带 alpha 的 WebP 透明通道隐写,见 `webpmeta.ts`)、`prompt`(ComfyUI API 图)、`invokeai_metadata`、JPEG/WebP 的 EXIF `UserComment`。无则 `ai=null`,前端显示 N/A。
 时间口径:`taken_at` 与 `summary.time.taken/created/modified` 同一套换算(`metadata.ts#resolveTime`,统一输出 ISO 绝对时刻)——EXIF 墙上时间若带 `OffsetTimeOriginal/Digitized/OffsetTime` 偏移则按「墙上时间 + 偏移」(exifr 不会自动合并偏移,且其 `Date` 随进程 `TZ` 变化,必须先还原墙上时间),否则按站点时区解释,结果与服务进程 `TZ` 无关。PNG `iTXt` 块缺少语言/翻译关键字后的 NUL 分隔符时整块忽略(`png.ts#parseTextChunk`)。
 增删展示字段:改 `metadata.ts`(提取)+ `lib/meta-labels.ts`(标签)。
 
@@ -846,7 +850,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | PUT `/media/upload/:uploadId/chunk` | upload | query `index`(0..total-1);body = 原始二进制(`application/octet-stream`) | 上传一个分片,大小必须等于应有大小(否则 400 `chunk_size_mismatch`);同序号重传幂等,可乱序、可并行 |
 | POST `/media/upload/:uploadId/complete` | upload | 参数同 `POST /media/upload`(query 或 JSON body:`album`、`dir`、`storage`、`duplicate`、`keepName`、`note`、`wait`) | 合并全部分片并入库;响应格式与 `POST /media/upload` 完全一致;缺片 → 409 `chunks_missing`;成功后会话目录即被清理 |
 | DELETE `/media/upload/:uploadId` | upload | — | 放弃分片上传并清理已收分片 |
-| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, keepName?, note?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` |
+| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, keepName?, note?, stream?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` **`stream:true`(网页前台使用)时响应改为 NDJSON 流**:逐行 `{t:"start",i}` / `{t:"p",i,d,tot}`(单文件下载进度,≤5 次/秒)/ `{t:"ingest",i}` / `{t:"r",i,r}`(单条结果)/ `{t:"end",summary}`;客户端断开(`req.signal`)即中止未完成的下载;不带 `stream` 时行为不变(整批返回 JSON)。 |
 | POST `/media/exists` | upload | `{hashes[]}`(≤5000) | 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传) |
 | POST `/media/import` | album.mount | `{paths[]\|path, album\|dir\|storage, recursive?=true, concurrency?, duplicate?, note?}` | 把**服务器本地**文件/目录**复制**导入目标;返回统计与前 200 条失败项 |
 | GET `/media-timeline` | public | — | 按月统计 `{months:[{m:"YYYY-MM",n}]}` |
@@ -1115,7 +1119,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | preview / thumb WebP 质量 | 84 / 84;thumb 高度上限 = 2×`THUMB_WIDTH` | `media/derive.ts#makeDerived` | — |
 | HEIC→JPEG 质量 | 0.92 | `media/derive.ts#heicToJpeg` | 中间 JPEG 体积 |
 | EXIF 最大读取 `EXIF_MAX_BYTES` | 64MB(TIFF 逐级放大 `EXIF_READ_BYTES`→8MB→64MB) | `media/metadata.ts` | 每个并发任务最多一个该大小的 Buffer |
-| PNG 隐写提取像素上限 | 16,000,000 | `media/png.ts#readStealthInfo` | 超过不提取 |
+| PNG / WebP 隐写提取像素上限 | 16,000,000 | `media/png.ts#readStealthInfo` | 超过不提取 |
+| 相册备注长度上限 `ALBUM_NOTE_MAX` | 5000 字 | `albums.ts` / `AlbumNote.tsx` | 超出被截断 |
 | 队列重试与崩溃回路上限 | 3 次(运行时退避 1s/4s/16s;崩溃中断达 3 次写 `[INTERRUPTED]`) | `queue.ts` / `ready.ts` | — |
 | 老化阈值 `agingMs` / HD 等待超时 | 30s / 15s | `admission.ts` / `hd/service.ts` | 防大任务饥饿 / 超时返回 503 `hd_busy` |
 | 启动恢复 pending 上限 | 20000 条 | `ready.ts` | 超出只警告 |
@@ -1190,6 +1195,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |
 | 改扫描熔断阈值 / 软删除宽限期 | `SCAN_PRUNE_MAX_RATIO`、`SCAN_PRUNE_MIN_COUNT`;宽限期在 `albums.ts#MISSING_GRACE_MS` |
 | 改游客可见元数据 | `GUEST_META`;裁剪逻辑在 `media/service.ts#guestMetaView` |
+| 改图片 ID 搜索规则 | `media/service.ts`(`pushCommonFilters` 与 `idCandidate`) |
 | 改备注的公开范围 / 备注搜索 | `media/service.ts`(`mediaDetail` 的 `note`、`mediaDto#hasNote`、`pushCommonFilters` 的 `note` 匹配);编辑权限仍在 `api/media.ts` 的 `PATCH /media/:id`(`media.edit`)与前端 `Viewer.tsx#saveNote`;在线分享不输出备注见 `shares.ts` |
 | 改限流阈值 | 登录:`auth.ts` 的 `FAIL_MAX_IP/FAIL_MAX_USER`;匿名搜索与密钥:`SEARCH_RATE_PER_MIN`、`KEY_RATE_PER_MIN`(`server/rate.ts`) |
 | 改令牌有效期 / 强制下线 | `SESSION_DAYS`;强制下线调用 `auth.ts#bumpTokenVersion(userId)` |
@@ -1237,6 +1243,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改队列 / 准入预算 / 内存估算 / 压力保护 | `server/admission.ts`、`server/queue.ts`、`server/pressure.ts`、`media/probe.ts`、`media/estimate.ts`;改动后重跑 `scripts/bench/*` 并对照 §16 |
 | 改派生图输入限制 / 质量 / 手动重试放宽规则 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_STREAM_MP`、`MEDIA_MAX_EST_MB`、`media/limits.ts`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
+| 改相册备注(折叠 / 编辑 / 长度上限) | `components/AlbumNote.tsx`(挂在 `AlbumsView.tsx` 完整头部,不要放进 `.albumbar`);上限 `server/albums.ts#ALBUM_NOTE_MAX`(`createManaged` / `updateAlbum`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |

@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { keepStable } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
+import AlbumNote from "./AlbumNote";
 import PackDialog from "./PackDialog";
 import ShareDialog, { ShareIcon } from "./ShareDialog";
 import { navigateApp, useApp } from "./AppProvider";
@@ -395,7 +396,8 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         {detail.rootPath && <p className="muted mt-1 break-all text-xs">📂 {detail.rootPath}</p>}
         {shareOpen && <ShareDialog kind="album" target={detail.code} title={detail.name} onClose={() => setShareOpen(false)} />}
         {packOpen && <PackDialog target={{ mode: "album", code: detail.code, name: detail.name, hasChildren: detail.children.length > 0 }} onClose={() => setPackOpen(false)} />}
-        {detail.description && <p className="mt-2 break-all text-sm">{detail.description}</p>}
+        {/* 备注:默认折叠在详情面板最底部,点开可看全文 / 复制 / 编辑;只在完整详情头部出现,不进滚动后的常驻路径栏 */}
+        <AlbumNote key={detail.code} code={detail.code} note={detail.description} canEdit={showManage} onSaved={load} />
       </div>
 
       {detail.children.length > 0 && (
@@ -417,7 +419,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         </div>
       )}
       <Suspense fallback={null}>
-        <Gallery album={code} active={active} />
+        <Gallery album={code} active={active} hasSubAlbums={detail.children.length > 0} />
       </Suspense>
     </div>
   );
