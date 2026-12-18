@@ -373,6 +373,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 相册浏览同样默认只看本相册文件:父相册不会重复显示子相册里的图片/视频。
 - 前端:`Shell.tsx` 依据路径 `/albums/<code>` 自动把搜索限定为当前相册;搜索框右侧的 `ScopeChip` 标签在全局时显示「全局」、在相册内显示该相册名,点击可打开相册文件夹树并跳转到所选相册(图库页与相册页行为一致)。
 - 匹配:空格分词,每个词都必须出现(AND),对 `search_text`(小写的 文件名 + 相机/镜头/软件 + 标题/描述/作者/关键词 + AI 提示词/模型)做 `LIKE %词%`。**备注不进 `search_text`**(备注可随时编辑):搜索时额外匹配 `note` 列;备注是公开属性,游客(公开相册范围内)也可按备注搜索。
+- **图片 ID 搜索(v1.6.12)**:每个词除匹配 `search_text` / 备注外,还会匹配图片 ID(`pgs_media.id`,12 位小写字母数字):词本身是 12 位 ID 时精确匹配;6~11 位按片段 `LIKE`(更短的词不查 ID,避免噪声);也接受 `<id>.<扩展名>` 与整条文件链接 `https://host/f/<id>?key=…`(取其中的 ID)。提取规则见 `media/service.ts#idCandidate`,可见性与相册范围限制不变。
 
 ### 4.5 称号与权限矩阵
 
@@ -1191,6 +1192,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改可见性规则 | `server/albums.ts`(`effectivelyPublic/visibleIds`)与 `media/service.ts#canSee` |
 | 改扫描熔断阈值 / 软删除宽限期 | `SCAN_PRUNE_MAX_RATIO`、`SCAN_PRUNE_MIN_COUNT`;宽限期在 `albums.ts#MISSING_GRACE_MS` |
 | 改游客可见元数据 | `GUEST_META`;裁剪逻辑在 `media/service.ts#guestMetaView` |
+| 改图片 ID 搜索规则 | `media/service.ts`(`pushCommonFilters` 与 `idCandidate`) |
 | 改备注的公开范围 / 备注搜索 | `media/service.ts`(`mediaDetail` 的 `note`、`mediaDto#hasNote`、`pushCommonFilters` 的 `note` 匹配);编辑权限仍在 `api/media.ts` 的 `PATCH /media/:id`(`media.edit`)与前端 `Viewer.tsx#saveNote`;在线分享不输出备注见 `shares.ts` |
 | 改限流阈值 | 登录:`auth.ts` 的 `FAIL_MAX_IP/FAIL_MAX_USER`;匿名搜索与密钥:`SEARCH_RATE_PER_MIN`、`KEY_RATE_PER_MIN`(`server/rate.ts`) |
 | 改令牌有效期 / 强制下线 | `SESSION_DAYS`;强制下线调用 `auth.ts#bumpTokenVersion(userId)` |

@@ -95,8 +95,20 @@ function pushCommonFilters(conds: SQL[], o: { user: AuthUser | null; kind?: stri
     // 范围限制由相册可见性(visibleIds)保证,游客搜不到私有相册里的文件,也就探测不到其备注
     // 必须显式 ESCAPE '\':PostgreSQL 默认以反斜杠转义,而 SQLite 的 LIKE 默认没有转义符,
     // 否则含 _ / % 的词(IMG_001)在 SQLite 下永远匹配不到
-    conds.push(sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\')`);
+    // 图片 ID(v1.6.12):可直接粘贴 ID、带扩展名的 ID 或 /f/<id>?key=… 链接;12 位整串精确匹配,≥6 位按片段匹配(更短的词不查 ID,避免噪声)
+    const idc = idCandidate(term);
+    const byId = idc ? (idc.length >= 12 ? sql` OR ${media.id} = ${idc}` : sql` OR ${media.id} LIKE ${`%${idc}%`} ESCAPE '\\'`) : sql``;
+    conds.push(sql`(${media.searchText} LIKE ${pat} ESCAPE '\\' OR lower(${media.note}) LIKE ${pat} ESCAPE '\\'${byId})`);
   }
+}
+
+/** 从搜索词里提取可能的图片 ID(小写字母+数字,6~12 位)。支持 `abc123def456`、`abc123def456.webp`、`https://host/f/abc123def456?key=…`。无则 null。 */
+export function idCandidate(term: string): string | null {
+  const t = term.trim().toLowerCase();
+  const url = /\/f\/([a-z0-9]{6,12})(?=[.?#/&]|$)/.exec(t);
+  if (url) return url[1];
+  const m = /^([a-z0-9]{6,12})(?:\.[a-z0-9]{1,8})?$/.exec(t);
+  return m ? m[1] : null;
 }
 
 export async function listMedia(o: ListOptions) {
