@@ -222,7 +222,7 @@ export type GallerySource =
   | { mode: "album"; code: string; recursive: boolean }
   | { mode: "fav"; folder: string };
 
-export default function Gallery({ album, active = true, source }: { album?: string; active?: boolean; source?: GallerySource }) {
+export default function Gallery({ album, active = true, source, hasSubAlbums = false }: { album?: string; active?: boolean; source?: GallerySource; /** 相册页:该相册有子相册时,自身没有文件也不提示「空」(内容在子相册里) */ hasSubAlbums?: boolean }) {
   const { search } = useAppLocation();
   const [activeSearch, setActiveSearch] = useState(search);
 
@@ -233,6 +233,8 @@ export default function Gallery({ album, active = true, source }: { album?: stri
   const effectiveSearch = active ? search : activeSearch;
   const sp = useMemo(() => new URLSearchParams(effectiveSearch), [effectiveSearch]);
   const q = sp.get("q") ?? "";
+  // 「普通空状态」:没在搜索,也不是收藏夹 / 限定了日期区间的上传时间视图
+  const plainEmpty = !q && source?.mode !== "fav" && !(source?.mode === "upload" && (source.from || source.to));
   const kind = sp.get("kind") ?? "";
   const order: "asc" | "desc" = sp.get("order") === "asc" ? "asc" : "desc";
   const { loading: appLoading, me, can } = useApp();
@@ -745,10 +747,18 @@ export default function Gallery({ album, active = true, source }: { album?: stri
       <div ref={sentinel} className="h-10" />
       {loading && <p className="muted py-4 text-center text-xs">加载中…</p>}
       {error && <p className="py-4 text-center text-sm text-red-600">{error}</p>}
-      {!loading && !error && items.length === 0 && (
+      {/* 普通空状态(没搜索、不是收藏夹 / 时间段):不再用大方块;该相册有子相册时完全不提示(内容在子相册里),否则只给一行轻提示 */}
+      {!loading && !error && items.length === 0 && plainEmpty && (kind || !hasSubAlbums) && (
+        <p className="muted mx-auto mt-6 max-w-md px-4 text-center text-sm">
+          {kind ? `没有符合筛选条件的${kind === "video" ? "视频" : "图片"}` : album ? "这个相册还是空的" : "还没有内容"}
+          {!kind && " · "}
+          {!kind && (me?.user ? "点击底部「上传」添加图片或视频" : "游客仅可浏览管理员开放的相册,可登录后查看更多")}
+        </p>
+      )}
+      {!loading && !error && items.length === 0 && !plainEmpty && (
         <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-8 text-center">
           <div className="text-4xl">{source?.mode === "fav" ? "♡" : "🖼️"}</div>
-          <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : source?.mode === "fav" ? "这个收藏夹还是空的" : source?.mode === "upload" && (source.from || source.to) ? "这段时间没有上传内容" : "这里还没有内容"}</p>
+          <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : source?.mode === "fav" ? "这个收藏夹还是空的" : "这段时间没有上传内容"}</p>
           <p className="muted mt-1 text-sm">
             {q
               ? album
@@ -760,11 +770,7 @@ export default function Gallery({ album, active = true, source }: { album?: stri
                     : "已在全部可见相册中搜索"
               : source?.mode === "fav"
                 ? "点击预览图右上角的 ♡ 即可收藏,还可以归入自己创建的分类"
-                : source?.mode === "upload" && (source.from || source.to)
-                  ? "换一个日期范围,或在右下角的视图球里选择「全部时间」"
-                  : me?.user
-                    ? "点击底部「上传」添加图片或视频"
-                    : "游客仅可浏览管理员开放的相册,可登录后查看更多"}
+                : "换一个日期范围,或在右下角的视图球里选择「全部时间」"}
           </p>
         </div>
       )}

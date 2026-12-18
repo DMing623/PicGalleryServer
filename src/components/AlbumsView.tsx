@@ -419,7 +419,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         </div>
       )}
       <Suspense fallback={null}>
-        <Gallery album={code} active={active} />
+        <Gallery album={code} active={active} hasSubAlbums={detail.children.length > 0} />
       </Suspense>
     </div>
   );
