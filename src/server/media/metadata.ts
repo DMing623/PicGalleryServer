@@ -60,7 +60,7 @@ function fmt(v: unknown): string | null {
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "string") {
     const t = v.replace(/\u0000/g, "").trim();
-    return t ? t.slice(0, 4000) : null;
+    return t ? t.slice(0, 20000) : null;
   }
   if (v instanceof Uint8Array) return v.length > 64 ? `[binary ${v.length} bytes]` : null;
   if (Array.isArray(v)) {
