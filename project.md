@@ -46,7 +46,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 自托管图片 / 视频相册服务。核心能力:
 
 - 相册分类(树形嵌套);两类相册:**受管相册**(文件存放在 `DATA_DIR` 或 S3)与**挂载相册**(把 VPS 上任意绝对路径目录就地索引,子目录自动成为嵌套子相册)。
-- 缩略图 / 预览图自动生成(并发可控),详尽元数据提取(EXIF/XMP/IPTC/ICC、PNG 文本块、Stable Diffusion / NovelAI / ComfyUI / InvokeAI 生成参数、视频流信息),缺失字段展示 `N/A`。
+- 缩略图 / 预览图自动生成(并发可控),详尽元数据提取(EXIF/XMP/IPTC/ICC、PNG 文本块与 WebP EXIF 块、Stable Diffusion / NovelAI / ComfyUI / InvokeAI 生成参数、视频流信息),缺失字段展示 `N/A`。
 - 原文件保护:游客只能看到管理员"公开"的相册;文件链接默认只返回预览图;原图/原视频必须带下载密钥(或具备 `original` 权限的登录用户)。
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
@@ -127,7 +127,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -237,7 +237,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ compat.ts               视频兼容播放(浏览器解不了的视频:MKV/HEVC 10-bit/DivX/AC-3 等):后台 FFmpeg 无损 remux 或 H.264 转码为 MP4 派生缓存(cache/video/…compat-<kind>.mp4)、进度/状态查询、describePlayback() 生成详情里的 playback 方案
    │   │   ├─ frame.ts                视频截图(原画质无损 PNG 抽帧):extractFrame(前端传真实时间点 → ffmpeg 对原视频抽帧 → `tmp/frame-<token>.png` 暂存)/ saveFrame(选定相册后走 ingestOne 入库)/ cancelFrame(杀 ffmpeg + 清残留);文件名 `文件名_抽帧截图_时间点_截图时间.png`
    │   │   ├─ metadata.ts             extractImageMeta()、probeVideo()、grabVideoFrame()、buildSearchText()
-   │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取
+   │   │   ├─ png.ts                  PNG 文本块读取、隐写(alpha LSB,≤16MP)提取(PNG 与带 alpha 的 WebP 共用 `readStealthInfo`)
+   │   │   ├─ webpmeta.ts             WebP 元数据读取(exifr 不认 RIFF/WEBP):扫 EXIF/XMP/ICCP 块 → 迷你 TIFF IFD 读取 ImageDescription/Software/UserComment(`ASCII\0\0\0`+JSON,NovelAI)→ 整理成与 PNG 文本块同构的键值交给 `ai.ts#detectAi`;`webpAsJpeg` 合成最小 JPEG 外壳让 exifr 解析相机 EXIF/XMP/ICC;有 `scripts/unit/webpmeta.test.mjs`
    │   │   ├─ ai.ts                   AI 生成参数解析(A1111/NovelAI/ComfyUI/InvokeAI)
    │   │   ├─ corrupt.ts              疑似损坏文件汇总与自动清理(硬性排除 [LIMIT]/[INTERRUPTED],绝不误删超限或中断原图)
    │   │   └─ service.ts              listMedia()、mediaDetail()、updateMedia()、batchAction()、可见性判断、baseUrl/hostTrusted
@@ -532,7 +533,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url` 与下方「直链上传的类型判定」。
 - **直链上传的类型判定**(`fetch-url.ts#downloadToTmp` + `sniff.ts`):① 文件名取 Content-Disposition → URL 最后一段 → 查询参数里带扩展名的 `filename/name/...`,**允许没有扩展名**;② Content-Type 只在「明确非媒体」(`text/*`、json/xml/pdf/zip/m3u8、`font/*`)时直接拒绝,其余(含缺失、`application/octet-stream`、未知)一律下载;③ 下载中凑满 512 字节就嗅探:既无可信扩展名、类型也不是 image/video、魔数又识别不了 → 立即中止(不下载整个文件);④ 最终扩展名:魔数识别结果优先(无扩展名则追加、图/视频种类冲突则替换),ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头近似,此时信任远端 Content-Type;嗅探不出才回退 Content-Type 映射;⑤ 请求头为浏览器 UA + 同源 Referer,被 400/401/403/405/416/418/429 拒绝时换「Range: bytes=0-」方案重试同一跳;下载中 30 秒无数据即中断。
-- `metadata.ts`、`png.ts`、`ai.ts`:见 §7.3。
+- `metadata.ts`、`png.ts`、`webpmeta.ts`、`ai.ts`:见 §7.3。
 - `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`(`reprocess` 会 `markForce`)、`reprocessFailed`(先读失败原因再清空;`[LIMIT]` / `[INTERRUPTED]` 的文件标记强制重试并排在队尾,返回 `{total,limited,interrupted}`)、`baseUrl`、`hostTrusted`。
 
 ### 6.9 `keys.ts`
@@ -683,7 +684,7 @@ MediaMeta {
   raw:   { "IFD0"|"EXIF"|"GPS"|"XMP"|"IPTC"|"ICC"|"JFIF"|"Interop"|"PNG-IHDR"|"FFprobe-Tags": {原始字段} }
 }
 ```
-AI 参数来源:PNG `parameters`(Stable Diffusion WebUI)、`Comment`+`Software`(NovelAI,含 alpha 通道 LSB 隐写 `stealth_pngcomp/pnginfo`)、`prompt`(ComfyUI API 图)、`invokeai_metadata`、JPEG/WebP 的 EXIF `UserComment`。无则 `ai=null`,前端显示 N/A。
+AI 参数来源:PNG `parameters`(Stable Diffusion WebUI)、`Comment`+`Software`(NovelAI,含 alpha 通道 LSB 隐写 `stealth_pngcomp/pnginfo`;**WebP 同样支持两处来源**:`EXIF` 块的 UserComment/ImageDescription JSON,与带 alpha 的 WebP 透明通道隐写,见 `webpmeta.ts`)、`prompt`(ComfyUI API 图)、`invokeai_metadata`、JPEG/WebP 的 EXIF `UserComment`。无则 `ai=null`,前端显示 N/A。
 时间口径:`taken_at` 与 `summary.time.taken/created/modified` 同一套换算(`metadata.ts#resolveTime`,统一输出 ISO 绝对时刻)——EXIF 墙上时间若带 `OffsetTimeOriginal/Digitized/OffsetTime` 偏移则按「墙上时间 + 偏移」(exifr 不会自动合并偏移,且其 `Date` 随进程 `TZ` 变化,必须先还原墙上时间),否则按站点时区解释,结果与服务进程 `TZ` 无关。PNG `iTXt` 块缺少语言/翻译关键字后的 NUL 分隔符时整块忽略(`png.ts#parseTextChunk`)。
 增删展示字段:改 `metadata.ts`(提取)+ `lib/meta-labels.ts`(标签)。
 

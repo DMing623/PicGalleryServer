@@ -5,6 +5,7 @@ import exifr from "exifr";
 import { childEnv, config } from "../config";
 import { detectAi, type AiMeta } from "./ai";
 import { readPngInfo, readStealthInfo } from "./png";
+import { readWebpMeta } from "./webpmeta";
 
 /**
  * 元数据提取。输出结构 MediaMeta 存入 pgs_media.meta(jsonb):
@@ -295,6 +296,8 @@ function bitDepthName(v: unknown): string | null {
 
 export async function extractImageMeta(file: string, facts: ImageFacts, timezone?: string): Promise<ImageMetaResult> {
   let parsed: Record<string, Seg> = {};
+  const isWebp = /^webp$/i.test(facts.format ?? "");
+  let webpText: Record<string, string> = {};
   const parseOpts = {
     tiff: true, ifd0: true, exif: true, gps: true, interop: true, xmp: true, iptc: true, icc: true,
     jfif: true, ihdr: true, makerNote: false, userComment: true, multiSegment: true,
@@ -306,9 +309,22 @@ export async function extractImageMeta(file: string, facts: ImageFacts, timezone
     // TIFF 的条带偏移表等结构在文件后部,截断缓冲区会让 exifr 返回只含 errors 的空壳,
     // 因此 TIFF 直接读到整文件(仍受 EXIF_MAX_BYTES 约束)。
     const isTiff = /^tiff?$/i.test(facts.format ?? "") || /\.tiff?$/i.test(file);
-    const limits = isTiff
-      ? [config.exifReadBytes, 8 * 1024 * 1024, EXIF_MAX_BYTES]
-      : [config.exifReadBytes, 8 * 1024 * 1024];
+    const limits = isWebp
+      ? []
+      : isTiff
+        ? [config.exifReadBytes, 8 * 1024 * 1024, EXIF_MAX_BYTES]
+        : [config.exifReadBytes, 8 * 1024 * 1024];
+    if (isWebp) {
+      // exifr 不认 RIFF/WEBP 容器:EXIF / XMP / ICCP 块自己取出来,包一层最小 JPEG 外壳再交给它(webpmeta.ts)
+      const w = await readWebpMeta(file).catch(() => null);
+      if (w) {
+        webpText = w.text;
+        if (w.jpeg) {
+          const out = (await exifr.parse(w.jpeg, { ...(parseOpts as object), userComment: false } as typeof parseOpts)) as Record<string, Seg> | undefined;
+          if (hasSegments(out)) parsed = out;
+        }
+      }
+    }
     for (const limit of limits) {
       const input = await readExifInput(file, limit);
       if (!input) break;
@@ -350,9 +366,13 @@ export async function extractImageMeta(file: string, facts: ImageFacts, timezone
       /* ignore */
     }
   }
+  // WebP:EXIF 里的 UserComment / ImageDescription(NovelAI 的提示词 JSON)已由 webpmeta.ts 整理成与 PNG 文本块同构的键值
+  if (isWebp && Object.keys(webpText).length) text = { ...webpText, ...text };
   const comment = fmt(g("UserComment")) ?? fmt(g("ImageDescription"));
   let ai = detectAi(text, comment);
-  if (!ai && facts.isPng && (colorType === 6 || colorType === 4)) {
+  // 隐写:PNG(带 alpha)与 WebP(带 alpha,NovelAI 的 WebP 同样把 stealth_pngcomp 写在透明通道最低位)
+  const stealthCapable = (facts.isPng && (colorType === 6 || colorType === 4)) || (isWebp && facts.hasAlpha === true);
+  if (!ai && stealthCapable) {
     try {
       const stealth = await readStealthInfo(file, facts.width, facts.height);
       if (stealth) {
