@@ -291,7 +291,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DialogProvider.tsx          内置对话框:choose/confirm/prompt/alert/confirmCheck
        ├─ MetaPanel.tsx               元数据渲染(固定字段缺失显示 N/A、AI 区块、原始段折叠)
        ├─ FileKeyPanel.tsx            详情页「单文件临时链接」面板(仅 `keys` 权限):生成/查看/删除只对当前文件有效的临时密钥链接,过期选项 1h/24h/7d/30d/永久/自定义
-       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
+       ├─ UploadDialog.tsx            上传对话框:相册选择(`AlbumField` 内置文件树,不用原生下拉)、存储选择、并发、进度、只读挂载禁用;结果以弹窗顶部横幅提示(成功/已存在/失败数,全成功 10 秒自动收起),历史列表独立滚动并自动跟随(已完成项上滚、下一批露出);有失败项时自动清掉已成功项只留失败项,第 2 轮起主按钮变「继续上传」;直链上传同样规则(5 条一批逐批请求,失败链接回填文本框),**走 `/media/upload-url` 的 NDJSON 流式模式显示实时进度**:多文件时两条进度条(「当前」文件字节进度 + 「总进度」按各文件进度加权),每行显示百分比 / 入库中;本地文件上传也有同样的两条进度条(总进度按字节加权);直链模式可勾选「后台静默下载」(偏好 `pgs-upload-bgfetch`):改为一次 `POST /jobs/fetch` 提交后台任务,弹窗顶部提示「已提交」并可立即关闭(§7.7.1)
        ├─ ArchiveUpload.tsx           useArchiveUpload():上传对话框「压缩包」模式——来源两种:**本地上传**(3 路并行分片、断线自动重连、指纹续传)与**直链下载**(服务器下载远端 .zip,显示进度/速度/剩余时间,可取消/后台执行);共用密码弹窗、可信来源 + ZIP 格式提示、解压进度/后台执行
        ├─ PackDialog.tsx              打包确认/进度/直链弹窗(多选球压缩包图标与相册页头压缩包图标共用)
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
@@ -850,7 +850,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | PUT `/media/upload/:uploadId/chunk` | upload | query `index`(0..total-1);body = 原始二进制(`application/octet-stream`) | 上传一个分片,大小必须等于应有大小(否则 400 `chunk_size_mismatch`);同序号重传幂等,可乱序、可并行 |
 | POST `/media/upload/:uploadId/complete` | upload | 参数同 `POST /media/upload`(query 或 JSON body:`album`、`dir`、`storage`、`duplicate`、`keepName`、`note`、`wait`) | 合并全部分片并入库;响应格式与 `POST /media/upload` 完全一致;缺片 → 409 `chunks_missing`;成功后会话目录即被清理 |
 | DELETE `/media/upload/:uploadId` | upload | — | 放弃分片上传并清理已收分片 |
-| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, keepName?, note?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` |
+| POST `/media/upload-url` | upload | `{urls[]\|url, album?\|dir?\|storage?, duplicate?, keepName?, note?, stream?}`(≤50 条) | **直链上传**:服务器下载远端图片/视频后入库。支持裸域名(自动补 `https://`)与含空格的文件名;每一跳都做 SSRF 校验(全部解析为内网地址才拒绝),限制重定向 5 次、总时长 120s、体积 `MAX_UPLOAD_MB`。返回结构同 `/media/upload` **`stream:true`(网页前台使用)时响应改为 NDJSON 流**:逐行 `{t:"start",i}` / `{t:"p",i,d,tot}`(单文件下载进度,≤5 次/秒)/ `{t:"ingest",i}` / `{t:"r",i,r}`(单条结果)/ `{t:"end",summary}`;客户端断开(`req.signal`)即中止未完成的下载;不带 `stream` 时行为不变(整批返回 JSON)。 |
 | POST `/media/exists` | upload | `{hashes[]}`(≤5000) | 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传) |
 | POST `/media/import` | album.mount | `{paths[]\|path, album\|dir\|storage, recursive?=true, concurrency?, duplicate?, note?}` | 把**服务器本地**文件/目录**复制**导入目标;返回统计与前 200 条失败项 |
 | GET `/media-timeline` | public | — | 按月统计 `{months:[{m:"YYYY-MM",n}]}` |

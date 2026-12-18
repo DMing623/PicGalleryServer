@@ -213,7 +213,8 @@ route("DELETE", "/media/upload/:uploadId", "upload", async (ctx) => {
 
 /**
  * 直链上传:把远端图片/视频 URL 下载后入库。
- * body: { urls: string[] | url: string, album?, storage?, duplicate?, keepName?, note? }
+ * body: { urls: string[] | url: string, album?, storage?, duplicate?, keepName?, note?, stream? }
+ * stream=true 时响应为 NDJSON 流(start / p 下载进度 / ingest / r 单条结果 / end 汇总),供网页显示实时进度。
  * 一行一个链接;支持裸域名(自动补 https://)与带空格的文件名。
  */
 route("POST", "/media/upload-url", "upload", async (ctx) => {
@@ -226,6 +227,71 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   const note = can(ctx.user, "media.edit") && typeof b.note === "string" ? b.note : "";
   const keepName = b.keepName === true || b.keepName === "1" || b.keepName === "true";
   const run = limiter(Math.min(3, config.thumbConcurrency));
+  if (b.stream === true) {
+    // 流式模式(网页前台直链上传):NDJSON 逐行推送「开始 / 单文件下载进度 / 入库中 / 单条结果 / 汇总」,
+    // 让界面能像后台任务一样显示当前文件进度与总进度。客户端断开(req.signal)时中止尚未完成的下载。
+    const enc = new TextEncoder();
+    const signal = ctx.req.signal;
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let closed = false;
+        const send = (o: Record<string, unknown>) => {
+          if (closed) return;
+          try {
+            controller.enqueue(enc.encode(`${JSON.stringify(o)}\n`));
+          } catch {
+            closed = true;
+          }
+        };
+        const out: IngestResult[] = new Array(urls.length);
+        await Promise.all(
+          urls.map((u, i) =>
+            run(async () => {
+              if (signal.aborted) {
+                out[i] = { filename: u, status: "error", error: "已取消" };
+                return;
+              }
+              send({ t: "start", i });
+              let lastAt = 0;
+              try {
+                const tmp = await downloadToTmp(u, {
+                  signal,
+                  onProgress: (d, tot) => {
+                    const now = Date.now();
+                    if (now - lastAt < 200 && !(tot > 0 && d >= tot)) return;
+                    lastAt = now;
+                    send({ t: "p", i, d, tot });
+                  },
+                });
+                send({ t: "ingest", i, name: tmp.name, size: tmp.size });
+                out[i] = await ingestOne(tmp, target, { user: ctx.user!, note, duplicate, keepName });
+              } catch (e) {
+                out[i] = { filename: u, status: "error", error: String((e as Error)?.message ?? e) };
+              }
+              send({ t: "r", i, r: out[i] });
+            }),
+          ),
+        );
+        send({
+          t: "end",
+          summary: {
+            created: out.filter((r) => r?.status === "created").length,
+            duplicate: out.filter((r) => r?.status === "duplicate").length,
+            failed: out.filter((r) => r?.status === "error").length,
+          },
+        });
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          /* 客户端已断开 */
+        }
+      },
+    });
+    return new Response(body, {
+      headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" },
+    });
+  }
   const results: IngestResult[] = await Promise.all(
     urls.map((u) =>
       run(async () => {
