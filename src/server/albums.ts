@@ -147,6 +147,9 @@ export async function visibleIds(user: AuthUser | null): Promise<{ t: Tree; allo
   return { t, allowed: t.publicIds };
 }
 
+/** 相册备注(`pgs_albums.description`)最大长度,与前端 AlbumNote.tsx 的 ALBUM_NOTE_MAX 一致 */
+export const ALBUM_NOTE_MAX = 5000;
+
 const EMPTY_SET: Set<string> = new Set();
 
 /** 按代码取相册并校验可见性;不可见一律 404(不泄露存在性) */
@@ -492,7 +495,7 @@ export async function createManaged(input: {
   const code = `alb_${randomId(8)}`;
   const row: typeof albums.$inferInsert = {
     id: randomId(14), code, name: cleanName(input.name), parentId: parent?.id ?? null, kind: "managed", storage,
-    visibility: cleanVisibility(input.visibility), description: typeof input.description === "string" ? input.description.slice(0, 500) : "",
+    visibility: cleanVisibility(input.visibility), description: typeof input.description === "string" ? input.description.slice(0, ALBUM_NOTE_MAX) : "",
     sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
   };
   const relDir = storage === "local" ? managedRelDir(t.byId, { code, parentId: parent?.id ?? null }) : null;
@@ -607,7 +610,7 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
   if (!a) throw E.notFound("相册不存在");
   const set: Partial<typeof albums.$inferInsert> = { updatedAt: new Date() };
   if (patch.name !== undefined) set.name = cleanName(patch.name);
-  if (patch.description !== undefined) set.description = String(patch.description).slice(0, 500);
+  if (patch.description !== undefined) set.description = String(patch.description).slice(0, ALBUM_NOTE_MAX);
   if (patch.visibility !== undefined) set.visibility = cleanVisibility(patch.visibility);
   if (patch.sortOrder !== undefined) set.sortOrder = Number(patch.sortOrder) || 0;
   if (patch.readonly !== undefined) set.readonly = !!patch.readonly;

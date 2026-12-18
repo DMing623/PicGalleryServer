@@ -51,6 +51,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
 - **高清预览(HD)**:查看器放大时按需生成 1280~3840 宽的 WebP(默认上限 2560),**服务端把文字水印合成进像素**,短期令牌 + 独立限流 + 异常批量访问封禁,与原图下载完全分离(§7.6)。
+- **相册备注(v1.6.12)**:相册详情头部面板底部有折叠的「备注」(默认收起,点开可看全文 / 复制,有 `album.manage` 的账户带「编辑」);存于 `pgs_albums.description`。与文件备注不同,它只在完整详情头部出现,不进滚动后弹出的路径栏。
 - 备注(只存数据库,不写入原文件)。**备注是公开属性**:能看到该文件的人(相册公开时包括游客)都能读,只有具备 `media.edit` 的账户能改。
 - 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
@@ -301,6 +302,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
+       ├─ AlbumNote.tsx               相册详情头部面板最底部的「备注」(v1.6.12):默认折叠,点标题行展开,可复制、有 `album.manage` 时带「编辑」(textarea,Ctrl/⌘+Enter 保存,`PATCH /albums/:code {description}`);备注复用 `pgs_albums.description` 列(上限 `ALBUM_NOTE_MAX`=5000,服务端 `albums.ts` 同名常量);只渲染在完整详情头部,不进滚动后弹出的 `.albumbar` 常驻路径栏
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
        ├─ ShareDialog.tsx             在线分享弹窗(相册页头 / 查看器顶栏的分享图标):时长预设 + 自定义(必须设有效期)、生成随机链接、复制、续期、撤销、已有链接列表
@@ -1117,7 +1119,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | preview / thumb WebP 质量 | 84 / 84;thumb 高度上限 = 2×`THUMB_WIDTH` | `media/derive.ts#makeDerived` | — |
 | HEIC→JPEG 质量 | 0.92 | `media/derive.ts#heicToJpeg` | 中间 JPEG 体积 |
 | EXIF 最大读取 `EXIF_MAX_BYTES` | 64MB(TIFF 逐级放大 `EXIF_READ_BYTES`→8MB→64MB) | `media/metadata.ts` | 每个并发任务最多一个该大小的 Buffer |
-| PNG 隐写提取像素上限 | 16,000,000 | `media/png.ts#readStealthInfo` | 超过不提取 |
+| PNG / WebP 隐写提取像素上限 | 16,000,000 | `media/png.ts#readStealthInfo` | 超过不提取 |
+| 相册备注长度上限 `ALBUM_NOTE_MAX` | 5000 字 | `albums.ts` / `AlbumNote.tsx` | 超出被截断 |
 | 队列重试与崩溃回路上限 | 3 次(运行时退避 1s/4s/16s;崩溃中断达 3 次写 `[INTERRUPTED]`) | `queue.ts` / `ready.ts` | — |
 | 老化阈值 `agingMs` / HD 等待超时 | 30s / 15s | `admission.ts` / `hd/service.ts` | 防大任务饥饿 / 超时返回 503 `hd_busy` |
 | 启动恢复 pending 上限 | 20000 条 | `ready.ts` | 超出只警告 |
@@ -1240,6 +1243,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改队列 / 准入预算 / 内存估算 / 压力保护 | `server/admission.ts`、`server/queue.ts`、`server/pressure.ts`、`media/probe.ts`、`media/estimate.ts`;改动后重跑 `scripts/bench/*` 并对照 §16 |
 | 改派生图输入限制 / 质量 / 手动重试放宽规则 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_STREAM_MP`、`MEDIA_MAX_EST_MB`、`media/limits.ts`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
+| 改相册备注(折叠 / 编辑 / 长度上限) | `components/AlbumNote.tsx`(挂在 `AlbumsView.tsx` 完整头部,不要放进 `.albumbar`);上限 `server/albums.ts#ALBUM_NOTE_MAX`(`createManaged` / `updateAlbum`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
