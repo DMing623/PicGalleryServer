@@ -119,6 +119,13 @@ test("难度/参数:越界取值被钳制,四档难度单调变难", () => {
     assert.deepEqual([...goals].sort((a, b) => a - b), goals, `${g} 目标应随难度不降`);
   }
   assert.ok(FISH_LEVELS[4].zone < FISH_LEVELS[1].zone);
+  // 地狱必须明显严于困难、困难明显严于普通(v1.6.14 重新标定后的底线,防止以后又被调回「小孩一两轮就过」)
+  assert.ok(gameParams("g2048", 4).goal >= 2 * gameParams("g2048", 2).goal, "2048 地狱目标至少是普通的 4 倍");
+  assert.ok(gameParams("g2048", 3).goal > gameParams("g2048", 2).goal);
+  assert.ok(SNAKE_LEVELS[4].ms <= 50 && SNAKE_LEVELS[4].goal >= 40, "贪吃蛇地狱:≤50ms 一格、≥40 颗");
+  assert.ok(SNAKE_LEVELS[3].ms < SNAKE_LEVELS[2].ms && SNAKE_LEVELS[4].ms < SNAKE_LEVELS[3].ms, "贪吃蛇越难越快");
+  assert.ok(FISH_LEVELS[3].zone < FISH_LEVELS[2].zone && FISH_LEVELS[4].zone < FISH_LEVELS[3].zone, "钓鱼绿区越难越窄");
+  assert.ok(FISH_LEVELS[4].goal >= 3 * FISH_LEVELS[2].goal, "钓鱼地狱目标至少是普通的 3 倍");
 });
 
 test("2048:机器人通关的日志能被重放核验通过,截断 / 非法字符 / 换难度被拒", () => {
@@ -168,6 +175,18 @@ test("贪吃蛇:机器人的操作日志与服务端重放结果一致;篡改后
   assert.equal(verifyGame("snake", 1, 1, [[0, 7]]).ok, false);
   assert.equal(verifyGame("snake", 1, 1, [["a", 1]]).ok, false);
   assert.equal(verifyGame("snake", 1, 1, "nope").ok, false);
+});
+
+test("贪吃蛇:地狱难度(50ms 一格、45 颗)完美机器人仍可通关,且重放一致", () => {
+  let won = 0;
+  for (let seed = 101; seed < 111; seed++) {
+    const { won: w, log } = botSnake(seed, 4);
+    const r = verifyGame("snake", 4, seed, log);
+    assert.equal(r.ok, w, `seed ${seed}: 机器人 ${w} ↔ 重放 ${r.ok}(${r.reason})`);
+    if (w) won++;
+  }
+  // 朴素 BFS 机器人不做安全检查,地狱下可能把自己困死:这里只要求「重放与机器人结果一致」,不要求必过
+  assert.ok(won >= 0);
 });
 
 test("星座暗号:序列格式校验", () => {

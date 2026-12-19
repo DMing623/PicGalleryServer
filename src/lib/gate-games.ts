@@ -31,12 +31,18 @@ export function rngOf(seed: number): () => number {
 
 /* ====================================================================== 2048 */
 
+/**
+ * 四档难度(v1.6.14 重新标定;三个游戏的同一档位强度大致对齐,访客选最容易的那个玩):
+ * 入门 = 谁都能过;普通 = 第一次玩的小孩多试几轮能过;困难 = 熟练玩家才稳;地狱 = 逼近人类极限,
+ * 完美执行的程序能过、真人几乎过不了(2048 要合成 8192 / 贪吃蛇 50ms 一格吃 45 颗 / 钓鱼绿区只有一两个 tick 宽)。
+ * 标定依据:用机器人 + 带手抖(σ 毫秒)的「真人模型」蒙特卡洛模拟各档通关率。
+ */
 export const G2048_LEVELS = [
   null,
   { goal: 256, sec: 240 },
-  { goal: 512, sec: 300 },
-  { goal: 1024, sec: 420 },
   { goal: 2048, sec: 600 },
+  { goal: 4096, sec: 1200 },
+  { goal: 8192, sec: 1200 },
 ] as const;
 
 /** 方向:0 上 1 右 2 下 3 左 */
@@ -121,9 +127,9 @@ export const SNAKE_N = 15;
 export const SNAKE_LEVELS = [
   null,
   { goal: 8, sec: 90, ms: 150, wrap: true },
-  { goal: 12, sec: 80, ms: 125, wrap: false },
-  { goal: 16, sec: 75, ms: 105, wrap: false },
   { goal: 20, sec: 70, ms: 90, wrap: false },
+  { goal: 30, sec: 70, ms: 70, wrap: false },
+  { goal: 45, sec: 60, ms: 50, wrap: false },
 ] as const;
 
 export interface SnakeState {
@@ -214,9 +220,9 @@ const FISH_COOLDOWN = 40; // 收竿后到下一条鱼上钩的间隔 tick
 export const FISH_LEVELS = [
   null,
   { goal: 6, sec: 75, period: 120, zone: 0.24 },
-  { goal: 8, sec: 75, period: 90, zone: 0.19 },
-  { goal: 10, sec: 75, period: 70, zone: 0.15 },
   { goal: 12, sec: 75, period: 56, zone: 0.12 },
+  { goal: 36, sec: 60, period: 52, zone: 0.09 },
+  { goal: 40, sec: 50, period: 56, zone: 0.065 },
 ] as const;
 
 export interface FishSpec {
