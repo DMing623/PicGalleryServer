@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.6.12`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:`v1.6.13`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -128,7 +128,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -184,6 +184,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ permissions.ts              权限矩阵运行时:内存常驻(`__pgsPerms`)+ 读写 `pgs_settings.permissions`;`permsFor/actorCan/currentMatrix/normalizeMatrix/savePermissions/resetPermissions/loadPermissions`
    │   ├─ settings.ts                 站点设置(单 JSON,key="site")读写与校验、publicSite()、isValidTimezone()
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
+   │   ├─ album-totals.ts             按可见范围迭代汇总相册子树的媒体数和体积
+   │   ├─ async-cache.ts              可失效的单值异步缓存(合并在途请求、按完成时间计算 TTL)
    │   ├─ albums.ts                   相册树缓存、可见性、统计、创建/挂载/改/删、目录扫描、文件搬迁(1100+ 行,最大的单文件)
    │   ├─ blocklist.ts                删除黑名单:写入/列出/解除(恢复记录+重生成派生图)/彻底删除
    │   ├─ favorites.ts                收藏夹(按用户隔离):分类增删改、收藏/改归类/取消、列表计数 `listFolders`、`favIdsOf`(给列表打 `fav` 标记)、媒体/用户删除时清理;列表查询在 `media/service.ts#listFavoriteMedia`
@@ -498,9 +500,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 6.6 `albums.ts`
 - 树缓存:`loadTree()`(10 秒 TTL,写操作后调用 `invalidateAlbums()`;有 in-flight 合并,并随树一起缓存游客可见集合 `publicIds`),`descendants / breadcrumbs / effectivelyPublic`。媒体数量变化用 `invalidateMediaCaches()`(2 秒防抖),不要用 `invalidateAlbums()`。
-  - **缓存代数(v1.3.5)**:`invalidateAlbums()` 会自增 `treeGen`;`loadTree()` 在查询开始时记录代数,写回缓存前比对,不一致则丢弃结果(避免"插入前启动的旧查询"把过期树盖回缓存,导致新相册在 TTL 内查不到)。同时 in-flight 查询带代数,代数已过期的查询不再被新请求复用。
-- 可见性:`visibleIds(user)` → `{t, allowed: Set|null}`(`null`=不受限);`resolveAlbum(code,user)`(不可见抛 404);`scopeIds(t, album, recursive, allowed)`。
-- 展示:`listAlbums(user, parent?)`、`albumDetail(code,user)`、`albumStatus(code,user)`、`albumDtos`(含 5 秒统计缓存:每相册计数/体积/处理中/失败、封面)、`unsortedCount()`。`rootPath` 仅对具备 `album.mount` 的用户返回。
+  - **失效隔离**:树和统计分别使用 `async-cache.ts`。以在途 Promise 身份区分代数,失效后旧请求仍可完成,但不能覆盖缓存或清除新查询。结构变化立即失效两者,媒体防抖到期只失效统计。失败不缓存。
+- 可见性:`visibleIds(user)` → `{t, allowed: Set|null}`(`null`=不受限);`resolveAlbum(code,user)`(返回同一快照的 `{t,album,allowed}`,不可见抛 404);`scopeIds(t, album, recursive, allowed)`。
+- 展示:`listAlbums(user, parent?)`、`albumDetail(code,user)`、`albumStatus(code,user)`、`albumDtos`(含 5 秒统计缓存:每相册计数/体积/处理中/失败、封面)、`unsortedCount()`。空列表跳过统计查询,详情与直接子相册一次组装;`album-totals.ts` 在每次组装内自底向上复用子树汇总,不跨访问者共享。`rootPath` 仅对具备 `album.mount` 的用户返回。
 - 变更:`createManaged`、`mountDir`、`updateAlbum`(`cascade:true` 时可见性级联到子孙;`readonly` 可改;`parent` 调整相册层级)、`deleteAlbum({media:'move'|'delete', purge, user})`、`deleteMediaByIds(ids, purge, {user, block})`、`relocateExtFile(row, targetAlbumId)`、`managedRelDir`、`realPath`。
   - **移动相册文件夹(`updateAlbum` 的 `parent`)**:受管相册(`local`)通过 `managedRelDir` 按父链维护 `DATA_DIR/albums/...` 层级目录,移动任意相册时 `relocateManagedAlbum` 会同时把该子树中全部 `local` 受管相册在 VPS 上的源文件夹搬移到目的文件夹并同步更新子树内全部 `local` 媒体与黑名单记录的 `storage_key`(含上层为挂载/S3 相册、子孙为 `local` 受管相册的混合嵌套);挂载服务器目录(`mounted`)自身移动时不会实际移动服务器上的源文件夹,仅改变数据库 `parent_id` 层级链接与项目界面展示。
   - `deleteMediaByIds`:`purge=true` 才物理删除源文件;`block` 默认 `= !purge`,即未勾选删除源文件时把记录写入 `pgs_blocklist`(源文件保留)。「写黑名单 + 删记录」在同一事务里,物理删除在提交后执行,失败以 `{removed, failed[]}` 返回。扫描发现的"磁盘上已消失"的文件以 `block:false` 清理,不进黑名单。
@@ -1274,7 +1276,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **备注(独立项)**:详情面板里备注不再是「基本信息」表格的一行,而是单独的卡片(标题行:字数 / 「⧉ 复制」/「⤢ 浏览 / 编辑」;正文最多 4 行预览,点击或「展开全文」打开弹窗;无备注且可编辑时显示「＋ 添加备注」,无备注的只读用户 / 游客不显示该卡片;卡片标题旁有「公开」标记,说明备注对所有能看到该文件的人可见;只读时只有「浏览 / 复制」,弹窗副标题标「只读」,`saveNote` 对 `canEdit=false` 直接拒绝)。弹窗 `NoteModal` Portal 到 `document.body`(z-200,低于 `DialogProvider` 的 300),背后整屏压暗 + 高斯模糊;浏览态可复制 / 切到编辑,编辑态有字数计数(≤5000)、Ctrl/⌘+Enter 保存、Esc 取消;编辑中有未保存修改时关闭 / 取消 / 点蒙版都会先弹「放弃未保存的修改?」确认。
 - **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻切回浏览态,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
-- 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多 40 次(约 2 分钟)后停止。
+- 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多发起 40 次(无跳过时约 2 分钟)。分页或轮询未完成时跳过该轮,视图切换或卸载时取消旧列表请求,静默刷新替换在途分页;旧响应不写入收藏状态,全选任务不跨查询继续。
 - **入口页 / 分享页 / 登录页的外壳规则**:入口页(`GatePage`)、`/login`、`/v/*` 都不渲染 `Shell`;`Splash` / `Disclaimer` 只在「已通过入口」时挂载(根布局把 `blocked` 传给它们),且不出现在登录页与分享页(分享页的免责声明立即弹出)。入口页的星座背景**不得**出现任何提示(光标、文案、高亮);所有星座点击一视同仁地播放各自动画。`api()` 收到 `403 gate_required`(通行证过期 / 被撤销)会刷新一次页面以回到入口页。
 - 启动页每个标签页会话只显示一次(`sessionStorage["pgs-splash"]`),支持点击「跳过」或按 `Esc`/`Space` 立即关闭;内置模式针对可替换 `title`/`subtitle` 自动计算视觉宽度权重并做逐字 3D 快门翻转揭示、12 层纵深挤出与镜面反射;`url` 模式按扩展名选择 `<img>`/`<video>`/`<iframe sandbox="allow-scripts">`。
 

@@ -252,6 +252,20 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const boxDocTop = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
   const reqId = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
+  const viewGeneration = useRef(0);
+  const cancelView = useCallback(() => {
+    viewGeneration.current++;
+    reqId.current++;
+    listRequest.current?.abort();
+    listRequest.current = null;
+  }, []);
+  const startRequest = useCallback(() => {
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    return { id: ++reqId.current, signal: controller.signal };
+  }, []);
   const cursorRef = useRef<string | null>(null);
   const busy = useRef(false);
   const activeRef = useRef(active);
@@ -337,13 +351,13 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const fetchPage = useCallback(
     async (reset: boolean) => {
       if (busy.current && !reset) return;
-      const id = ++reqId.current;
+      const { id, signal } = startRequest();
       busy.current = true;
       setLoading(true);
       try {
-        const page = await api<Page>(`${listPath}${qs({ ...params, cursor: reset ? undefined : cursorRef.current })}`);
-        seedFavs(page.items);
+        const page = await api<Page>(`${listPath}${qs({ ...params, cursor: reset ? undefined : cursorRef.current })}`, { signal });
         if (id !== reqId.current) return;
+        seedFavs(page.items);
         setError("");
         setItems((prev) => (reset ? page.items : [...prev, ...page.items]));
         cursorRef.current = page.nextCursor;
@@ -357,15 +371,17 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         }
       }
     },
-    [params, listPath],
+    [params, listPath, startRequest],
   );
 
   /** 全选:先把剩余分页全部加载(上限 2000 项,与批量接口一致),再选中全部 */
   const selectAll = useCallback(async () => {
+    const generation = viewGeneration.current;
     const CAP = 2000;
     setBulkBusy(true);
     try {
       for (let guard = 0; guard < 60 && cursorRef.current && itemsRef.current.length < CAP; guard++) {
+        if (generation !== viewGeneration.current) return;
         if (busy.current) {
           await new Promise((r) => setTimeout(r, 120));
           continue;
@@ -373,6 +389,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         await fetchPage(false);
         await new Promise((r) => setTimeout(r, 40)); // 等 React 提交 items,itemsRef 才会更新
       }
+      if (generation !== viewGeneration.current) return;
       const all = itemsRef.current.slice(0, CAP);
       setSelected(new Set(all.map((i) => i.id)));
       if (cursorRef.current || itemsRef.current.length > CAP) void dlg.alert(`单次最多选择 ${CAP} 项,已选中前 ${CAP} 项;其余文件请分批操作。`);
@@ -509,7 +526,8 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     setItems([]);
     setCursor(null);
     void fetchPage(true);
-  }, [fetchPage, appLoading, me?.user?.id]);
+    return cancelView;
+  }, [fetchPage, appLoading, me?.user?.id, cancelView]);
 
   /**
    * 静默刷新:外部变更(上传完成、截图入库、相册操作等)后在后台重新拉取「已加载的这一段」,
@@ -518,14 +536,14 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
    */
   const silentRefresh = useCallback(async () => {
     if (appLoading) return;
-    const id = ++reqId.current; // 使在途的普通分页请求作废,避免旧数据覆盖
+    const { id, signal } = startRequest(); // 使在途的普通分页请求作废,避免旧数据覆盖
     busy.current = true;
     try {
       const want = Math.min(2000, Math.max(params.limit, itemsRef.current.length));
       const acc: MediaItem[] = [];
       let cur: string | null = null;
       for (let guard = 0; guard < 40 && acc.length < want; guard++) {
-        const page: Page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`);
+        const page: Page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`, { signal });
         if (id !== reqId.current) return;
         acc.push(...page.items);
         cur = page.nextCursor;
@@ -545,7 +563,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         setLoading(false);
       }
     }
-  }, [appLoading, params, listPath]);
+  }, [appLoading, params, listPath, startRequest]);
   const silentRef = useRef(silentRefresh);
   useEffect(() => {
     silentRef.current = silentRefresh;
@@ -679,11 +697,17 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   useEffect(() => {
     if (!pending || !active) return;
     let n = 0;
+    let polling = false;
+    const controller = new AbortController();
     const t = setInterval(async () => {
+      if (polling || busy.current) return;
       if (!activeRef.current || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
       if (++n > 40) return clearInterval(t);
+      const id = reqId.current;
+      polling = true;
       try {
-        const page = await api<Page>(`${listPath}${qs({ ...params, limit: 80 })}`);
+        const page = await api<Page>(`${listPath}${qs({ ...params, limit: 80 })}`, { signal: controller.signal });
+        if (controller.signal.aborted || id !== reqId.current) return;
         const map = new Map(page.items.map((i) => [i.id, i]));
         setItems((prev) => {
           let changed = false;
@@ -697,10 +721,15 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         });
       } catch {
         /* 忽略 */
+      } finally {
+        polling = false;
       }
     }, 3000);
-    return () => clearInterval(t);
-  }, [pending, params, active, listPath]);
+    return () => {
+      clearInterval(t);
+      controller.abort();
+    };
+  }, [pending, params, active, listPath, me?.user?.id]);
 
   /** 瀑布流分列:每张图放进当前最矮的列,所有列等宽;图片按真实宽高比显示;同时算出每张图在列内的位置(供窗口化) */
   const columns = useMemo(() => {

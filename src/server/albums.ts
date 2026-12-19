@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import { albumTotals } from "./album-totals";
+import { asyncCache } from "./async-cache";
 import { deleteFavoritesForMedia } from "./favorites";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -35,18 +37,6 @@ interface Tree {
   at: number;
 }
 
-let tree: Tree | null = null;
-let treeInflight: Promise<Tree> | null = null;
-/**
- * 缓存代数:每次 invalidateAlbums() 自增。
- * loadTree 在查询开始时记录代数,写回缓存前比对 —— 若期间发生过失效(例如并发建相册),
- * 旧查询的结果不再写回,避免"过期树覆盖新缓存"导致刚创建的相册查不到(幽灵 404)。
- */
-let treeGen = 0;
-let treeInflightGen = -1;
-let stats: Stats | null = null;
-let statsInflight: Promise<Stats> | null = null;
-
 interface Stats {
   at: number;
   counts: Map<string, AlbumCounts>;
@@ -55,9 +45,8 @@ interface Stats {
 
 /** 相册结构变化(建/改/删/挂载):立即失效 */
 export function invalidateAlbums() {
-  tree = null;
-  stats = null;
-  treeGen++; // 让所有"进行中"的树查询结果作废
+  treeCache.invalidate();
+  statsCache.invalidate();
 }
 
 /**
@@ -69,40 +58,30 @@ export function invalidateMediaCaches() {
   if (statsTimer) return;
   statsTimer = setTimeout(() => {
     statsTimer = null;
-    stats = null;
+    statsCache.invalidate();
   }, 2000);
   statsTimer.unref?.();
 }
 
 const collator = new Intl.Collator("zh");
 
-export async function loadTree(): Promise<Tree> {
-  if (tree && Date.now() - tree.at < 10_000) return tree;
-  // 惊群合并:并发请求共用同一次查询。但若这次查询开始后缓存被失效过(代数变化),
-  // 它返回的树可能缺少刚写入的相册,不能复用,必须重新查一次。
-  if (treeInflight && treeInflightGen === treeGen) return treeInflight;
-  const gen = treeGen;
-  const p = (async () => {
-    const rows = await db.select().from(albums);
-    rows.sort((a, b) => a.sortOrder - b.sortOrder || collator.compare(a.name, b.name));
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const byCode = new Map(rows.map((r) => [r.code, r]));
-    const children = new Map<string | null, AlbumRow[]>();
-    for (const r of rows) {
-      const k = r.parentId && byId.has(r.parentId) ? r.parentId : null;
-      (children.get(k) ?? children.set(k, []).get(k)!).push(r);
-    }
-    const t: Tree = { rows, byId, byCode, children, publicIds: new Set(), at: Date.now() };
-    for (const r of rows) if (effectivelyPublic(t, r)) t.publicIds.add(r.id);
-    // 只有查询期间没有发生过失效才写回缓存:否则这次结果是过期的,写回会把新相册"盖掉"
-    if (gen === treeGen) tree = t;
-    return t;
-  })().finally(() => {
-    if (treeInflight === p) treeInflight = null;
-  });
-  treeInflight = p;
-  treeInflightGen = gen;
-  return p;
+const treeCache = asyncCache<Tree>(10_000, async () => {
+  const rows = await db.select().from(albums);
+  rows.sort((a, b) => a.sortOrder - b.sortOrder || collator.compare(a.name, b.name));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const byCode = new Map(rows.map((r) => [r.code, r]));
+  const children = new Map<string | null, AlbumRow[]>();
+  for (const r of rows) {
+    const k = r.parentId && byId.has(r.parentId) ? r.parentId : null;
+    (children.get(k) ?? children.set(k, []).get(k)!).push(r);
+  }
+  const t: Tree = { rows, byId, byCode, children, publicIds: new Set(), at: Date.now() };
+  for (const r of rows) if (effectivelyPublic(t, r)) t.publicIds.add(r.id);
+  return t;
+});
+
+export function loadTree(): Promise<Tree> {
+  return treeCache.get();
 }
 
 export function effectivelyPublic(t: Tree, a: AlbumRow): boolean {
@@ -153,11 +132,11 @@ export const ALBUM_NOTE_MAX = 5000;
 const EMPTY_SET: Set<string> = new Set();
 
 /** 按代码取相册并校验可见性;不可见一律 404(不泄露存在性) */
-export async function resolveAlbum(code: string, user: AuthUser | null): Promise<{ t: Tree; album: AlbumRow }> {
+export async function resolveAlbum(code: string, user: AuthUser | null): Promise<{ t: Tree; album: AlbumRow; allowed: Set<string> | null }> {
   const { t, allowed } = await visibleIds(user);
   const album = t.byCode.get(code);
   if (!album || (allowed && !allowed.has(album.id))) throw E.notFound("相册不存在");
-  return { t, album };
+  return { t, album, allowed };
 }
 
 /** 展开 album(+后代) 的 id 列表,并与可见集合求交 */
@@ -177,42 +156,38 @@ interface AlbumCounts {
   videos: number;
 }
 
-async function loadStats(): Promise<Stats> {
-  if (stats && Date.now() - stats.at < 5000) return stats;
-  if (statsInflight) return statsInflight;
-  statsInflight = (async () => {
-    // 用 CAST(...) 而不是 pg 专有的 ::int / ::float8,让同一条 SQL 在 SQLite 上也能跑
-    const rows = await rawQuery(sql`
-      SELECT album_id,
-             CAST(count(*) AS INTEGER) AS media,
-             CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS size,
-             CAST(count(*) FILTER (WHERE status='pending') AS INTEGER) AS pending,
-             CAST(count(*) FILTER (WHERE status='failed') AS INTEGER) AS failed,
-             CAST(count(*) FILTER (WHERE kind='image') AS INTEGER) AS images,
-             CAST(count(*) FILTER (WHERE kind='video') AS INTEGER) AS videos
-      FROM pgs_media WHERE album_id IS NOT NULL AND missing_at IS NULL GROUP BY album_id`);
-    const counts = new Map<string, AlbumCounts>();
-    for (const r of rows.rows as Array<Record<string, unknown>>) {
-      counts.set(String(r.album_id), {
-        media: Number(r.media), size: Number(r.size), pending: Number(r.pending), failed: Number(r.failed),
-        images: Number(r.images), videos: Number(r.videos),
-      });
-    }
-    // 封面:每个相册取 sort_at 最新的一条(用窗口函数替代 pg 专有的 DISTINCT ON)
-    const cov = await rawQuery(sql`
-      SELECT album_id, id FROM (
-        SELECT album_id, id, row_number() OVER (PARTITION BY album_id ORDER BY sort_at DESC) AS rn
-        FROM pgs_media WHERE album_id IS NOT NULL AND status='ready' AND missing_at IS NULL
-      ) AS ranked WHERE rn = 1`);
-    const covers = new Map<string, string>();
-    for (const r of cov.rows as Array<Record<string, unknown>>) covers.set(String(r.album_id), String(r.id));
-    const v = { at: Date.now(), counts, covers };
-    stats = v;
-    return v;
-  })().finally(() => {
-    statsInflight = null;
-  });
-  return statsInflight;
+const statsCache = asyncCache<Stats>(5000, async () => {
+  // 用 CAST(...) 而不是 pg 专有的 ::int / ::float8,让同一条 SQL 在 SQLite 上也能跑
+  const rows = await rawQuery(sql`
+    SELECT album_id,
+           CAST(count(*) AS INTEGER) AS media,
+           CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS size,
+           CAST(count(*) FILTER (WHERE status='pending') AS INTEGER) AS pending,
+           CAST(count(*) FILTER (WHERE status='failed') AS INTEGER) AS failed,
+           CAST(count(*) FILTER (WHERE kind='image') AS INTEGER) AS images,
+           CAST(count(*) FILTER (WHERE kind='video') AS INTEGER) AS videos
+    FROM pgs_media WHERE album_id IS NOT NULL AND missing_at IS NULL GROUP BY album_id`);
+  const counts = new Map<string, AlbumCounts>();
+  for (const r of rows.rows as Array<Record<string, unknown>>) {
+    counts.set(String(r.album_id), {
+      media: Number(r.media), size: Number(r.size), pending: Number(r.pending), failed: Number(r.failed),
+      images: Number(r.images), videos: Number(r.videos),
+    });
+  }
+  // 封面:每个相册取 sort_at 最新的一条(用窗口函数替代 pg 专有的 DISTINCT ON)
+  const cov = await rawQuery(sql`
+    SELECT album_id, id FROM (
+      SELECT album_id, id, row_number() OVER (PARTITION BY album_id ORDER BY sort_at DESC) AS rn
+      FROM pgs_media WHERE album_id IS NOT NULL AND status='ready' AND missing_at IS NULL
+    ) AS ranked WHERE rn = 1`);
+  const covers = new Map<string, string>();
+  for (const r of cov.rows as Array<Record<string, unknown>>) covers.set(String(r.album_id), String(r.id));
+  const v = { at: Date.now(), counts, covers };
+  return v;
+});
+
+function loadStats(): Promise<Stats> {
+  return statsCache.get();
 }
 
 const ZERO: AlbumCounts = { media: 0, size: 0, pending: 0, failed: 0, images: 0, videos: 0 };
@@ -228,7 +203,9 @@ export async function albumDtos(
   user: AuthUser | null,
   allowed: Set<string> | null,
 ) {
+  if (!rows.length) return [];
   const st = await loadStats();
+  const totalFor = albumTotals(t.children, st.counts, allowed);
   const showPath = can(user, "album.mount");
   const mountRoots = mountRootMap(t);
   const coverOf = (a: AlbumRow, depth = 0): string | null => {
@@ -244,14 +221,7 @@ export async function albumDtos(
     return null;
   };
   return rows.map((a) => {
-    const ids = scopeIds(t, a, true, allowed);
-    const total = ids.reduce(
-      (acc, id) => {
-        const c = st.counts.get(id) ?? ZERO;
-        return { media: acc.media + c.media, size: acc.size + c.size };
-      },
-      { media: 0, size: 0 },
-    );
+    const total = totalFor(a.id);
     const own = st.counts.get(a.id) ?? ZERO;
     const parent = a.parentId ? t.byId.get(a.parentId) : undefined;
     return {
@@ -266,7 +236,7 @@ export async function albumDtos(
       mountSub: a.kind === "mounted" && !!ancestorMountOf(mountRoots, a.rootPath),
       visibility: a.visibility,
       readonly: a.readonly,
-      effectivePublic: effectivelyPublic(t, a),
+      effectivePublic: t.publicIds.has(a.id),
       coverId: coverOf(a),
       sortOrder: a.sortOrder,
       counts: {
@@ -285,7 +255,7 @@ export async function albumDtos(
 export async function listAlbums(user: AuthUser | null, parent?: string | null) {
   const { t, allowed } = await visibleIds(user);
   let rows = t.rows;
-  if (parent === null) rows = rows.filter((r) => !r.parentId || !t.byId.has(r.parentId));
+  if (parent === null) rows = t.children.get(null) ?? [];
   else if (typeof parent === "string") {
     const p = t.byCode.get(parent);
     if (!p || (allowed && !allowed.has(p.id))) throw E.notFound("父相册不存在");
@@ -296,11 +266,10 @@ export async function listAlbums(user: AuthUser | null, parent?: string | null) 
 }
 
 export async function albumDetail(code: string, user: AuthUser | null) {
-  const { t, album } = await resolveAlbum(code, user);
-  const { allowed } = await visibleIds(user);
-  const [dto] = await albumDtos([album], t, user, allowed);
+  const { t, album, allowed } = await resolveAlbum(code, user);
   const kids = (t.children.get(album.id) ?? []).filter((c) => !allowed || allowed.has(c.id));
-  return { ...dto, breadcrumbs: breadcrumbs(t, album), children: await albumDtos(kids, t, user, allowed) };
+  const [dto, ...children] = await albumDtos([album, ...kids], t, user, allowed);
+  return { ...dto, breadcrumbs: breadcrumbs(t, album), children };
 }
 
 /* ---------- 创建 / 修改 / 删除 ---------- */
