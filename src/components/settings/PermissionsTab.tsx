@@ -238,11 +238,11 @@ export default function PermissionsTab() {
         </section>
       ))}
 
-      <div className="glass-strong sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3">
-        <span className="text-sm">
+      <div className="set-savebar">
+        <span className="min-w-0 flex-1 truncate text-sm" role="status">
           {err ? <span className="text-red-600">{err}</span> : dirtyIds.length ? `有 ${dirtyIds.length} 项未保存的修改` : msg || "没有未保存的修改"}
         </span>
-        <span className="flex gap-2">
+        <span className="flex shrink-0 gap-2">
           <button className="btn" disabled={busy || !dirtyIds.length} onClick={() => { setDraft(saved.matrix); setErr(""); }}>放弃修改</button>
           <button className="btn btn-primary" disabled={busy || !dirtyIds.length} onClick={save}>{busy ? "保存中…" : "保存"}</button>
         </span>

@@ -418,8 +418,9 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
           )}
         </div>
       )}
+      {/* hasSubAlbums 同时看 counts.children:从相册列表点进来时 detail 先是只有 children: [] 的缓存桩,完整详情要等请求返回,否则会在这 2~3 秒里闪过「这个相册还是空的」 */}
       <Suspense fallback={null}>
-        <Gallery album={code} active={active} hasSubAlbums={detail.children.length > 0} />
+        <Gallery album={code} active={active} hasSubAlbums={detail.children.length > 0 || detail.counts.children > 0} />
       </Suspense>
     </div>
   );
