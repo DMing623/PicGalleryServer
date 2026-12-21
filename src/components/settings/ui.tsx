@@ -84,16 +84,36 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
-/** 页面底部吸附的保存条(有消息时显示在左侧) */
-export function SaveBar({ onSave, busy, msg, label = "保存设置" }: { onSave: () => void; busy?: boolean; msg?: string; label?: string }) {
+/**
+ * 页面底部吸附的保存条。
+ *  - 不传 `dirty`:旧行为(按钮常亮,有消息时显示在左侧);
+ *  - 传 `dirty`(改动处数):与「权限管理」一致——无改动时按钮置灰并显示「没有未保存的修改」,
+ *    有改动时亮起并提示「有 N 处改动未保存」;传 `onDiscard` 时多一个「放弃修改」。
+ */
+export function SaveBar({
+  onSave, busy, msg, err, label = "保存设置", dirty, onDiscard,
+}: { onSave: () => void; busy?: boolean; msg?: string; err?: string; label?: string; dirty?: number; onDiscard?: () => void }) {
+  const tracked = dirty !== undefined;
+  const none = tracked && dirty === 0;
   return (
     <div className="set-savebar">
       <span className="min-w-0 flex-1 truncate text-sm" role="status">
-        {msg || <span className="muted">修改后记得点「{label}」</span>}
+        {err ? (
+          <span className="text-red-600">{err}</span>
+        ) : tracked ? (
+          dirty! > 0 ? `有 ${dirty} 处改动未保存` : msg || <span className="muted">没有未保存的修改</span>
+        ) : (
+          msg || <span className="muted">修改后记得点「{label}」</span>
+        )}
       </span>
-      <button className="btn btn-primary" onClick={onSave} disabled={busy}>
-        {busy ? "保存中…" : label}
-      </button>
+      <span className="flex shrink-0 gap-2">
+        {onDiscard && (
+          <button className="btn" disabled={busy || none} onClick={onDiscard}>放弃修改</button>
+        )}
+        <button className="btn btn-primary" onClick={onSave} disabled={busy || none}>
+          {busy ? "保存中…" : label}
+        </button>
+      </span>
     </div>
   );
 }

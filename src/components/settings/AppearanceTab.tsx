@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { PRESETS, themeBarColors, themeCss, type ThemeSetting } from "@/lib/theme";
 import { useApp } from "../AppProvider";
@@ -30,6 +30,35 @@ function applyTheme(t: ThemeSetting) {
   document.getElementById("pgs-tc-dark")?.setAttribute("content", bar.dark);
 }
 
+/** 统一成可比较的形态(缺省字段补默认值),只含设置页能改的项 */
+function norm(x: Site): Site {
+  return {
+    siteName: x.siteName ?? "",
+    guestBrowse: !!x.guestBrowse,
+    theme: { preset: x.theme.preset, mode: x.theme.mode, accent: x.theme.accent ?? "", background: x.theme.background ?? "" },
+    splash: {
+      enabled: !!x.splash.enabled,
+      mode: x.splash.mode,
+      url: x.splash.url ?? "",
+      durationMs: Number(x.splash.durationMs),
+      title: x.splash.title ?? "",
+      subtitle: x.splash.subtitle ?? "",
+    },
+  };
+}
+
+/** 与已保存的基线逐项对比,返回有差异的项数(用于保存条「有 N 处改动未保存」) */
+function countChanges(a: Site, b: Site): number {
+  const x = norm(a);
+  const y = norm(b);
+  let n = 0;
+  if (x.siteName !== y.siteName) n++;
+  if (x.guestBrowse !== y.guestBrowse) n++;
+  for (const k of ["preset", "mode", "accent", "background"] as const) if (x.theme[k] !== y.theme[k]) n++;
+  for (const k of ["enabled", "mode", "url", "durationMs", "title", "subtitle"] as const) if (x.splash[k] !== y.splash[k]) n++;
+  return n;
+}
+
 export default function AppearanceTab({ active = true }: { active?: boolean }) {
   const { me, reload } = useApp();
   const [s, setS] = useState<Site | null>(() =>
@@ -43,7 +72,10 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
       : null,
   );
   const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // 已保存的基线:保存条据此自动检测改动(与权限管理页一致)
+  const [base, setBase] = useState<Site | null>(() => (s ? norm(s) : null));
   const saved = useRef<ThemeSetting | null>(me?.site ? { ...me.site.theme } : null);
   const file = useRef<HTMLInputElement>(null);
   const [iconKey, setIconKey] = useState(0);
@@ -58,12 +90,14 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
       };
       saved.current = init.theme;
       setS(init);
+      setBase(norm(init));
     }
   }, [me?.site, s]);
 
   useEffect(() => {
     api<Site>("/settings").then((r) => {
       setS(r);
+      setBase(norm(r));
       saved.current = r.theme;
     });
     // 卸载时恢复到已保存的主题(未保存的预览不保留)
@@ -80,6 +114,8 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
     }
   }, [active]);
 
+  const changes = useMemo(() => (s && base ? countChanges(s, base) : 0), [s, base]);
+
   if (!s) return <p className="muted text-sm">加载中…</p>;
 
   const setTheme = (patch: Partial<ThemeSetting>) => {
@@ -92,16 +128,28 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
     if (!s) return;
     setBusy(true);
     setMsg("");
+    setErr("");
     try {
       const r = await api<Site>("/settings", { method: "PUT", json: { siteName: s.siteName, theme: s.theme, splash: s.splash, guestBrowse: s.guestBrowse } });
       saved.current = r.theme;
+      setBase(norm(r));
       await reload();
       setMsg("✓ 已保存");
     } catch (e) {
-      setMsg((e as Error).message);
+      setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  /** 放弃未保存的修改:回到已保存的基线,并恢复主题预览 */
+  function discard() {
+    if (!base) return;
+    const b: Site = { ...base, theme: { ...base.theme }, splash: { ...base.splash } };
+    setS(b);
+    applyTheme(b.theme);
+    setMsg("");
+    setErr("");
   }
 
   async function uploadIcon(f: File) {
@@ -229,7 +277,7 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
         </div>
       </SetCard>
 
-      <SaveBar onSave={save} busy={busy} msg={msg} />
+      <SaveBar onSave={save} busy={busy} msg={msg} err={err} dirty={changes} onDiscard={discard} />
     </div>
   );
 }
