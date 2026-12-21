@@ -38,6 +38,7 @@ route("GET", "/favorites/media", "user", async (ctx) =>
     kind: ctx.q.get("kind"),
     q: ctx.q.get("q"),
     order: ctx.q.get("order") === "asc" ? "asc" : "desc",
+    sort: ctx.q.get("sort") === "size" ? "size" : "time",
     cursor: ctx.q.get("cursor"),
     limit: intParam(ctx.q.get("limit"), 60, 1, 200),
   }),

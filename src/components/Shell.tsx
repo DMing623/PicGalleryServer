@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
 import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } from "./AppProvider";
+import { KindMenu, SortMenu, type SortState } from "./DockMenus";
 import { FavPickerHost } from "./Favorites";
 import GalleryHome from "./GalleryHome";
 import NoticeBell from "./NoticeBell";
@@ -15,6 +16,7 @@ import { useInstall } from "./Pwa";
 import ScopeChip from "./ScopeChip";
 import SettingsView from "./settings/SettingsView";
 import TaskCenter from "./TaskCenter";
+import UploadBall from "./UploadBall";
 import UploadDialog from "./UploadDialog";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
@@ -27,6 +29,7 @@ const SearchForm = memo(function SearchForm({
   scope,
   kind,
   order,
+  sort,
   urlQuery,
   homeHref,
 }: {
@@ -34,6 +37,7 @@ const SearchForm = memo(function SearchForm({
   scope: string | null;
   kind: string;
   order: "asc" | "desc";
+  sort: "time" | "size";
   urlQuery: string;
 }) {
   const [text, setText] = useState(urlQuery);
@@ -48,6 +52,7 @@ const SearchForm = memo(function SearchForm({
     const p = new URLSearchParams();
     if (text.trim()) p.set("q", text.trim());
     if (kind) p.set("kind", kind);
+    if (sort === "size") p.set("sort", "size");
     if (order === "asc") p.set("order", "asc");
     const s = p.toString();
     navigateApp(s ? `${base}?${s}` : base);
@@ -113,7 +118,7 @@ const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : use
 /**
  * 应用外壳:
  *  - 顶部:仅一条搜索栏(相册页内自动限定为当前相册)
- *  - 底部:紧凑的毛玻璃工具栏(导航 / 筛选 / 上传 / 账户),开发模式下紧靠左下角 Next 悬浮球
+ *  - 底部:紧凑的毛玻璃工具栏(导航 / 类型筛选 / 排序 / 账户);上传是右下角常驻的「+」悬浮球,开发模式下紧靠左下角 Next 悬浮球
  *  - 主体:图库 / 相册 / 设置三大主视图常驻保活(Keep-Alive),点击底栏零网络等待、同帧切换
  */
 export default function Shell({ children }: { children: ReactNode }) {
@@ -179,14 +184,19 @@ export default function Shell({ children }: { children: ReactNode }) {
   const urlQuery = sp.get("q") ?? "";
   const kind = sp.get("kind") ?? "";
   const order: "asc" | "desc" = sp.get("order") === "asc" ? "asc" : "desc";
+  const sort: "time" | "size" = sp.get("sort") === "size" ? "size" : "time";
 
-  function setParam(k: string, v: string) {
+  /** 一次改多个 URL 参数(空串 = 删除);类型筛选与排序是 AND 关系,各自独立写入 URL */
+  function setParams(patch: Record<string, string>) {
     const p = new URLSearchParams(search);
-    if (v) p.set(k, v);
-    else p.delete(k);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) p.set(k, v);
+      else p.delete(k);
+    }
     const s = p.toString();
     replaceAppUrl(s ? `${pathname}?${s}` : pathname);
   }
+  const pickSort = (v: SortState) => setParams({ sort: v.sort === "size" ? "size" : "", order: v.order === "asc" ? "asc" : "" });
 
   async function logout() {
     await api("/auth/logout", { method: "POST" });
@@ -200,7 +210,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     e.preventDefault();
     setPressingHref(null);
     if (pathname === href) {
-      if (href === "/" && (urlQuery || kind || order !== "desc")) {
+      if (href === "/" && (urlQuery || kind || order !== "desc" || sort !== "time")) {
         navigateApp("/");
       } else if (window.scrollY > 0) {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -216,8 +226,6 @@ export default function Shell({ children }: { children: ReactNode }) {
     ...(canSettings ? [{ href: "/settings", label: "设置", icon: "⚙" }] : []),
   ];
   const visualPath = pressingHref ?? pathname;
-  const kinds = [["", "全部"], ["image", "图片"], ["video", "视频"]];
-  const nextKind = kinds[(kinds.findIndex((k) => k[0] === kind) + 1) % kinds.length];
 
   const showHome = isHome || mounted.home;
   const showAlbums = isAlbumsRoot || mounted.albums;
@@ -229,7 +237,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={me?.site.iconUrl ?? "/api/v1/branding/icon"} alt="" className="h-6 w-6 shrink-0 rounded-md" />
         <NoticeBell />
-        <SearchForm scope={scope} kind={kind} order={order} urlQuery={urlQuery} homeHref={isAlbumsRoot ? "/albums" : "/"} />
+        <SearchForm scope={scope} kind={kind} order={order} sort={sort} urlQuery={urlQuery} homeHref={isAlbumsRoot ? "/albums" : "/"} />
       </div>
 
       <main className="pb-[calc(env(safe-area-inset-bottom,0px)+72px)] pt-[calc(env(safe-area-inset-top,0px)+1mm+36px+1mm)]" style={{ paddingInline: 0 }}>
@@ -281,18 +289,11 @@ export default function Shell({ children }: { children: ReactNode }) {
         {isGallery && (
           <>
             <span className="dsep" />
-            <button className="dbtn" onClick={() => setParam("kind", nextKind[0])} title="切换:全部 / 图片 / 视频">
-              {kinds.find((k) => k[0] === kind)?.[1]}
-            </button>
-            <button className="dbtn" onClick={() => setParam("order", order === "desc" ? "asc" : "")} title="排序">
-              {order === "desc" ? "↓新" : "↑旧"}
-            </button>
+            <KindMenu kind={kind} onPick={(v) => setParams({ kind: v })} />
+            <SortMenu value={{ sort, order }} onPick={pickSort} />
           </>
         )}
         <span className="flex-1" />
-        {can("upload") && (
-          <button className="dbtn on" onClick={() => setUpload(true)} aria-label="上传">⬆ 上传</button>
-        )}
         {install.can && <button className="dbtn" onClick={() => void install.install()}>⤓ 安装</button>}
         {me?.user ? (
           <>
@@ -305,6 +306,9 @@ export default function Shell({ children }: { children: ReactNode }) {
       </nav>
 
       {(scope || isHome) && <ScrollTopButton key={scope ?? "home"} />}
+
+      {/* 上传:右下角常驻「+」悬浮球(设置页的吸附保存条在同一位置,故该页不显示) */}
+      {can("upload") && !isSettings && <UploadBall onClick={() => setUpload(true)} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
 

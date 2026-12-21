@@ -583,10 +583,13 @@ async function main() {
   const gifId = await upload2(admin, pub.code, animGifBuf, "anim.gif", "image/gif");
   await waitReady(admin, gifId);
   const gifHd = await fetchHd(gifId);
-  ok(gifHd.status === 200, "多帧 GIF 高清预览安全降级返回 200", String(gifHd.status));
+  ok(gifHd.status === 200, "多帧 GIF 高清预览返回 200", String(gifHd.status));
   if (gifHd.status === 200) {
-    ok(gifHd.res.headers.get("x-pgs-animated") === "degraded", "降级响应头显式标记 x-pgs-animated: degraded", gifHd.res.headers.get("x-pgs-animated"));
-    ok(!!gifHd.res.headers.get("x-pgs-degraded-reason"), `降级原因头存在 (${gifHd.res.headers.get("x-pgs-degraded-reason")})`);
+    // 多帧 GIF 自 v1.6.x 起与动态 WebP 一样输出多帧动图(未超帧数 / 像素上限时不降级)
+    ok(gifHd.res.headers.get("x-pgs-animated") === "1", "多帧 GIF 响应头 x-pgs-animated: 1(保留动画,未降级)", gifHd.res.headers.get("x-pgs-animated"));
+    ok(!gifHd.res.headers.get("x-pgs-degraded-reason"), "多帧 GIF 无降级原因头");
+    const gifMeta = await sharp(Buffer.from(await gifHd.res.arrayBuffer())).metadata();
+    ok((gifMeta.pages ?? 1) === 2, `多帧 GIF 输出为多帧动态 WebP (pages=${gifMeta.pages ?? 1})`);
   }
 
   // 9.5 尾部帧被截断但首帧完整的动态 WebP:抢救首帧并安全降级为带水印静态高清图

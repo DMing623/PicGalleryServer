@@ -153,8 +153,26 @@ export interface OpenShare {
   row: ShareRow;
   tree: Awaited<ReturnType<typeof loadTree>>;
   root: AlbumRow | null;
-  /** 相册分享的范围:根相册及全部子孙相册 id */
+  /** 相册分享的范围:根相册及其「公开」的子孙相册 id(私密相册及其整棵子树不在范围内) */
   ids: Set<string>;
+}
+
+/**
+ * 相册分享的可见范围:从根相册出发向下遍历,只进入 visibility=public 的子相册;
+ * 私密子相册连同它的整棵子树都不分享给游客(根相册是创建者明确选择的分享目标,本身不受此限)。
+ */
+export function sharedAlbumIds(tree: Awaited<ReturnType<typeof loadTree>>, rootId: string): Set<string> {
+  const out = new Set<string>([rootId]);
+  const stack = [rootId];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    for (const c of tree.children.get(cur) ?? []) {
+      if (c.visibility !== "public" || out.has(c.id)) continue;
+      out.add(c.id);
+      stack.push(c.id);
+    }
+  }
+  return out;
 }
 
 /** 解析令牌;无效 / 已过期 / 目标已不存在 → null(调用方统一返回 404) */
@@ -166,7 +184,7 @@ export async function openShare(token: string): Promise<OpenShare | null> {
   if (row.kind === "album") {
     const root = row.albumId ? tree.byId.get(row.albumId) : undefined;
     if (!root) return null;
-    return { row, tree, root, ids: new Set(descendants(tree, root.id)) };
+    return { row, tree, root, ids: sharedAlbumIds(tree, root.id) };
   }
   return { row, tree, root: null, ids: new Set() };
 }
@@ -226,9 +244,20 @@ export async function shareInfo(s: OpenShare, code: string | null) {
     return { ...base, title: r.filename, item: shareMediaDetail(token, r) };
   }
   const cur = currentAlbum(s, code);
-  const kids = (s.tree.children.get(cur.id) ?? []).filter((c) => s.ids.has(c.id));
-  const [self] = await albumDtos([cur], s.tree, null, null);
-  const kidDtos = await albumDtos(kids, s.tree, null, null);
+  const allKids = s.tree.children.get(cur.id) ?? [];
+  const kids = allKids.filter((c) => s.ids.has(c.id));
+  // 统计与封面一律只按「分享范围」(s.ids)计算,隐藏相册里的文件数 / 封面不会泄露给游客
+  const [self] = await albumDtos([cur], s.tree, null, s.ids);
+  const kidDtos = await albumDtos(kids, s.tree, null, s.ids);
+  // 当前相册以下被排除(私密)的相册总数,含隐藏相册自身的全部子孙
+  let hiddenTotal = 0;
+  const walk = [cur.id];
+  while (walk.length) {
+    for (const c of s.tree.children.get(walk.pop()!) ?? []) {
+      if (s.ids.has(c.id)) walk.push(c.id);
+      else hiddenTotal += descendants(s.tree, c.id).length;
+    }
+  }
   const crumbs = breadcrumbs(s.tree, cur);
   const from = crumbs.findIndex((c) => c.code === s.root!.code);
   return {
@@ -240,8 +269,12 @@ export async function shareInfo(s: OpenShare, code: string | null) {
       description: cur.description,
       isRoot: cur.id === s.root!.id,
       mediaCount: self.counts.media,
-      /** 当前相册的直接子相册数——只算「公开」的(effectivePublic),私密子相册不计入名称旁的提示 */
-      publicChildCount: kids.filter((c) => s.tree.publicIds.has(c.id)).length,
+      /** 当前相册的直接子相册总数(含隐藏的),名称旁提示「N 个文件,M 个子相册(其中 K 个隐藏相册未分享)」 */
+      childCount: allKids.length,
+      /** 其中被隐藏(私密、不分享给游客)的直接子相册数;只给数量,不给名称 / code / 内容 */
+      hiddenChildCount: allKids.length - kids.length,
+      /** 当前相册以下全部被隐藏的相册数(含更深层) */
+      hiddenTotal,
       crumbs: crumbs.slice(Math.max(0, from)),
       children: kidDtos.map((k) => ({
         code: k.code, name: k.name, description: k.description, mediaTotal: k.counts.mediaTotal,

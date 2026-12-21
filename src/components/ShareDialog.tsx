@@ -197,7 +197,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
   return (
     <Sheet title={<span className="flex items-center gap-2"><ShareIcon /> 分享{kind === "album" ? "相册" : "文件"}</span>} onClose={onClose} z={320} wide>
       <p className="muted text-xs leading-relaxed">
-        「{title}」将生成一个随机链接。持链接者<b>免登录</b>即可只读浏览{kind === "album" ? "该相册及其子相册(不含原文件)" : "该文件的高清预览"}
+        「{title}」将生成一个随机链接。持链接者<b>免登录</b>即可只读浏览{kind === "album" ? "该相册及其公开的子相册(不含原文件;私密子相册不会分享,只在分享页显示隐藏数量)" : "该文件的高清预览"}
         ,无法通过删减网址回到上级相册或公开图库;到期自动失效,随时可撤销。
       </p>
 
