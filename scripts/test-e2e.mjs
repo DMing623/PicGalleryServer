@@ -2134,7 +2134,7 @@ async function sGate() {
   r = await guest.get("/gate/info");
   ok(r.data?.level === 4 && r.data.games.length === 2 && r.data.passHours === 2, "info 反映难度 / 小游戏 / 时长", JSON.stringify(r.data));
   const g2048 = r.data.games.find((g) => g.id === "g2048");
-  ok(g2048 && g2048.goal === 2048 && g2048.sec > 0, "难度 4 的 2048 目标为 2048");
+  ok(g2048 && g2048.goal === 8192 && g2048.sec > 0, "难度 4(地狱)的 2048 目标为 8192", JSON.stringify(g2048));
 
   // ---- 关闭门禁 = 旧行为 ----
   r = await admin.put("/settings", { gate: GATE_DEFAULTS });
