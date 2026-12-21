@@ -48,6 +48,20 @@ function dec(c: string): [string, string] {
   throw E.badRequest("cursor 无效");
 }
 
+/** 按文件大小排序的游标:[大小(字节), id](与按时间的 [ISO, id] 游标互不通用,切换排序方式时前端会重置游标) */
+const encSize = (size: number, id: string) => Buffer.from(JSON.stringify([Number(size), id])).toString("base64url");
+function decSize(c: string): [number, string] {
+  try {
+    const v = JSON.parse(Buffer.from(c, "base64url").toString("utf8"));
+    if (Array.isArray(v) && typeof v[0] === "number" && Number.isFinite(v[0]) && v[0] >= 0 && typeof v[1] === "string" && !v[1].includes("\u0000") && v[1].length <= 64) {
+      return [Math.floor(v[0]), v[1]];
+    }
+  } catch {
+    /* fallthrough */
+  }
+  throw E.badRequest("cursor 无效");
+}
+
 /** 只接受 1900~2999 年内的合法时间,其余(含超范围年份)视为未提供,避免数据库抛 22008 */
 function safeIso(v: string | null | undefined): string | null {
   if (!v) return null;
@@ -78,6 +92,8 @@ export interface ListOptions {
    * 图库「上传时间」视图使用;from/to 也按它过滤)
    */
   by?: "sort" | "upload";
+  /** 排序依据:`time`(默认,见 by)或 `size`(文件大小;order=desc 从大到小,asc 从小到大) */
+  sort?: "time" | "size";
 }
 
 /** 列表与搜索共用的过滤条件(类型、软删除、失败记录、搜索词) */
@@ -137,16 +153,23 @@ export async function listMedia(o: ListOptions) {
   pushCommonFilters(conds, o);
 
   const asc_ = o.order === "asc";
+  const bySize = o.sort === "size";
   if (o.cursor) {
-    const [ts, id] = dec(o.cursor);
-    conds.push(asc_ ? sql`(${tcol}, ${media.id}) > (${ts}, ${id})` : sql`(${tcol}, ${media.id}) < (${ts}, ${id})`);
+    if (bySize) {
+      const [sz, id] = decSize(o.cursor);
+      conds.push(asc_ ? sql`(${media.size}, ${media.id}) > (${sz}, ${id})` : sql`(${media.size}, ${media.id}) < (${sz}, ${id})`);
+    } else {
+      const [ts, id] = dec(o.cursor);
+      conds.push(asc_ ? sql`(${tcol}, ${media.id}) > (${ts}, ${id})` : sql`(${tcol}, ${media.id}) < (${ts}, ${id})`);
+    }
   }
   const limit = Math.min(200, Math.max(1, o.limit ?? 60));
+  const ocol = bySize ? media.size : tcol;
   const rows = await db
     .select(listCols)
     .from(media)
     .where(and(...conds))
-    .orderBy(asc_ ? asc(tcol) : desc(tcol), asc_ ? asc(media.id) : desc(media.id))
+    .orderBy(asc_ ? asc(ocol) : desc(ocol), asc_ ? asc(media.id) : desc(media.id))
     .limit(limit + 1);
   const more = rows.length > limit;
   const page = more ? rows.slice(0, limit) : rows;
@@ -154,7 +177,7 @@ export async function listMedia(o: ListOptions) {
   const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
   return {
     items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false)),
-    nextCursor: more && last ? enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id) : null,
+    nextCursor: more && last ? (bySize ? encSize(last.size, last.id) : enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id)) : null,
   };
 }
 
@@ -165,6 +188,8 @@ export interface FavListOptions {
   kind?: string | null;
   q?: string | null;
   order?: "asc" | "desc";
+  /** `time`(默认,收藏时间)或 `size`(文件大小) */
+  sort?: "time" | "size";
   cursor?: string | null;
   limit?: number;
 }
@@ -191,9 +216,15 @@ export async function listFavoriteMedia(o: FavListOptions) {
     .as("fav");
 
   const asc_ = o.order === "asc";
+  const bySize = o.sort === "size";
   if (o.cursor) {
-    const [ts, id] = dec(o.cursor);
-    conds.push(asc_ ? sql`(${fav.favAt}, ${media.id}) > (${ts}, ${id})` : sql`(${fav.favAt}, ${media.id}) < (${ts}, ${id})`);
+    if (bySize) {
+      const [sz, id] = decSize(o.cursor);
+      conds.push(asc_ ? sql`(${media.size}, ${media.id}) > (${sz}, ${id})` : sql`(${media.size}, ${media.id}) < (${sz}, ${id})`);
+    } else {
+      const [ts, id] = dec(o.cursor);
+      conds.push(asc_ ? sql`(${fav.favAt}, ${media.id}) > (${ts}, ${id})` : sql`(${fav.favAt}, ${media.id}) < (${ts}, ${id})`);
+    }
   }
   const limit = Math.min(200, Math.max(1, o.limit ?? 60));
   const rows = await db
@@ -201,14 +232,14 @@ export async function listFavoriteMedia(o: FavListOptions) {
     .from(fav)
     .innerJoin(media, eq(media.id, fav.mediaId))
     .where(and(...conds))
-    .orderBy(asc_ ? asc(fav.favAt) : desc(fav.favAt), asc_ ? asc(media.id) : desc(media.id))
+    .orderBy(...(bySize ? [asc_ ? asc(media.size) : desc(media.size)] : [asc_ ? asc(fav.favAt) : desc(fav.favAt)]), asc_ ? asc(media.id) : desc(media.id))
     .limit(limit + 1);
   const more = rows.length > limit;
   const page = more ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   return {
     items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, true)),
-    nextCursor: more && last ? enc(new Date(last.favAt as unknown as string), last.id) : null,
+    nextCursor: more && last ? (bySize ? encSize(last.size, last.id) : enc(new Date(last.favAt as unknown as string), last.id)) : null,
   };
 }
 

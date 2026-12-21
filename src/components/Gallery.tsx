@@ -237,6 +237,8 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const plainEmpty = !q && source?.mode !== "fav" && !(source?.mode === "upload" && (source.from || source.to));
   const kind = sp.get("kind") ?? "";
   const order: "asc" | "desc" = sp.get("order") === "asc" ? "asc" : "desc";
+  /** 排序依据:time(默认)或 size(文件大小);与 kind 筛选是 AND 关系 */
+  const sortBy: "time" | "size" = sp.get("sort") === "size" ? "size" : "time";
   const { loading: appLoading, me, can } = useApp();
   const dlg = useDialog();
   const [items, setItems] = useState<MediaItem[]>([]);
@@ -280,11 +282,12 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const srcKey = source ? JSON.stringify(source) : "";
   const params = useMemo(() => {
     const src = srcKey ? (JSON.parse(srcKey) as GallerySource) : undefined;
-    if (src?.mode === "fav") return { folder: src.folder, q, kind, order, limit: 80 };
-    if (src?.mode === "album") return { album: src.code, recursive: src.recursive ? 1 : 0, q, kind, order, limit: 80 };
-    if (src?.mode === "upload") return { by: "upload", from: src.from, to: src.to, q, kind, order, limit: 80 };
-    return { album, q, kind, order, limit: 80 };
-  }, [album, q, kind, order, srcKey]);
+    const sort = sortBy === "size" ? "size" : undefined;
+    if (src?.mode === "fav") return { folder: src.folder, q, kind, order, sort, limit: 80 };
+    if (src?.mode === "album") return { album: src.code, recursive: src.recursive ? 1 : 0, q, kind, order, sort, limit: 80 };
+    if (src?.mode === "upload") return { by: "upload", from: src.from, to: src.to, q, kind, order, sort, limit: 80 };
+    return { album, q, kind, order, sort, limit: 80 };
+  }, [album, q, kind, order, sortBy, srcKey]);
 
   /* ---------- 多选 / 移动 / 删除(仅具体相册内;移动需 media.edit,删除需 media.delete) ---------- */
   const canMove = can("media.edit");

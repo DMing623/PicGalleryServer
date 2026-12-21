@@ -123,13 +123,13 @@ select.field { appearance: auto; }
 .dsep { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 18%, transparent); flex: none; }
 /* 页面级常驻工具条(相册页的新建/显示方式、设置页的标签按钮):吸附在顶部搜索栏正下方,
    top 与 <main> 的 padding-top 相同,首屏位置不跳动、滚动时不遮盖搜索栏 */
-.scrolltop { position: fixed; z-index: 39; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 19px; color: var(--fg); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; opacity: 0; transform: translateY(10px) scale(.9); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
+.scrolltop { position: fixed; z-index: 39; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px + var(--up, 0px)); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 19px; color: var(--fg); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; opacity: 0; transform: translateY(10px) scale(.9); pointer-events: none; transition: opacity .18s ease, transform .18s ease; }
 .scrolltop.show { opacity: 1; transform: none; pointer-events: auto; }
 .scrolltop:active { transform: scale(.92); }
 /* 相册详情右下角常驻「小黑球」:多选 / 移动。与回到顶部按钮同列,球本身常驻,功能球点击后向上「分裂」展开 */
-html[data-pgs-ball] .scrolltop { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px + 38px + 10px); }
+html[data-pgs-ball] .scrolltop { bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px + var(--up, 0px) + 38px + 10px); }
 html[data-pgs-selecting] .scrolltop { opacity: 0; pointer-events: none; }
-.selball { position: fixed; z-index: 41; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; }
+.selball { position: fixed; z-index: 41; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px + var(--up, 0px)); width: 38px; height: 38px; }
 .selball-btn { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: #111; color: #fff; border: 1px solid rgba(255,255,255,.22); box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .12s ease, background .12s ease, opacity .15s ease; }
 .selball-btn:hover { background: #000; }
 .selball-btn:active { transform: scale(.9); }
@@ -166,6 +166,24 @@ html[data-pgs-selecting] .scrolltop { opacity: 0; pointer-events: none; }
 .cal-day.pad { visibility: hidden; pointer-events: none; }
 
 .mtile.checked { outline: 3px solid var(--accent); outline-offset: -3px; }
+/* 右下角「+」上传悬浮球:球列最底层(紧贴底部工具栏),存在时其余球整体上移一格 */
+html[data-pgs-upball] { --up: 48px; }
+.upball { position: fixed; z-index: 41; right: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-fg); border: 1px solid rgba(255,255,255,.28); box-shadow: 0 3px 12px rgba(0,0,0,.4); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .12s ease-out, filter .12s; }
+.upball:hover { filter: brightness(1.08); }
+.upball:active { transform: scale(.9); }
+/* 底部工具栏的筛选 / 排序弹出小菜单(类任务栏图标上方弹出的小选择框;二级菜单像右键菜单向右飞出) */
+.dockpop-mask { position: fixed; inset: 0; z-index: 70; background: transparent; }
+.dockpop { position: fixed; z-index: 71; animation: dockpop-in .14s ease-out; transform-origin: 50% 100%; }
+.dockpop-col { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 5px; border-radius: 14px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); box-shadow: 0 12px 30px -10px rgba(0,0,0,.45); backdrop-filter: blur(16px) saturate(1.4); -webkit-backdrop-filter: blur(16px) saturate(1.4); }
+.dockpop-sub { position: absolute; animation: dockpop-sub-in .14s ease-out; }
+.dockpop-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border-radius: 9px; font-size: 13px; color: var(--fg); cursor: pointer; white-space: nowrap; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.dockpop-item:hover { background: color-mix(in srgb, var(--fg) 9%, transparent); }
+.dockpop-item.cur { background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.dockpop-check { color: var(--accent); flex: none; }
+.dockpop-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+@keyframes dockpop-in { from { opacity: 0; transform: translateY(6px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes dockpop-sub-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dockpop, .dockpop-sub { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .selball-item, .selball-btn, .mtile .selmark { transition: none; } }
 .subbar { position: sticky; z-index: 30; top: calc(env(safe-area-inset-top, 0px) + 2mm + 36px); display: flex; align-items: center; gap: 6px; min-height: 40px; margin-bottom: 10px; padding: 5px 8px; border-radius: 14px; }
 /* 相册详情:滚出视野后常驻在搜索栏下方的精简相册条(仅路径 + 标题行,无操作按钮) */

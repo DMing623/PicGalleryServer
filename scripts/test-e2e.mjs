@@ -2288,6 +2288,28 @@ async function sShare() {
   r = await admin.del(`/albums/${hid.code}?media=delete`);
   ok(r.status === 200, "清理私密子相册测试数据", String(r.status));
 
+  // ---- 按文件大小排序(sort=size;order 决定大→小 / 小→大;游标分页不重不漏;可与 kind 叠加) ----
+  for (const ord of ["desc", "asc"]) {
+    const all = await admin.get(`/media?sort=size&order=${ord}&limit=200`);
+    const sizes = (all.data?.items || []).map((i) => i.size);
+    const sorted = [...sizes].sort((a, b) => (ord === "desc" ? b - a : a - b));
+    ok(all.status === 200 && sizes.length >= 3 && JSON.stringify(sizes) === JSON.stringify(sorted), `sort=size&order=${ord} 按文件大小${ord === "desc" ? "从大到小" : "从小到大"}`, JSON.stringify(sizes.slice(0, 8)));
+    const seen = [];
+    let cur = null;
+    for (let i = 0; i < 400; i++) {
+      const pg = await admin.get(`/media?sort=size&order=${ord}&limit=3${cur ? `&cursor=${encodeURIComponent(cur)}` : ""}`);
+      if (pg.status !== 200) break;
+      seen.push(...pg.data.items.map((x) => x.id));
+      cur = pg.data.nextCursor;
+      if (!cur) break;
+    }
+    ok(seen.length === new Set(seen).size && seen.length >= all.data.items.length, `sort=size 游标分页不重复不遗漏(${ord})`, `${seen.length}/${all.data.items.length}`);
+  }
+  r = await admin.get("/media?sort=size&order=desc&kind=image&limit=200");
+  ok(r.status === 200 && r.data.items.every((i) => i.kind === "image"), "sort=size 可与 kind 筛选叠加(AND)");
+  r = await admin.get("/media?sort=size&cursor=not-a-cursor");
+  eq(r.status, 400, "sort=size 非法游标 → 400");
+
   // ---- 无效 / 篡改令牌 ----
   for (const bad of ["x", "short-token", "A".repeat(32), T.slice(0, -2) + "zz", T.toUpperCase() === T ? T.toLowerCase() : T.toUpperCase(), encodeURIComponent("../albums")]) {
     r = await guest.get(`/share/${bad}`);
