@@ -240,6 +240,8 @@ export async function shareInfo(s: OpenShare, code: string | null) {
       description: cur.description,
       isRoot: cur.id === s.root!.id,
       mediaCount: self.counts.media,
+      /** 当前相册的直接子相册数——只算「公开」的(effectivePublic),私密子相册不计入名称旁的提示 */
+      publicChildCount: kids.filter((c) => s.tree.publicIds.has(c.id)).length,
       crumbs: crumbs.slice(Math.max(0, from)),
       children: kidDtos.map((k) => ({
         code: k.code, name: k.name, description: k.description, mediaTotal: k.counts.mediaTotal,

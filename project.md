@@ -308,7 +308,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
        ├─ Markdown.tsx                dangerouslySetInnerHTML 承载 lib/markdown.ts 的输出
        ├─ ShareDialog.tsx             在线分享弹窗(相册页头 / 查看器顶栏的分享图标):时长预设 + 自定义(必须设有效期)、生成随机链接、复制、续期、撤销、已有链接列表
-       ├─ ShareView.tsx               在线分享只读页:相册瀑布流 + 子相册导航(`?a=` 仅在分享范围内,面包屑无上级)、HD 预览缩放、视频播放、到期倒计时;没有任何指向主页 / 相册 / 登录的链接
+       ├─ ShareView.tsx               在线分享只读页(相册名旁提示「N 个文件,M 个子相册」,子相册只算公开的):相册瀑布流 + 子相册导航(`?a=` 仅在分享范围内,面包屑无上级)、HD 预览缩放、视频播放、到期倒计时;没有任何指向主页 / 相册 / 登录的链接
        ├─ gate/GatePage.tsx           入口页(游客无通行证时的主域名):星座场景 + 小游戏卡片 + 「我有许可」→ /login
        ├─ gate/GateGames.tsx          三个小游戏的前端实现(2048 / 贪吃蛇 / 钓鱼),记录操作日志,通关后 POST /gate/solve
        ├─ gate/ZodiacScene.tsx        黄道十二宫背景:每个星座各有点击动画;**静默**记录点击历史并交给 /gate/sigil,界面上没有任何提示
@@ -1042,7 +1042,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/share/:token` | public | `a`(子相册 code)、`count=1` | 相册:当前相册 + 子相册 + 面包屑(仅分享范围内);文件:详情 `item` |
+| GET `/share/:token` | public | `a`(子相册 code)、`count=1` | 相册:当前相册 + 子相册 + 面包屑(仅分享范围内);`album.mediaCount`=当前相册自身文件数,`album.publicChildCount`=直接子相册里「公开」(`effectivePublic`)的个数(私密子相册不计入名称旁「N 个文件,M 个子相册」提示);文件:详情 `item` |
 | GET `/share/:token/media` | public | `a`、`offset`、`limit` | 相册分享的文件列表(当前相册自身);文件分享 404 |
 | GET `/share/:token/m/:id` | public | — | 文件详情(无 EXIF / 备注 / 路径),范围外 404 |
 | GET `/share/:token/m/:id/thumb` | public | — | 缩略图 |
