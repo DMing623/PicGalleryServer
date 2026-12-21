@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import pkg from "../../package.json";
 import { ensureWritableFontCache as ensureFontCache, readCgroup } from "./cgroup";
 import { resolveSessionSecret } from "./secret";
 
 /** 环境变量统一解析入口。其它模块只允许从这里读取配置。 */
 
-/** 应用版本号:以 package.json 为唯一来源 */
-const pkgVersion: string = (pkg as { version?: string }).version ?? "0.0.0";
+/** 应用版本号:以仓库根目录的 VERSION 文件为唯一来源(package.json / compose / 文档都不再写死版本号) */
+function readVersion(): string {
+  for (const dir of [process.cwd(), path.resolve(process.cwd(), "..")]) {
+    try {
+      const v = fs.readFileSync(path.join(dir, "VERSION"), "utf8").trim();
+      if (/^\d+\.\d+\.\d+/.test(v)) return v;
+    } catch {
+      /* 试下一个位置 */
+    }
+  }
+  return "0.0.0";
+}
+const appVersion = readVersion();
 
 function int(name: string, def: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -119,8 +130,8 @@ const defaultTimezone = process.env.TZ?.trim() || process.env.PGS_TIMEZONE?.trim
 
 export const config = {
   appName: "PicGalleryServer",
-  // 版本号以 package.json 为唯一来源,避免"发了新版但 health 仍报旧版本"
-  version: pkgVersion,
+  // 版本号以根目录 VERSION 文件为唯一来源,避免"发了新版但 health 仍报旧版本"
+  version: appVersion,
   adminUser: process.env.ADMIN_USER?.trim() || "admin",
   adminPassword,
   /** 会话/令牌签名密钥来源:env | file | generated | derived(见 secret.ts) */

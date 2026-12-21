@@ -9,7 +9,7 @@
  *        反向:compose 里映射了但代码已不再读取 → 报「陈旧映射」
  *   ② 代码读取的每个环境变量 ↔ .env.example 有说明(NAME= 或 # NAME=)
  *   ③ compose 里不得再硬编码 `${PGS_XXX:-数字}` 形式的默认值(会盖掉 config.ts 的 CPU 自适应默认)
- *   ④ package.json 版本 ↔ compose 的 PGS_TAG 默认值 ↔ .env.example 的 PGS_TAG
+ *   ④ 版本号唯一来源 = 根目录 VERSION 文件:package.json / lock 不得写死 version,compose 镜像恒为 :latest,.env.example 不得出现 PGS_TAG
  *   ⑤ src/db/schema.ts 的表/列 ↔ bootstrap.ts 的 PG_DDL / LITE_DDL(含 ALTER 升级)列集合一致
  *
  * 用法: node scripts/check-config.mjs          退出码 0 = 通过;1 = 有问题;2 = 脚本读不到文件
@@ -117,11 +117,13 @@ for (const [name, expr] of mapped) {
 }
 
 /* ---------- ④ 版本号 ---------- */
-const pkgVersion = JSON.parse(read("package.json")).version;
-const composeTag = /PGS_TAG:-([^}]+)\}/.exec(compose)?.[1];
-const envTag = /^PGS_TAG=(.*)$/m.exec(envExample)?.[1]?.trim();
-if (composeTag !== pkgVersion) fail("version", `compose 的 PGS_TAG 默认值 ${composeTag} ≠ package.json ${pkgVersion}`);
-if (envTag !== pkgVersion) fail("version", `.env.example 的 PGS_TAG=${envTag} ≠ package.json ${pkgVersion}`);
+const verFile = read("VERSION").trim();
+if (!/^\d+\.\d+\.\d+$/.test(verFile)) fail("version", `VERSION 文件内容 "${verFile}" 不是 x.y.z 形式`);
+if (JSON.parse(read("package.json")).version !== undefined) fail("version", "package.json 不应再写 version(以 VERSION 文件为准)");
+if (JSON.parse(read("package-lock.json")).version !== undefined) fail("version", "package-lock.json 不应再写 version(以 VERSION 文件为准)");
+const composeImage = /^\s*image:\s*(ghcr\.io\/dming623\/picgalleryserver\S*)\s*$/m.exec(compose)?.[1];
+if (composeImage !== "ghcr.io/dming623/picgalleryserver:latest") fail("version", `compose 的 app 镜像必须恒为 :latest,当前为 ${composeImage}`);
+if (/^\s*#?\s*PGS_TAG\b/m.test(envExample) || /PGS_TAG/.test(compose.replace(/^\s*#.*$/gm, ""))) fail("version", "不应再使用 PGS_TAG");
 
 /* ---------- ⑤ schema.ts ↔ bootstrap.ts ---------- */
 function schemaTables() {
@@ -194,7 +196,7 @@ for (const a of bootSrc.matchAll(/ALTER TABLE "([a-z0-9_]+)" ADD COLUMN IF NOT E
   if (!liteUp.some(([t, c]) => t === a[1] && c === a[2])) fail("bootstrap", `PG 有 ALTER ${a[1]}.${a[2]},但 LITE_UPGRADE 里没有(SQLite 老库升级会缺列)`);
 }
 notes.push(`环境变量:代码读取 ${used.size} 个,compose 映射 ${mapped.size} 个,显式不映射 ${Object.keys(NOT_MAPPED).length} 个`);
-notes.push(`数据表:schema ${schema.size} 张 / PG_DDL ${pg.size} 张 / LITE_DDL ${lite.size} 张;版本 ${pkgVersion}`);
+notes.push(`数据表:schema ${schema.size} 张 / PG_DDL ${pg.size} 张 / LITE_DDL ${lite.size} 张;版本 ${verFile}`);
 
 if (JSON_OUT) {
   console.log(JSON.stringify({ ok: !problems.length, problems, notes }, null, 2));

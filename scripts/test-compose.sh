@@ -77,11 +77,10 @@ expect_empty "COOKIE_SECURE 未设 → 空串" "$(env_of '' COOKIE_SECURE)"
 expect "DB_DRIVER 默认 postgres" "$(env_of '' DB_DRIVER)" postgres
 expect "旧名 PGS_DB_DRIVER=sqlite 仍兼容" "$(env_of 'PGS_DB_DRIVER=sqlite' DB_DRIVER)" sqlite
 
-echo "## 4. 镜像标签默认值 = package.json 版本"
-VER="$(node -p "require('./package.json').version")"
+echo "## 4. 镜像标签恒为 latest"
 printf '%s\n' "$REQUIRED" > "$W/.env"
 IMG="$($DOCKER compose --project-directory "$W" -f "$W/docker-compose.yml" --env-file "$W/.env" config --format json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).services.app.image)}catch{console.log("")}})')"
-expect "app 镜像默认 tag" "$IMG" "ghcr.io/dming623/picgalleryserver:$VER"
+expect "app 镜像默认 tag" "$IMG" "ghcr.io/dming623/picgalleryserver:latest"
 
 echo "## 5. 必填项缺失时 compose 直接报错(不会用弱默认值启动)"
 for miss in PGS_DB_PASSWORD PGS_ADMIN_PASSWORD PGS_SESSION_SECRET; do

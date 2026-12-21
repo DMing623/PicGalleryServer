@@ -2,7 +2,7 @@
 
 > 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
 > 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:`v1.6.14`。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> **当前版本**:见根目录 `VERSION` 文件(唯一来源,文档不写死版本号)。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
 > 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
 
 ---
@@ -18,7 +18,7 @@
 | 环境变量及默认值、取值范围 | `src/server/config.ts`(`.env.example` 是模板,`docker-compose.yml` 显式映射并兼容旧 `PGS_*` 变量) |
 | REST 路由、所需权限 | `src/server/api/*.ts` 里的 `route(method, path, access, handler)` |
 | 表结构 | `src/db/schema.ts` + `src/db/bootstrap.ts`(PG 与 SQLite 两处 DDL 必须同步) |
-| 版本号 | `package.json`(`config.version` 与 `cli/pgs.mjs` 运行时读取它;`package-lock.json`、`.env.example` 的 `PGS_TAG`、`docker-compose.yml` 默认 tag 必须一致) |
+| 版本号 | 根目录 `VERSION` 文件(单行 `x.y.z`)。`config.version` 与 `cli/pgs.mjs` 运行时读取它;`package.json` / `package-lock.json` 不写 version,`docker-compose.yml` 镜像恒为 `:latest`,`.env.example` 无 `PGS_TAG`;镜像流水线只在 `VERSION` 变化时构建(见 §3 `docker-publish.yml`) |
 | 文件清单 | `find src cli scripts .github -type f` |
 | 代码里的 `issue §x.y` 注释 | 指向一份已删除的早期审查清单,仅作历史标记,不要据此去找文档 |
 
@@ -32,7 +32,7 @@
 | 改表结构 | §5、`schema.ts` + `bootstrap.ts`(PG 与 SQLite 双分支) |
 | 改队列 / 准入预算 / 内存相关逻辑 | §6.11、§7.2、§14、§16(并重跑 `scripts/bench/*` 验证) |
 | 改 HD(高清预览)流程 | §6.14、§7.6、§8.11 |
-| 版本号变更 | `package.json`、`package-lock.json`、`.env.example`、`docker-compose.yml` 及本文档头部版本号 |
+| 版本号变更(仅 release) | 只改 `VERSION` 一个文件(+ 提交后 GitHub Actions 自动构建并推送镜像);其余文件均用占位,不再同步 |
 
 **自动化核对命令**(在仓库根目录执行,CI 同样强制执行):
 
@@ -110,6 +110,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ```
 .
 ├─ project.md / README.md             本文件(面向开发者) / 用户说明(功能与部署)
+├─ VERSION                            版本号唯一来源(单行 x.y.z);只有 release 才改,改它并推送 main 才会触发镜像构建
 ├─ LICENSE NOTICE                     PolyForm Noncommercial 1.0.0 与署名要求
 ├─ .env.example                       完整环境变量模板(含 PGS_* 兼容变量);运行时读 .env
 ├─ Dockerfile docker-compose.yml      容器化:node:24-bookworm-slim + ffmpeg/tini/jemalloc/tzdata;
@@ -122,7 +123,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    ci.yml                           check-config + check-docs + test-unit + typecheck + lint + build(Node 22)
 │    test.yml                         PostgreSQL 15 服务容器 + SQLite 全链路(scripts/test-matrix.mjs,Node 24)
 │    perf.yml                         手动/每周性能与内存回归基准(scripts/bench/* --quick --assert)
-│    docker-publish.yml               多架构镜像构建推送 GHCR
+│    docker-publish.yml               多架构镜像构建推送 GHCR;仅在 main 上 `VERSION` 文件变化(或手动 workflow_dispatch)时运行,标签 latest / x.y.z / x.y
 │    cleanup-image-versions.yml       清理旧镜像版本(调用 scripts/cleanup-image-versions.py)
 ├─ public/                            robots.txt(Disallow: /)、sw.js(Service Worker,仅缓存静态外壳,绝不缓存 /api/ 与 /f/)、offline.html
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)

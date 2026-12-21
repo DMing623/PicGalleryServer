@@ -91,7 +91,7 @@
 ```bash
 git clone <本仓库地址> picgalleryserver && cd picgalleryserver
 cp .env.example .env       # 填 PGS_DB_PASSWORD / PGS_ADMIN_PASSWORD / PGS_SESSION_SECRET
-docker compose pull        # 拉取 ghcr.io/dming623/picgalleryserver:<PGS_TAG>
+docker compose pull        # 拉取 ghcr.io/dming623/picgalleryserver:latest
 docker compose up -d       # 启动服务
 ```
 浏览器打开 `http://服务器IP:3000`,用你设置的管理员账号登录。
@@ -99,7 +99,7 @@ docker compose up -d       # 启动服务
 > compose 默认只监听 `127.0.0.1:3000`(由反向代理对外),直接对外暴露请把 `ports` 改成 `"3000:3000"`。
 > `PGS_ADMIN_PASSWORD`、`PGS_SESSION_SECRET`、`PGS_DB_PASSWORD` 未设置时 compose 会直接报错退出,不会用默认弱密码启动;生产环境若 `ADMIN_PASSWORD` 仍是占位值,应用本身也会拒绝启动。
 
-> 后续更新版本:把 `.env` 里的 `PGS_TAG` 改成目标版本号,再执行 `docker compose pull && docker compose up -d`。示例固定版本号,避免 `up` 时被动升级到未测试版本。
+> 后续更新版本:直接执行 `docker compose pull && docker compose up -d`(compose 里的镜像标签始终是 `latest`,只有 release 版本才会重新构建并覆盖它)。需要固定某个版本,把 `docker-compose.yml` 里 `image` 的 `latest` 改成具体版本号(如 `1.6.15`)即可。
 
 想使用 VPS 上已有的图片目录:在 `docker-compose.yml` 的 `volumes` 里加入 `- /srv/photos:/photos:ro`,然后在 **设置 → 相册管理 → 挂载服务器目录** 里,从自动探测出的目录树(允许挂载的位置 + 探测到的挂载卷)中点选 `/photos` 即可,无需手敲路径(也支持手动输入路径后定位)。
 
@@ -158,10 +158,11 @@ npm start                # 端口由 .env 中的 PORT 决定,默认 3000
 
 | 项目 | 说明 |
 |---|---|
-| 触发条件 | 向 `main` 分支推送代码、推送 `v*` 版本标签,或手动触发(`workflow_dispatch`) |
+| 触发条件 | **只有**向 `main` 推送且根目录 `VERSION` 文件发生变化(即发布新版本)时构建;普通代码推送不会构建;也可手动触发(`workflow_dispatch`,非 main 分支只产出 `test-<短哈希>` 标签,不覆盖 `latest`) |
+| 版本号 | 唯一来源是根目录 `VERSION` 文件(单行 `x.y.z`),`package.json`、compose、文档都不写死版本号 |
 | 镜像地址 | `ghcr.io/dming623/picgalleryserver` |
 | 支持架构 | `linux/amd64`、`linux/arm64`(通过 QEMU 模拟构建) |
-| 标签规则 | `latest`(main 分支与 v* 标签)、`main`、`sha-<短哈希>`、`v1.2.3`、`v1.2` |
+| 标签规则 | `latest`、`1.2.3`、`1.2`(均取自 `VERSION`) |
 | 构建缓存 | 使用 GitHub Actions 内置缓存(`type=gha`)加速重复构建 |
 | 镜像可见性 | 公开仓库关联的容器包默认继承为 Public,服务器可免登录拉取;若仓库转为私有,需在仓库 **Packages** 页面手动将容器包设为 Public,或先 `docker login ghcr.io` |
 
