@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { copyText } from "@/lib/jobs";
 import { useDialog } from "./DialogProvider";
@@ -55,19 +55,30 @@ export function remainText(expiresAt: string): string {
   return `剩余 ${Math.floor(h / 24)} 天 ${h % 24} 小时`;
 }
 
+/** 复制按钮的反馈状态:idle → ok(已复制 ✓)/ fail(复制失败),1.6 秒后自动恢复 */
+type CopyState = "idle" | "ok" | "fail";
+function useCopyFeedback(): [CopyState, (text: string) => Promise<boolean>] {
+  const [state, setState] = useState<CopyState>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const run = useCallback(async (text: string) => {
+    const ok = await copyText(text);
+    setState(ok ? "ok" : "fail");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1600);
+    return ok;
+  }, []);
+  return [state, run];
+}
+
+const copyLabel = (st: CopyState) => (st === "ok" ? "已复制 ✓" : st === "fail" ? "复制失败" : "复制");
+
 const fmtTime = (v: string | null, tz?: string) => (v ? new Date(v).toLocaleString("zh-CN", { hour12: false, timeZone: tz }) : "—");
 
 /** 单条分享:复制 / 续期 / 撤销 */
 export function ShareItem({ s, onChanged, showTarget = false }: { s: OnlineShare; onChanged: () => void; showTarget?: boolean }) {
   const dlg = useDialog();
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    if (await copyText(s.url)) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    }
-  }
+  const [copyState, doCopy] = useCopyFeedback();
   async function renew() {
     const v = await dlg.choose({
       title: "修改有效期",
@@ -106,7 +117,7 @@ export function ShareItem({ s, onChanged, showTarget = false }: { s: OnlineShare
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
         <input className="field !py-1 text-xs" readOnly value={s.url} onFocus={(e) => e.currentTarget.select()} />
-        <button className="btn !py-1 text-xs" onClick={() => void copy()} disabled={s.expired}>{copied ? "已复制 ✓" : "复制"}</button>
+        <button className="btn !py-1 text-xs" onClick={() => void doCopy(s.url)} disabled={s.expired} aria-live="polite">{copyLabel(copyState)}</button>
         <button className="btn !py-1 text-xs" onClick={() => void renew()}>改期限</button>
         <button className="btn btn-danger !py-1 text-xs" onClick={() => void revoke()}>撤销</button>
       </div>
@@ -155,6 +166,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<OnlineShare | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyState, doCopy] = useCopyFeedback();
 
   const load = useCallback(() => {
     api<{ shares: OnlineShare[] }>(`/online-shares${qs({ kind, target })}`)
@@ -171,7 +183,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
     try {
       const s = await api<OnlineShare>("/online-shares", { method: "POST", json: { kind, target, hours: effective } });
       setFresh(s);
-      setCopied(await copyText(s.url));
+      setCopied(await doCopy(s.url));
       load();
     } catch (e) {
       await dlg.alert((e as Error).message, "生成失败");
@@ -217,7 +229,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
           <div className="mb-1.5 font-medium">✨ 链接已生成{copied ? "并复制到剪贴板" : ""}({remainText(fresh.expiresAt)})</div>
           <div className="flex gap-1.5">
             <input className="field !py-1 text-xs" readOnly value={fresh.url} onFocus={(e) => e.currentTarget.select()} />
-            <button className="btn btn-primary !py-1 text-xs" onClick={async () => { if (await copyText(fresh.url)) { setCopied(true); } }}>复制</button>
+            <button className="btn btn-primary !py-1 text-xs" onClick={async () => { setCopied(await doCopy(fresh.url)); }} aria-live="polite">{copyLabel(copyState)}</button>
             <a className="btn !py-1 text-xs" href={fresh.url} target="_blank" rel="noreferrer">打开</a>
           </div>
         </div>
