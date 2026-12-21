@@ -10,8 +10,8 @@
 # 因此 app 服务默认【不再本地构建】,直接拉取流水线构建好的镜像。
 # 首次部署请先执行一次 `docker compose pull` 拉取镜像,再执行 `docker compose up -d`。
 #
-# 【升级策略】示例固定到具体版本号,避免 `up` 时被动升级到未经测试的新版本。
-# 升级时手动把 PGS_TAG 改成目标版本,再 `docker compose pull && docker compose up -d`。
+# 【升级策略】镜像标签始终是 latest(只有 release 版本才会重新构建并覆盖 latest)。
+# 升级时执行 `docker compose pull && docker compose up -d`;需要固定版本,请直接把下面 image 的 `latest` 改成具体版本号。
 #
 # 【必填项】把 .env 放在本文件同级目录(参考 .env.example),至少设置:
 #   PGS_ADMIN_PASSWORD / PGS_SESSION_SECRET / PGS_DB_PASSWORD
@@ -37,7 +37,7 @@ services:
       start_period: 10s
 
   app:
-    image: ghcr.io/dming623/picgalleryserver:${PGS_TAG:-1.6.14}
+    image: ghcr.io/dming623/picgalleryserver:latest
     restart: unless-stopped
     depends_on:
       db:
@@ -157,7 +157,7 @@ services:
       # ---- 【显式不映射】(登记在 scripts/check-config.mjs 的 NOT_MAPPED 里) ----
       # PORT / DATA_DIR / HD_CACHE_DIR:容器内路径与端口是固定的(3000、/app/data),
       #   宿主机路径请用 volumes 与 ports 调整,不要通过环境变量改容器内部布局。
-      # PGS_TAG / PGS_DB_PASSWORD / PGS_NODE_HEAP_MB:仅 compose 自用。
+      # PGS_DB_PASSWORD / PGS_NODE_HEAP_MB:仅 compose 自用。
     volumes:
       - ./data:/app/data
       # 把 VPS 上已有的图片目录以【只读】方式挂进容器,再在后台「挂载服务器目录」。

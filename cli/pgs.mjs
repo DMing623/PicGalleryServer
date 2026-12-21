@@ -13,11 +13,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-/** 版本号以 package.json 为准(随仓库/镜像一起分发);读不到时回退到 unknown */
+/** 版本号以仓库根目录的 VERSION 文件为准(随仓库/镜像一起分发);读不到时回退到 unknown */
 const VERSION = (() => {
   try {
-    const p = new URL("../package.json", import.meta.url);
-    return JSON.parse(fs.readFileSync(p, "utf8")).version ?? "unknown";
+    const p = new URL("../VERSION", import.meta.url);
+    return fs.readFileSync(p, "utf8").trim() || "unknown";
   } catch {
     return "unknown";
   }

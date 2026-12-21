@@ -15,12 +15,12 @@
 | `test-media.mjs` | 媒体内存治理:`/status` 观测字段、超像素上限 → `[LIMIT]`(文案提示可「重新处理」)、自动清理绝不删 `[LIMIT]` 原文件、**手动重新处理放宽上限后流式大图强制重试成功(v1.6.6)**、`/system/reprocess` 返回 `limited` 计数、预算归零 | 服务须以 `MEDIA_MAX_INPUT_MP=10 MEDIA_MAX_STREAM_MP=10` 启动(matrix/docker 脚本自动处理) |
 | `test-matrix.mjs` | **一键编排**:对 PostgreSQL 与 SQLite 各起一个全新服务,依次跑 e2e → cli → hd → 重启持久化检查,并扫描服务日志里的未处理异常 | 本机全链路入口 |
 | `test-docker.sh` | **容器镜像测试**:用 docker 起真实镜像(Postgres/SQLite 各一轮),宿主机跑 e2e/cli/hd,再检查应用进程 uid、ffmpeg、jemalloc、数据目录可写、**无前缀环境变量真正进容器并生效**、cgroup 观测与预算推导、重启持久化、HEALTHCHECK;最后单起一个容器跑 `test-media`。`RUN_AS=1000`/任意 uid 可模拟「平台以非 root 直接启动镜像」,`MEM_LIMIT`/`CPUS` 带 cgroup 限制运行 | 需要 Docker;**宿主机用户也不必是 root**(`DOCKER="sudo docker"` 即可;容器写出的文件用一次性 root 容器清理) |
-| `test-compose.sh` | **compose 变量传递校验**:`docker compose config` 展开不同 `.env`,验证无前缀名直接生效、`PGS_*` 旧名兼容且无前缀优先、不设置时传空串(默认值交还 `config.ts`)、必填项缺失即报错、镜像默认 tag = `package.json` 版本;并跑 `check-config` | 只需 `docker compose` CLI,**不启动容器、不需要守护进程、不需要 root** |
+| `test-compose.sh` | **compose 变量传递校验**:`docker compose config` 展开不同 `.env`,验证无前缀名直接生效、`PGS_*` 旧名兼容且无前缀优先、不设置时传空串(默认值交还 `config.ts`)、必填项缺失即报错、镜像 tag 恒为 `latest`;并跑 `check-config` | 只需 `docker compose` CLI,**不启动容器、不需要守护进程、不需要 root** |
 | `bench-docker.sh` | 在**真实镜像**里按 1G/2G/4G 档位(`--memory`/`--cpus`、jemalloc、非 root)跑 `bench/*` 基准并把结果落到宿主机目录 | 需要 Docker;结果用于校准估算系数、写进 `bench/README.md` |
 | `instabox-test.sh` | 在 **InstaBox** 测试机上更新容器到新镜像并跑 `test-docker.sh`(`EXTRA_ENV="RUN_AS=1000 MEM_LIMIT=1g"` 可传入) | 需要 `INSTABOX_API_KEY` |
 | `check-range.mjs` | **线上 Range 链路诊断**(零依赖,对已部署站点运行,不进 CI):以浏览器 `<video>` 的请求头探测 `Range: bytes=0-` / 拖动 Range / `HEAD`+Range / `If-None-Match`→304,只读响应头不下载视频;`--origin-ip <IP>` 同时绕过 CDN 直连源站,自动给出结论:**哪一层(CDN / VPS 反代 / 应用)吞了 Range**。用法见脚本头注释与 README「首次用域名反代」 | 需要管理员账号(Basic);首次请求某 MP4 会触发 Fast Start 派生生成;退出码 0 通过 / 1 探测失败 / 2 参数或网络错误 |
-| `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`package.json` ↔ lock ↔ `project.md`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
-| `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号 ↔ `PGS_TAG`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
+| `check-docs.mjs` | **文档 ↔ 代码一致性**(零依赖,秒级):`route()` 清单 ↔ `project.md` §8、`config.ts` 环境变量 ↔ §10、文件清单 ↔ §3 目录树(双向)、版本号(`VERSION` 合法 ↔ `project.md` 头部指向 `VERSION`)、文档里的仓库路径引用是否存在 | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
+| `check-config.mjs` | **静态一致性校验**(零依赖,秒级):代码读取的环境变量 ↔ compose 映射 ↔ `.env.example`、版本号唯一来源 `VERSION` 文件 ↔ compose 恒为 `latest`、`schema.ts` ↔ `bootstrap.ts` 的 PG/SQLite DDL | 无需构建/数据库/Docker/root;CI 与提交前必跑 |
 | `test-unit.mjs` + `unit/*.test.mjs` | **纯逻辑单元测试**(`node:test`):子树汇总可见范围隔离与万层目录读取次数(`album-totals.test.mjs`)、异步缓存并发合并、失效隔离和失败重试(`async-cache.test.mjs`)、入口小游戏规则与服务端重放核验(`gate.test.mjs`:机器人用 BFS / 角落策略 / 绿区收竿生成通关日志,验证通过、截断 / 篡改 / 换种子 / 非法格式被拒)、星座暗号格式、cgroup 解析与 Fontconfig 可写缓存兜底(`cgroup.test.mjs`)、准入控制、内存估算(含动态 WebP 多帧加权、`streamSafe` 流式大图低内存通道)、JPEG 段链 / PNG IHDR / TIFF IFD 大图头探测(SOF 落在 256KB 之后、渐进 / CMYK / 隔行 / 整图单条带不算流式,`headers.test.mjs`)、压力状态机、Markdown 渲染、RIFF/WEBP 动图块解析(`webp.test.mjs`)、WebP EXIF 块读取与 NovelAI UserComment JSON → AI 参数还原(`webpmeta.test.mjs`)、GIF 块扫描(帧数/延迟/循环/截断)与 APNG 解析 + 逐帧合成(blend/dispose,`anim.test.mjs`)、MP4 Fast Start Box 检测、HTTP Range/If-Range 解析与开放式 Range 窗口裁剪(`mp4.test.mjs`)、moov 原地规范化(`ctts` v1 负偏移 → v0 + `edts/elst`,长度恒等,`moovpatch.test.mjs`)、SSRF IP 分类(IPv4 映射/NAT64/6to4/ULA/保留网段,`ip-guard.test.mjs`)、视频播放方案规划(MKV+HEVC10、H.264 High10、AC-3 音轨、WebM、无元数据、无 ffmpeg 等分类与降级阶梯,`playback-plan.test.mjs`)、直链文件头魔数嗅探(`sniff.test.mjs`)、时间线「按站点时区取整天」换算(上海/夏令时/区间排序/闭区间边界,`tzday.test.mjs`) | Node ≥ 22.6;不需要构建 |
 | `bench/` | **内存/耗时基准**:`bench-memory`(sharp 解码本身)、`bench-hd`(HD 水印/成品缓存)、`bench-queue`(队列分池/大小图混合/HEIC 混合)、`bench-scan`(挂载目录扫描),详见 `bench/README.md` | 不需要 root/联网/DB;`bench-hd`/`bench-queue` 需先 `npm run build` |
 | `cleanup-image-versions.py` | 清理 GHCR 旧镜像(CI 用) | 与测试无关 |
@@ -166,7 +166,7 @@ node scripts/test-unit.mjs        # 纯逻辑单测
 | 7 | **处理期间源文件变更被忽略**:扫描发现变更后重新入队,但该 id 正在处理时被去重丢弃,最终保存的是旧内容的结果 | `queue.enqueue` 对运行中的 id 直接 return | 新增 dirty 标记,运行结束后补跑一次 |
 | 8 | **失败任务从不重试**,`/status` 的 `retrying` 计数永远卡住 | 退避定时器里用 `queued.has(id)` 判断,但此时 id 早已被移出 | 定时器直接重新入队 |
 | 9 | CLI `upload` 不加 `-r` 也递归子目录 | `collect()` 没有使用 `recursive` 参数 | 非递归只取顶层文件 |
-| 10 | `pgs version` 子命令要求先登录;`--version` 显示 1.4.0 与包版本不一致 | 凭据检查漏了 `version`;版本号硬编码 | 版本取自 `package.json`;`version` 免凭据 |
+| 10 | `pgs version` 子命令要求先登录;`--version` 显示 1.4.0 与包版本不一致 | 凭据检查漏了 `version`;版本号硬编码 | 版本取自 `VERSION`;`version` 免凭据 |
 | 11 | 删除不存在的通知仍返回 200 | `deleteNotice` 不检查影响行数 | 返回 404 |
 | 12 | 文档与实现不一致:`THUMB_WIDTH` 示例 480,代码默认 720 | — | `.env.example` / `project.md` 统一为 720 |
 

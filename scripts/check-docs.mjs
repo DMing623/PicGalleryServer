@@ -7,7 +7,7 @@
  *   ① src/server/api/*.ts 的 route(method, path, access) ↔ project.md §8 接口表(双向)
  *   ② src/server/config.ts (+ db/index.ts)读取的环境变量 ↔ project.md §10(含 §10.1)
  *   ③ src/ · cli/ · scripts/ · .github/workflows/ 文件清单 ↔ project.md §3 目录树(双向)
- *   ④ package.json 版本 ↔ package-lock.json ↔ project.md 头部当前版本
+ *   ④ 版本号唯一来源 VERSION 文件:project.md 头部不得写死版本号,必须指向 VERSION
  *   ⑤ 文档(project.md / scripts/TESTING.md / scripts/bench/README.md)中引用的仓库文件路径是否存在
  *
  * 用法: node scripts/check-docs.mjs          退出码 0 = 通过;1 = 有问题;2 = 脚本读不到文件
@@ -122,14 +122,10 @@ for (const rel of allFiles) {
 }
 
 /* ---------- ④ 版本号一致性 ---------- */
-const pkg = JSON.parse(read("package.json"));
-const lock = JSON.parse(read("package-lock.json"));
-if (lock.version !== pkg.version) {
-  fail("version", `package-lock.json version (${lock.version}) ≠ package.json (${pkg.version})`);
-}
-if (!doc.slice(0, 800).includes(`v${pkg.version}`)) {
-  fail("version", `project.md 头部未标注当前版本 v${pkg.version}`);
-}
+if (!/^\d+\.\d+\.\d+$/.test(read("VERSION").trim())) fail("version", "VERSION 文件内容不是 x.y.z 形式");
+const head = doc.slice(0, 800);
+if (/当前版本\*\*:`v?\d/.test(head)) fail("version", "project.md 头部不得写死版本号,请写「见根目录 VERSION 文件」");
+if (!head.includes("VERSION")) fail("version", "project.md 头部未指向 VERSION 文件");
 
 /* ---------- ⑤ 文档中引用的仓库路径是否存在 ---------- */
 for (const docFile of ["project.md", "scripts/TESTING.md", "scripts/bench/README.md"]) {
@@ -148,7 +144,7 @@ for (const docFile of ["project.md", "scripts/TESTING.md", "scripts/bench/README
 
 notes.push(`路由:代码 ${codeRoutes.size} 条 ↔ project.md §8 ${docRoutes.size} 条`);
 notes.push(`环境变量:代码 ${codeEnvs.size} 个 ↔ project.md §10 已覆盖`);
-notes.push(`文件树:已核对 ${allFiles.length} 个源码/脚本/工作流文件;版本 v${pkg.version}`);
+notes.push(`文件树:已核对 ${allFiles.length} 个源码/脚本/工作流文件;版本 v${read("VERSION").trim()}`);
 
 if (JSON_OUT) {
   console.log(JSON.stringify({ ok: !problems.length, problems, notes }, null, 2));
