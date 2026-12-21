@@ -406,28 +406,43 @@ export default function Viewer({
 
   async function remove() {
     if (!d) return;
+    // 提示一律用弹窗(详情页顶部的文字提示在手机上不往上翻根本看不到)
+    // 挂载相册(dir_ 开头,含自动生成的子目录相册)/ 外部存储的文件:只会进删除黑名单,绝不动服务器源文件
+    const albumCode = d.breadcrumbs[d.breadcrumbs.length - 1]?.code ?? "";
+    const mounted = albumCode.startsWith("dir_") || d.storage === "ext";
     // 物理删除源文件需要 media.purge(仅 admin);其它角色只能"排除"(进删除黑名单)
-    const canPurge = can("media.purge");
-    const pick = await dlg.confirmCheck({
-      title: "删除文件",
-      message: `即将删除「${d.filename}」。`,
-      checkLabel: canPurge ? "同时删除服务器上的原文件(彻底删除,不可恢复)" : "同时删除服务器上的原文件(需要管理员权限)",
-      checkHint:
-        "不勾选时:仅把该文件从本项目排除(加入删除黑名单),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中解除并恢复。",
-      confirmText: "删除",
-      danger: true,
-    });
-    if (!pick) return;
-    if (pick.checked && !canPurge) {
-      setErr("物理删除源文件需要管理员权限;已按「仅排除」处理");
+    const canPurge = can("media.purge") && !mounted;
+    let purge = false;
+    if (mounted) {
+      const okDel = await dlg.confirm({
+        title: "删除文件",
+        message: `即将删除「${d.filename}」。该文件位于挂载的服务器目录中:只会加入「删除黑名单」(本项目不再显示、扫描不再入库),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中恢复。`,
+        confirmText: "加入黑名单",
+        danger: true,
+      });
+      if (!okDel) return;
+    } else {
+      const pick = await dlg.confirmCheck({
+        title: "删除文件",
+        message: `即将删除「${d.filename}」。`,
+        checkLabel: canPurge ? "同时删除服务器上的原文件(彻底删除,不可恢复)" : "同时删除服务器上的原文件(需要管理员权限)",
+        checkHint:
+          "不勾选时:仅把该文件从本项目排除(加入删除黑名单),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中解除并恢复。",
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!pick) return;
+      if (pick.checked && !canPurge) {
+        void dlg.alert("物理删除源文件需要管理员权限;已按「仅排除」(加入删除黑名单)处理。", "已按仅排除处理");
+      }
+      purge = pick.checked && canPurge;
     }
-    const purge = pick.checked && canPurge;
     try {
       await api(`/media/${cur.id}?purge=${purge ? 1 : 0}`, { method: "DELETE" });
       detailCache.current.delete(cur.id);
       onRemoved(cur.id);
     } catch (e) {
-      setErr((e as Error).message);
+      void dlg.alert((e as Error).message, "删除失败");
     }
   }
 
