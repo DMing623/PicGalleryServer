@@ -439,7 +439,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 **在线分享**(`server/shares.ts`;权限沿用 `share`,默认管理者及以上):
 
 - 相册页头与文件详情(查看器顶栏)的分享图标 → `ShareDialog`:必须选择有效期(5 分钟~365 天,预设 + 自定义),生成链接 `…/v/<随机令牌>`。设置 → 分享 里有总览(续期 / 撤销)。
-- 相册分享 = 该相册 + 全部子孙相册的**只读**浏览(缩略 / 预览 / 带水印 HD / 视频播放),**无原文件、无 EXIF 与备注、无路径**;文件分享 = 仅该文件的高清预览。
+- 相册分享 = 该相册 + 其**公开(`visibility=public`)**子孙相册的**只读**浏览(**私密子相册及其整棵子树不分享给游客**:`shares.ts#sharedAlbumIds` 从根向下只进入公开的子相册;分享页只显示「N 个文件,M 个子相册(其中 K 个为隐藏相册,未分享)」,不含隐藏相册的名称 / code / 文件数 / 封面;分享根本身是创建者明确选择的目标,不受此限)(缩略 / 预览 / 带水印 HD / 视频播放),**无原文件、无 EXIF 与备注、无路径**;文件分享 = 仅该文件的高清预览。
 - 链接是扁平的,**无法回溯上级**:页面 `/v/<token>`(不经门禁、不含 Shell);子相册导航用 `?a=<code>`,服务端只接受分享范围内的相册(父相册 / 无关相册一律 404),面包屑从分享根开始;文件分享忽略 `?a=`。删掉令牌只剩 `/v`、或令牌后加路径,都重定向到主页——没有通行证的游客在那里看到入口页(通关或暗号才能继续)。
 - 授权只在 `/api/v1/share/:token/**` 内:每个请求先 `openShare`(令牌 / 过期 / 按 IP 对无效令牌限流,统一 404),再确认目标在范围内,然后以 `shareOk` 复用 `serveMedia`(跳过相册可见性,**绝不输出原文件**)与 HD 管线(`bypassVisibility`)。
 
@@ -1043,7 +1043,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/share/:token` | public | `a`(子相册 code)、`count=1` | 相册:当前相册 + 子相册 + 面包屑(仅分享范围内);`album.mediaCount`=当前相册自身文件数,`album.publicChildCount`=直接子相册里「公开」(`effectivePublic`)的个数(私密子相册不计入名称旁「N 个文件,M 个子相册」提示);文件:详情 `item` |
+| GET `/share/:token` | public | `a`(子相册 code)、`count=1` | 相册:当前相册 + 子相册 + 面包屑(仅分享范围内);`album.mediaCount`=当前相册自身文件数,`album.childCount`=直接子相册总数(含隐藏),`album.hiddenChildCount`=其中被隐藏(私密,不分享)的个数,`album.hiddenTotal`=当前相册以下全部隐藏相册数;`children` 与文件统计 / 封面只按分享范围计算,隐藏相册只给数量不给名称\1 `item` |
 | GET `/share/:token/media` | public | `a`、`offset`、`limit` | 相册分享的文件列表(当前相册自身);文件分享 404 |
 | GET `/share/:token/m/:id` | public | — | 文件详情(无 EXIF / 备注 / 路径),范围外 404 |
 | GET `/share/:token/m/:id/thumb` | public | — | 缩略图 |

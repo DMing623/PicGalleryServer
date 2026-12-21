@@ -40,7 +40,7 @@ interface Info {
   title: string;
   expiresAt: string;
   item?: Item;
-  album?: { code: string; name: string; description: string; isRoot: boolean; mediaCount: number; publicChildCount: number; crumbs: Array<{ code: string; name: string }>; children: Child[] };
+  album?: { code: string; name: string; description: string; isRoot: boolean; mediaCount: number; childCount: number; hiddenChildCount: number; hiddenTotal: number; crumbs: Array<{ code: string; name: string }>; children: Child[] };
 }
 
 const PAGE = 80;
@@ -440,7 +440,11 @@ export default function ShareView({ token }: { token: string }) {
               </span>
             );
           })}
-          <span className="muted ml-2 text-xs">{a.mediaCount} 个文件,{a.publicChildCount} 个子相册</span>
+          <span className="muted ml-2 text-xs">
+            {a.mediaCount} 个文件,{a.childCount} 个子相册
+            {a.hiddenChildCount > 0 && `(其中 ${a.hiddenChildCount} 个为隐藏相册,未分享)`}
+            {a.hiddenChildCount === 0 && a.hiddenTotal > 0 && `(下级另有 ${a.hiddenTotal} 个隐藏相册未分享)`}
+          </span>
         </nav>
         {a.description && <p className="muted mt-1 break-words text-sm">{a.description}</p>}
 

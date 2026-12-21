@@ -2257,6 +2257,37 @@ async function sShare() {
   r = await guest.get(`/f/${fA1}`);
   eq(r.status, 403, "分享范围内的文件也不能走 /f/:id");
 
+  // ---- 私密子相册不分享给游客(只显示隐藏数量) ----
+  r = await admin.post("/albums", { name: `分享隐藏相册-${tag}`, parent: st.A1.code, visibility: "private" });
+  const hid = r.data;
+  const hidFile = hid?.code ? await up(hid.code, `sh-hid-${tag}.jpg`, "#111111") : null;
+  r = hid?.code ? await admin.post("/albums", { name: `分享隐藏孙-${tag}`, parent: hid.code, visibility: "public" }) : { data: null };
+  const hidKid = r.data;
+  const hidKidFile = hidKid?.code ? await up(hidKid.code, `sh-hidk-${tag}.jpg`, "#222222") : null;
+  ok(hid?.code && hidFile && hidKid?.code && hidKidFile, "准备私密子相册 + 其下的公开孙相册(各一个文件)");
+  r = await guest.get(`/share/${T}`);
+  ok(r.status === 200 && !r.data.album.children.some((c) => c.code === hid.code || c.code === hidKid.code), "分享页子相册列表不含私密相册(及其子树)", JSON.stringify(r.data?.album?.children?.map((c) => c.code)));
+  ok(r.data.album.hiddenChildCount === 1 && r.data.album.childCount === r.data.album.children.length + 1, "只提示隐藏数量(childCount 含隐藏,hiddenChildCount=1)", JSON.stringify([r.data.album.childCount, r.data.album.hiddenChildCount]));
+  ok(r.data.album.hiddenTotal === 2, "hiddenTotal 含隐藏相册的子孙 (=2)", String(r.data.album.hiddenTotal));
+  ok(!JSON.stringify(r.json).includes(hid.code) && !JSON.stringify(r.json).includes(hid.name) && !JSON.stringify(r.json).includes(hidKid.code), "响应里没有隐藏相册的 code / 名称");
+  r = await guest.get(`/share/${T}?a=${hid.code}`);
+  eq(r.status, 404, "?a= 指向私密子相册 → 404");
+  r = await guest.get(`/share/${T}?a=${hidKid.code}`);
+  eq(r.status, 404, "?a= 指向私密相册下的公开孙相册 → 404(整棵子树隐藏)");
+  r = await guest.get(`/share/${T}/media?a=${hid.code}`);
+  eq(r.status, 404, "私密子相册文件列表 → 404");
+  for (const f of [hidFile, hidKidFile]) {
+    r = await guest.get(`/share/${T}/m/${f}`);
+    eq(r.status, 404, "私密子树内文件详情 → 404");
+    r = await guest.get(`/share/${T}/m/${f}/preview`);
+    eq(r.status, 404, "私密子树内文件预览 → 404");
+    r = await guest.get(`/share/${T}/m/${f}/hd-token`);
+    eq(r.status, 404, "私密子树内文件 HD 令牌 → 404");
+  }
+  await admin.del(`/albums/${hidKid.code}?media=delete`);
+  r = await admin.del(`/albums/${hid.code}?media=delete`);
+  ok(r.status === 200, "清理私密子相册测试数据", String(r.status));
+
   // ---- 无效 / 篡改令牌 ----
   for (const bad of ["x", "short-token", "A".repeat(32), T.slice(0, -2) + "zz", T.toUpperCase() === T ? T.toLowerCase() : T.toUpperCase(), encodeURIComponent("../albums")]) {
     r = await guest.get(`/share/${bad}`);
