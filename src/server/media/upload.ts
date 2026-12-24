@@ -42,6 +42,9 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
     const files: UploadedTmp[] = [];
     const fields: Record<string, string> = {};
     const pending: Promise<void>[] = [];
+    /** 文件在请求中的先后:临时文件写完的顺序不固定(小文件常先完成),返回前按此还原,保证结果与上传顺序一一对应 */
+    const order = new Map<UploadedTmp, number>();
+    let seq = 0;
     let failed = false;
     const bb = Busboy({ headers: { "content-type": ct }, defParamCharset: "utf8", limits: { fileSize: maxBytes, files: 5000, fields: 50 } });
 
@@ -62,6 +65,7 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
         return;
       }
       const filename = info.filename;
+      const at = seq++;
       const tmp = path.join(dirs.tmp, `up-${randomBytes(8).toString("hex")}`);
       const ws = createWriteStream(tmp);
       const hash = createHash("sha256");
@@ -77,7 +81,9 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
       pending.push(
         new Promise<void>((res, rej) => {
           ws.on("close", () => {
-            files.push({ name: filename, mime: info.mimeType, tmp, size, hash: hash.digest("hex"), truncated });
+            const done = { name: filename, mime: info.mimeType, tmp, size, hash: hash.digest("hex"), truncated };
+            order.set(done, at);
+            files.push(done);
             res();
           });
           ws.on("error", rej);
@@ -89,6 +95,7 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
     bb.on("close", () => {
       Promise.all(pending).then(() => {
         if (failed) return;
+        files.sort((a, b) => order.get(a)! - order.get(b)!);
         resolve({ files, fields });
       }, abort);
     });
