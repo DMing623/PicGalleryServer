@@ -6,7 +6,7 @@ import { can } from "../auth";
 import { config } from "../config";
 import { issueStreamToken } from "../auth";
 import { serveMedia } from "../files";
-import { compatStatus } from "../media/compat";
+import { compatJobsOf, compatStatus, isCompatPaused, pauseCompat, resumeCompat } from "../media/compat";
 import { driverFor } from "../storage";
 import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
@@ -392,6 +392,32 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
     ...st,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
   };
+});
+
+/**
+ * 兼容转码的「暂停 / 继续 / 进度」(详情页「兼容格式留存时间」卡片;需要 media.edit):
+ *  - GET  /media/:id/compat          → {paused, jobs:[{variant,status,progress}]}(刷新页面后据此恢复进度显示)
+ *  - POST /media/:id/compat/pause    → 终止该视频进行中的转码并清除已生成的兼容文件,暂停期间播放不会再自动转码
+ *  - POST /media/:id/compat/resume   → 解除暂停(下一次播放会重新开始转码)
+ */
+async function compatRow(ctx: { params: Record<string, string>; user: Parameters<typeof getVisible>[1] }) {
+  const row = await getVisible(ctx.params.id, ctx.user);
+  if (row.kind !== "video") throw E.badRequest("仅视频支持兼容转码");
+  return row;
+}
+route("GET", "/media/:id/compat", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  return { paused: isCompatPaused(row.id), jobs: compatJobsOf(row.id) };
+});
+route("POST", "/media/:id/compat/pause", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  const r = pauseCompat(row.id);
+  return { paused: true, cancelled: r.cancelled };
+});
+route("POST", "/media/:id/compat/resume", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  resumeCompat(row.id);
+  return { paused: false };
 });
 
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */

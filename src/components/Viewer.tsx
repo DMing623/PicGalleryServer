@@ -23,6 +23,10 @@ interface CompatRetention {
   days: number | null;
   defaultDays: number;
   files: Array<{ variant: "remux" | "h264"; size: number; lastAccess: string; expiresAt: string | null }>;
+  /** 服务端状态:用户是否暂停了该视频的兼容转码 */
+  paused?: boolean;
+  /** 服务端状态:进行中/排队的转码任务(刷新页面后据此恢复进度) */
+  jobs?: Array<{ variant: "remux" | "h264"; status: "queued" | "running"; progress: number }>;
 }
 
 /** 留存时间可选项:value 为 PATCH 的 compatRetentionDays(null = 默认,0 = 永久) */
@@ -158,6 +162,7 @@ export default function Viewer({
   const [nameDraft, setNameDraft] = useState("");
   const [renameErr, setRenameErr] = useState("");
   const [retentionBusy, setRetentionBusy] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [retentionMsg, setRetentionMsg] = useState("");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -389,6 +394,18 @@ export default function Viewer({
     }
   }
 
+  async function togglePause(pause: boolean) {
+    setPauseBusy(true);
+    try {
+      if (pause) await vp.pause();
+      else await vp.resume();
+    } catch (e) {
+      void dlg.alert((e as Error).message, pause ? "暂停转码失败" : "继续转码失败");
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
   async function saveRetention(value: number | null) {
     setRetentionBusy(true);
     setRetentionMsg("");
@@ -502,6 +519,20 @@ export default function Viewer({
                     />
                   </span>
                   <span className="text-xs text-white/60">首次需要转换,完成后会缓存,下次可直接播放</span>
+                </div>
+              )}
+              {vp.paused && !vp.preparing && (
+                <div
+                  role="status"
+                  className="absolute inset-x-0 bottom-24 mx-auto flex w-fit max-w-[90%] items-center gap-3 rounded-lg px-4 py-2 text-sm text-white"
+                  style={{ background: "rgba(0,0,0,.75)" }}
+                >
+                  <span>此视频的兼容转码已暂停,已转好的文件已清除</span>
+                  {d?.canEdit && (
+                    <button type="button" onClick={() => void togglePause(false)} className="shrink-0 rounded-md bg-white/20 px-3 py-1 hover:bg-white/30">
+                      继续转码
+                    </button>
+                  )}
                 </div>
               )}
               {vp.notice && !vp.preparing && !vp.error && (
@@ -709,6 +740,34 @@ export default function Viewer({
                   <p className="muted mb-2 text-xs">
                     浏览器无法直接解码的视频会由服务器转成可播放的 MP4 缓存。默认在最近一次播放 {d.compatRetention.defaultDays} 天后自动删除,可在此单独设置;选「永久」则不会自动删除(删除源视频时一并清除)。
                   </p>
+                  {(vp.preparing || vp.paused) && (
+                    <div className="mb-2 rounded-xl border p-2 text-xs" style={{ borderColor: "var(--border)" }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {vp.paused
+                            ? "转码已暂停(已转好的文件已清除)"
+                            : vp.preparing?.status === "queued"
+                              ? `排队等待转码 · ${variantLabel(vp.preparing.variant)}`
+                              : `正在转码 · ${variantLabel(vp.preparing?.variant ?? null)} ${vp.preparing?.progress != null ? `${Math.round(vp.preparing.progress * 100)}%` : "…"}`}
+                        </span>
+                        {vp.paused ? (
+                          <button type="button" className="btn btn-primary !px-2.5 !py-1 text-xs" disabled={pauseBusy} onClick={() => void togglePause(false)}>
+                            {pauseBusy ? "处理中…" : "继续转码"}
+                          </button>
+                        ) : (
+                          <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={pauseBusy} onClick={() => void togglePause(true)} title="暂停转码,并清除已经转好的兼容格式文件">
+                            {pauseBusy ? "处理中…" : "⏸ 暂停转码"}
+                          </button>
+                        )}
+                      </div>
+                      {!vp.paused && (
+                        <span className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full" style={{ background: "color-mix(in srgb, var(--fg) 14%, transparent)" }}>
+                          <span className="block h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.max(3, Math.round((vp.preparing?.progress ?? 0) * 100))}%`, background: "var(--accent)" }} />
+                        </span>
+                      )}
+                      <p className="muted mt-1">转码在服务器后台进行,刷新页面或关闭详情不会丢失进度;暂停会终止 ffmpeg 并删除已转码的部分。</p>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       className="field !w-auto !py-1 text-xs"

@@ -25,7 +25,7 @@ export interface PlaybackInfo extends Pick<PlaybackPlan, "ladder" | "checks" | "
 
 interface CompatStatus {
   variant: "remux" | "h264";
-  status: "idle" | "queued" | "running" | "ready" | "failed" | "disabled";
+  status: "idle" | "queued" | "running" | "ready" | "failed" | "disabled" | "paused";
   progress: number | null;
   error: string | null;
   url: string | null;
@@ -56,6 +56,8 @@ export function useVideoPlayback(
   const [preparing, setPreparing] = useState<Preparing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 服务端该视频的兼容转码被用户暂停(服务端状态,刷新页面后仍然保持) */
+  const [paused, setPaused] = useState(false);
 
   const gen = useRef(0);
   const startedFor = useRef<string | null>(null);
@@ -98,6 +100,11 @@ export function useVideoPlayback(
           setNonce((n) => n + 1);
           return;
         }
+        if (st.status === "paused") {
+          setPreparing(null);
+          setPaused(true);
+          return;
+        }
         if (st.status === "disabled") {
           // 服务端不能转换(无 ffmpeg / 被关闭):只能尝试原始文件
           playDirect(st.error ?? "服务端未开启兼容转换,正在尝试播放原始文件");
@@ -129,6 +136,7 @@ export function useVideoPlayback(
       setPreparing(null);
       setError(null);
       setNotice(null);
+      setPaused(false);
     }
     if (!streamUrl || startedFor.current === id) return;
     startedFor.current = id;
@@ -182,6 +190,23 @@ export function useVideoPlayback(
     void activate(variantRef.current ?? "direct", my);
   }, [id, activate]);
 
+  /** 暂停转码:服务端终止 ffmpeg 并清除已转好的文件;本地停止轮询 */
+  const pause = useCallback(async () => {
+    await api(`/media/${id}/compat/pause`, { method: "POST" });
+    gen.current++;
+    setPreparing(null);
+    setSrc(null);
+    setPaused(true);
+  }, [id]);
+
+  /** 继续转码:解除暂停并重新开始准备兼容格式 */
+  const resume = useCallback(async () => {
+    await api(`/media/${id}/compat/resume`, { method: "POST" });
+    setPaused(false);
+    gen.current++;
+    void activate(variantRef.current ?? "direct", gen.current);
+  }, [id, activate]);
+
   const handlers = {
     onLoadedMetadata: (e: SyntheticEvent<HTMLVideoElement>) => {
       const el = e.currentTarget;
@@ -204,5 +229,5 @@ export function useVideoPlayback(
     },
   };
 
-  return { variant, src, nonce, preparing, error, notice, retry, handlers };
+  return { variant, src, nonce, preparing, error, notice, retry, handlers, paused, pause, resume };
 }

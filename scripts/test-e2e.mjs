@@ -1036,6 +1036,21 @@ async function sFiles() {
       eq(rr.status, 400, "图片不支持留存时间设置 → 400");
       rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: null });
       ok(rr.status === 200 && rr.data.compatRetention?.days === null, "PATCH compatRetentionDays=null 恢复默认");
+      // 兼容转码暂停 / 继续 / 进度(服务端状态,刷新页面不丢)
+      rr = await admin.get(`/media/${vid2}/compat`);
+      ok(rr.status === 200 && rr.data.paused === false && Array.isArray(rr.data.jobs), "GET /compat 返回 paused=false 与 jobs 数组", rr.buf.toString().slice(0, 150));
+      rr = await admin.post(`/media/${vid2}/compat/pause`);
+      ok(rr.status === 200 && rr.data.paused === true, "POST /compat/pause 暂停转码");
+      rr = await admin.get(`/media/${vid2}`);
+      ok(rr.data?.compatRetention?.paused === true, "详情 compatRetention.paused=true(刷新后仍保持暂停)");
+      rr = await admin.get(`/media/${vid2}/playback?variant=h264&prepare=1`);
+      ok(rr.status === 200 && (rr.data.status === "paused" || rr.data.status === "disabled"), "暂停期间 prepare=1 不会再启动转码", rr.buf.toString().slice(0, 150));
+      rr = await st.upl.post(`/media/${vid2}/compat/pause`);
+      eq(rr.status, 403, "uploader 不能暂停转码");
+      rr = await admin.post(`/media/${vid2}/compat/resume`);
+      ok(rr.status === 200 && rr.data.paused === false, "POST /compat/resume 继续转码");
+      rr = await admin.post(`/media/${id}/compat/pause`);
+      eq(rr.status, 400, "图片不支持暂停转码 → 400");
     }
   }
 

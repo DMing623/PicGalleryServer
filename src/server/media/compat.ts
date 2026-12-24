@@ -34,7 +34,7 @@ import { inspectMp4File } from "./mp4";
  */
 
 export type CompatKind = "remux" | "h264";
-export type CompatState = "idle" | "queued" | "running" | "ready" | "failed" | "disabled";
+export type CompatState = "idle" | "queued" | "running" | "ready" | "failed" | "disabled" | "paused";
 
 export interface CompatStatus {
   variant: CompatKind;
@@ -78,6 +78,8 @@ interface CompatGlobal {
   retention: Map<string, number>;
   retentionLoaded: Promise<void> | null;
   failed: Map<string, { error: string; attempts: number; nextRetryAt: number }>;
+  /** 用户在详情页点了「暂停转码」的视频 id:暂停期间任何播放请求都不会再自动启动转码,直到点「继续转码」(进程内状态,重启后清空) */
+  paused: Set<string>;
   stats: { started: number; completed: number; failed: number; cancelled: number; evicted: number; expired: number; hits: number };
 }
 
@@ -90,11 +92,13 @@ const st: CompatGlobal = (g.__pgsVideoCompat ??= {
   retention: new Map(),
   retentionLoaded: null,
   failed: new Map(),
+  paused: new Set(),
   stats: { started: 0, completed: 0, failed: 0, cancelled: 0, evicted: 0, expired: 0, hits: 0 },
 });
 
 st.retention ??= new Map();
 st.retentionLoaded ??= null;
+st.paused ??= new Set();
 
 /** 留存天数合法范围:0 = 永久,否则 1~3650 天 */
 export const COMPAT_RETENTION_MAX_DAYS = 3650;
@@ -487,6 +491,7 @@ export async function compatStatus(
   const key = keyOf(row.id, ver, kind);
   const job = st.jobs.get(key);
   if (job) return mk(job.queued ? "queued" : "running", job.queued ? 0 : job.progress);
+  if (st.paused.has(row.id)) return mk("paused");
   const fail = st.failed.get(key);
   if (fail && (!prepare || Date.now() < fail.nextRetryAt)) return mk("failed", null, fail.error);
   if (!prepare) return mk("idle");
@@ -529,9 +534,8 @@ export async function describePlayback(row: {
   return { ...plan, compat };
 }
 
-/** 原视频删除/替换/重处理:终止进行中的任务并清除该视频的兼容派生 */
-export function invalidateCompat(id: string): void {
-  if (!ID_RE.test(id)) return;
+/** 终止该视频进行中的兼容任务,并清除它的失败记录与已生成的兼容派生文件 */
+function cancelAndClear(id: string): void {
   for (const [k, j] of st.jobs) {
     if (j.id !== id) continue;
     j.cancelled = true;
@@ -549,6 +553,37 @@ export function invalidateCompat(id: string): void {
       void unlinkQuiet(e.file);
     }
   }
+}
+
+/** 原视频删除/替换/重处理:终止进行中的任务并清除该视频的兼容派生 */
+export function invalidateCompat(id: string): void {
+  if (!ID_RE.test(id)) return;
+  cancelAndClear(id);
+  st.paused.delete(id);
+}
+
+/** 暂停转码:立刻终止进行中/排队的任务(ffmpeg 子进程强杀,临时文件由 runJob 的 finally 删除),并清除已生成的兼容文件 */
+export function pauseCompat(id: string): { cancelled: number } {
+  if (!ID_RE.test(id)) return { cancelled: 0 };
+  let cancelled = 0;
+  for (const j of st.jobs.values()) if (j.id === id) cancelled++;
+  cancelAndClear(id);
+  st.paused.add(id);
+  return { cancelled };
+}
+
+/** 继续转码:解除暂停标记;下一次播放请求(prepare=1)会从头重新开始转码 */
+export function resumeCompat(id: string): void {
+  st.paused.delete(id);
+}
+
+export const isCompatPaused = (id: string): boolean => st.paused.has(id);
+
+/** 该视频当前进行中的兼容任务(详情页「转码进度」用) */
+export function compatJobsOf(id: string): Array<{ variant: CompatKind; status: "queued" | "running"; progress: number }> {
+  const out: Array<{ variant: CompatKind; status: "queued" | "running"; progress: number }> = [];
+  for (const j of st.jobs.values()) if (j.id === id) out.push({ variant: j.kind, status: j.queued ? "queued" : "running", progress: j.queued ? 0 : j.progress });
+  return out;
 }
 onVideoInvalidate(invalidateCompat);
 
@@ -585,6 +620,8 @@ export async function compatRetentionInfo(id: string, days: number | null) {
     days,
     defaultDays: Math.round((config.hd.cacheTtlMs / 86_400_000) * 100) / 100,
     files,
+    paused: st.paused.has(id),
+    jobs: compatJobsOf(id),
   };
 }
 
