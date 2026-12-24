@@ -108,6 +108,22 @@ function useClose(open: boolean, close: () => void) {
   }, [open, close]);
 }
 
+/**
+ * 遮罩(z-index 70)盖在底栏(z-index 40)之上:再次点击触发按钮时实际点中的是遮罩,
+ * 遮罩的 pointerdown 先把菜单关掉,随后(触屏的合成 click / 鼠标抬起)又落到按钮上,
+ * 按钮的 onClick 看到「已关闭」就把它重新打开,表现为「点开后再点一次收不回去」。
+ * 解决:遮罩关闭时记一个时间戳,紧随其后的这次按钮点击视为「收起」的一部分,忽略掉。
+ */
+function useMaskGuard(close: () => void) {
+  const at = useRef(0);
+  const maskClose = useCallback(() => {
+    at.current = Date.now();
+    close();
+  }, [close]);
+  const canToggle = useCallback(() => Date.now() - at.current > 450, []);
+  return { maskClose, canToggle };
+}
+
 /** 以按钮为锚点,在其正上方弹出;`width` 为弹层总宽,水平方向夹在视口内 */
 function Pop({ anchor, width, onClose, children, label }: { anchor: DOMRect; width: number; onClose: () => void; children: ReactNode; label: string }) {
   const vw = typeof window === "undefined" ? 360 : window.innerWidth;
@@ -137,6 +153,7 @@ export function KindMenu({ kind, onPick }: { kind: string; onPick: (v: string) =
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const close = useCallback(() => setAnchor(null), []);
   useClose(!!anchor, close);
+  const { maskClose, canToggle } = useMaskGuard(close);
   const cur = KIND_OPTIONS.find((k) => k.v === kind) ?? KIND_OPTIONS[0];
   return (
     <>
@@ -146,13 +163,16 @@ export function KindMenu({ kind, onPick }: { kind: string; onPick: (v: string) =
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         title="筛选类型:全部 / 图片 / 视频"
-        onClick={(e) => setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect())}
+        onClick={(e) => {
+          if (!canToggle()) return;
+          setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
+        }}
       >
         {cur.icon}
         <span>{cur.label}</span>
       </button>
       {anchor && (
-        <Pop anchor={anchor} width={MAIN_W} onClose={close} label="筛选类型">
+        <Pop anchor={anchor} width={MAIN_W} onClose={maskClose} label="筛选类型">
           <div className="dockpop-col" style={{ width: MAIN_W }}>
             {KIND_OPTIONS.map((o) => (
               <button
@@ -186,6 +206,7 @@ export function SortMenu({ value, onPick }: { value: SortState; onPick: (v: Sort
   const [subTop, setSubTop] = useState(0);
   const close = useCallback(() => setAnchor(null), []);
   useClose(!!anchor, close);
+  const { maskClose, canToggle } = useMaskGuard(close);
 
   // 二级菜单与当前一级项顶部对齐(像右键菜单的飞出子菜单)
   useEffect(() => {
@@ -208,6 +229,7 @@ export function SortMenu({ value, onPick }: { value: SortState; onPick: (v: Sort
         title={`排序:${value.sort === "time" ? "时间" : "大小"} · ${curLabel}`}
         aria-label={`排序方式:${curLabel}`}
         onClick={(e) => {
+          if (!canToggle()) return;
           if (!anchor) setGroup(value.sort);
           setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect());
         }}
@@ -220,7 +242,7 @@ export function SortMenu({ value, onPick }: { value: SortState; onPick: (v: Sort
         <span aria-hidden>{value.order === "desc" ? "↓" : "↑"}</span>
       </button>
       {anchor && (
-        <Pop anchor={anchor} width={MAIN_W + GAP + SUB_W} onClose={close} label="排序方式">
+        <Pop anchor={anchor} width={MAIN_W + GAP + SUB_W} onClose={maskClose} label="排序方式">
           <div className="relative" style={{ width: MAIN_W + GAP + SUB_W, height: "auto" }}>
             <div ref={colRef} className="dockpop-col" style={{ width: MAIN_W }}>
               {SORT_GROUPS.map((g) => (

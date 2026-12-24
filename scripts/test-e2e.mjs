@@ -1200,6 +1200,27 @@ async function sMedia() {
   ok(r.status === 200, "batch reprocess");
   await sleep(500);
   await waitProcessed(admin, ids.slice(0, 2));
+  // 全选范围(scope):前端只传筛选条件 + 被排除的 id,由后端解析;count / ids 不要求编辑权限
+  {
+    const scope = { album: st.A.code, kind: "image" };
+    const listed = [];
+    for (let cur = null, g = 0; g < 50; g++) {
+      const pg = (await admin.get(`/media?album=${st.A.code}&kind=image&limit=100${cur ? `&cursor=${encodeURIComponent(cur)}` : ""}`)).data;
+      listed.push(...pg.items.map((i) => i.id));
+      if (!pg.nextCursor) break;
+      cur = pg.nextCursor;
+    }
+    r = await admin.post("/media/batch", { action: "count", scope });
+    eq(r.data?.affected, listed.length, "scope count = 列表总数");
+    r = await admin.post("/media/batch", { action: "count", scope, exclude: ids });
+    eq(r.data?.affected, listed.length - ids.length, "scope count 扣除 exclude");
+    r = await admin.post("/media/batch", { action: "ids", scope, exclude: ids });
+    ok(Array.isArray(r.data?.ids) && r.data.ids.length === listed.length - ids.length && ids.every((x) => !r.data.ids.includes(x)), "scope ids 不含被排除项");
+    r = await admin.post("/media/batch", { action: "move", scope, exclude: listed.filter((x) => !ids.includes(x)), album: st.A1.code });
+    ok(r.status === 200 && r.data.affected === ids.length, "scope move:只移动未被排除的 3 项", r.buf.toString().slice(0, 200));
+    r = await admin.post("/media/batch", { action: "move", ids, album: st.A.code });
+    eq(r.data?.affected, 3, "scope move 后移回原相册");
+  }
   r = await admin.post("/media/batch", { action: "frobnicate", ids });
   eq(r.status, 400, "未知 batch action → 400");
   r = await admin.post("/media/batch", { action: "delete", ids: [] });

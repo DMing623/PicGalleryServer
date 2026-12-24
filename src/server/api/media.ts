@@ -64,8 +64,9 @@ route("DELETE", "/media/:id", "media.delete", async (ctx) => {
 
 route("POST", "/media/batch", "user", async (ctx) => {
   const body = await readJson(ctx.req);
-  const need = body.action === "delete" ? "media.delete" : "media.edit";
-  if (!can(ctx.user, need)) throw E.forbidden(`需要权限: ${need}`);
+  // count / ids 只是「全选范围」的只读解析(受可见性约束),不要求编辑权限(打包分享等也要用)
+  const need = body.action === "delete" ? "media.delete" : body.action === "count" || body.action === "ids" ? null : "media.edit";
+  if (need && !can(ctx.user, need)) throw E.forbidden(`需要权限: ${need}`);
   return batchAction(body, ctx.user!);
 });
 
