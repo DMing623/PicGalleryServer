@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { randomUUID } from "node:crypto";
 import { authenticate, can, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";

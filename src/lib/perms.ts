@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 称号(角色)与功能权限的静态定义。服务端(server/permissions.ts)与前端(设置页「权限管理」)共用,
  * 本文件不得依赖任何服务端模块。

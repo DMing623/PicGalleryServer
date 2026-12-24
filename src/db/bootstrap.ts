@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { dbKind, pool, rawQuery } from "./index";
 import { sql } from "drizzle-orm";
 

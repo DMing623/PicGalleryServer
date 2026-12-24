@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { visibleIds } from "../albums";
 import { createFolder, deleteFolder, favState, listFolders, removeFavorite, removeFavorites, renameFolder, setFavorite } from "../favorites";
 import { E, intParam, readJson } from "../http";

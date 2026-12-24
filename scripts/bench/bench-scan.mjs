@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 挂载目录扫描基准(P2-6):在一个平铺目录里放 N 个小 JPEG,对挂载相册执行一次扫描(等待结束),
  * 记录扫描耗时与进程峰值 RSS(相对扫描前),用来判断 albums.ts#scanAlbum「整目录进内存」是否需要改成流式。

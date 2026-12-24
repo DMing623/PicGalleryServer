@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 媒体处理内存/耗时基准:每个「素材 × 场景 × 并发」单独起一个子进程,取干净的峰值(VmHWM)。
  * 不需要 root、不联网、不需要数据库;在容器内运行最接近线上(jemalloc + MALLOC_ARENA_MAX=2)。

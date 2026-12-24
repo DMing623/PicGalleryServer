@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * REST API 端到端黑盒测试(对【正在运行】的服务)。覆盖:
  *   健康/认证/限流 · 用户与角色权限 · 受管相册(local)树与可见性 · 上传/去重/多格式/损坏文件 · 元数据(EXIF/AI/视频/NASA)
@@ -483,12 +483,23 @@ async function sUpload() {
     const [o1, o2] = up.data?.results ?? [];
     ok(o1?.status === "created" && o2?.status === "created", "issue13 样本上传成功", JSON.stringify(up.data?.results));
     if (o1?.id) {
-      const x = (await admin.get(`/media/${o1.id}`)).data;
+      // 上传后元数据在后台队列里提取:轮询到离开 pending 再断言(CI 冷启动 + 视频转码并发时,仅靠 wait=1 偶发读到未处理完的记录)
+      let x = (await admin.get(`/media/${o1.id}`)).data;
+      for (let i = 0; i < 60 && (!x?.status || x.status === "pending" || !x.takenAt); i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        x = (await admin.get(`/media/${o1.id}`)).data;
+      }
+      const diag = `status=${x?.status} error=${x?.error} takenAt=${x?.takenAt}`;
+      ok(!!x?.takenAt, "issue13 偏移样本已处理完成", diag);
       eq(new Date(x.takenAt).toISOString(), "2021-07-20T03:00:00.000Z", "带 OffsetTimeOriginal:takenAt = 墙上时间 + 偏移(与 TZ 无关)");
       eq(x.meta?.summary?.time?.taken, "2021-07-20T03:00:00.000Z", "summary.time.taken 与 takenAt 口径一致");
     }
     if (o2?.id) {
-      const x = (await admin.get(`/media/${o2.id}`)).data;
+      let x = (await admin.get(`/media/${o2.id}`)).data;
+      for (let i = 0; i < 60 && x?.status === "pending"; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        x = (await admin.get(`/media/${o2.id}`)).data;
+      }
       ok(x.status === "ready" && !("BadKey" in (x.meta?.text ?? {})), "畸形 iTXt 块被忽略,不产生回绕的垃圾文本", JSON.stringify(x.meta?.text));
     }
     for (const x of [o1, o2]) if (x?.id) await admin.del(`/media/${x.id}?purge=1`);
@@ -1025,6 +1036,21 @@ async function sFiles() {
       eq(rr.status, 400, "图片不支持留存时间设置 → 400");
       rr = await admin.patch(`/media/${vid2}`, { compatRetentionDays: null });
       ok(rr.status === 200 && rr.data.compatRetention?.days === null, "PATCH compatRetentionDays=null 恢复默认");
+      // 兼容转码暂停 / 继续 / 进度(服务端状态,刷新页面不丢)
+      rr = await admin.get(`/media/${vid2}/compat`);
+      ok(rr.status === 200 && rr.data.paused === false && Array.isArray(rr.data.jobs), "GET /compat 返回 paused=false 与 jobs 数组", rr.buf.toString().slice(0, 150));
+      rr = await admin.post(`/media/${vid2}/compat/pause`);
+      ok(rr.status === 200 && rr.data.paused === true, "POST /compat/pause 暂停转码");
+      rr = await admin.get(`/media/${vid2}`);
+      ok(rr.data?.compatRetention?.paused === true, "详情 compatRetention.paused=true(刷新后仍保持暂停)");
+      rr = await admin.get(`/media/${vid2}/playback?variant=h264&prepare=1`);
+      ok(rr.status === 200 && (rr.data.status === "paused" || rr.data.status === "disabled"), "暂停期间 prepare=1 不会再启动转码", rr.buf.toString().slice(0, 150));
+      rr = await st.upl.post(`/media/${vid2}/compat/pause`);
+      eq(rr.status, 403, "uploader 不能暂停转码");
+      rr = await admin.post(`/media/${vid2}/compat/resume`);
+      ok(rr.status === 200 && rr.data.paused === false, "POST /compat/resume 继续转码");
+      rr = await admin.post(`/media/${id}/compat/pause`);
+      eq(rr.status, 400, "图片不支持暂停转码 → 400");
     }
   }
 
@@ -1189,6 +1215,27 @@ async function sMedia() {
   ok(r.status === 200, "batch reprocess");
   await sleep(500);
   await waitProcessed(admin, ids.slice(0, 2));
+  // 全选范围(scope):前端只传筛选条件 + 被排除的 id,由后端解析;count / ids 不要求编辑权限
+  {
+    const scope = { album: st.A.code, kind: "image" };
+    const listed = [];
+    for (let cur = null, g = 0; g < 50; g++) {
+      const pg = (await admin.get(`/media?album=${st.A.code}&kind=image&limit=100${cur ? `&cursor=${encodeURIComponent(cur)}` : ""}`)).data;
+      listed.push(...pg.items.map((i) => i.id));
+      if (!pg.nextCursor) break;
+      cur = pg.nextCursor;
+    }
+    r = await admin.post("/media/batch", { action: "count", scope });
+    eq(r.data?.affected, listed.length, "scope count = 列表总数");
+    r = await admin.post("/media/batch", { action: "count", scope, exclude: ids });
+    eq(r.data?.affected, listed.length - ids.length, "scope count 扣除 exclude");
+    r = await admin.post("/media/batch", { action: "ids", scope, exclude: ids });
+    ok(Array.isArray(r.data?.ids) && r.data.ids.length === listed.length - ids.length && ids.every((x) => !r.data.ids.includes(x)), "scope ids 不含被排除项");
+    r = await admin.post("/media/batch", { action: "move", scope, exclude: listed.filter((x) => !ids.includes(x)), album: st.A1.code });
+    ok(r.status === 200 && r.data.affected === ids.length, "scope move:只移动未被排除的 3 项", r.buf.toString().slice(0, 200));
+    r = await admin.post("/media/batch", { action: "move", ids, album: st.A.code });
+    eq(r.data?.affected, 3, "scope move 后移回原相册");
+  }
   r = await admin.post("/media/batch", { action: "frobnicate", ids });
   eq(r.status, 400, "未知 batch action → 400");
   r = await admin.post("/media/batch", { action: "delete", ids: [] });
@@ -1310,7 +1357,7 @@ async function sMedia() {
   eq(r.status, 404, "media=delete 后文件记录不存在");
   if (DATA) ok(!fs.existsSync(path.join(DATA, "albums", T1.code)), "相册目录已删除");
   const blkInnerRow = (await admin.get("/blocklist")).data.items.find((b) => b.filename === `blk-inner-${tag}.jpg`);
-  ok(!!blkInnerRow, "相册删除后黑名单记录仍保留");
+  ok(!!blkInnerRow, "相册删除后黑名单记录仍保留", JSON.stringify(((await admin.get("/blocklist")).data.items || []).map((b) => b.filename)));
   if (blkInnerRow) {
     r = await admin.post(`/blocklist/${blkInnerRow.id}/restore`);
     ok(r.status === 200, "原相册被删后黑名单文件仍可从 _inbox 恢复");

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { GAME_IDS, GAME_LABELS, LEVEL_NAMES, gameParams, verifyGame, type GameId } from "@/lib/gate-games";
 import { SEQ_MAX, validSequence } from "@/lib/zodiac";

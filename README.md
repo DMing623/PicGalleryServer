@@ -1,11 +1,11 @@
 # PicGalleryServer
 
 [![构建](https://github.com/DMing623/PicGalleryServer/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/DMing623/PicGalleryServer/actions/workflows/docker-publish.yml)
-[![许可证:非商业](https://img.shields.io/badge/License-PolyForm--Noncommercial--1.0.0%20(Noncommercial)-blue.svg)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
 自托管的图片与视频相册服务。把照片和视频放在自己的服务器上,用漂亮的毛玻璃界面浏览、搜索、分享,并且原图受保护。
 
-> ⚠️ **许可证**:本项目采用 **PolyForm Noncommercial License 1.0.0** —— 源码公开,可自由使用、修改与再分发,但**仅限非商业用途**;修改后再分发必须保留本项目的归属声明(`Required Notice:`)与许可证副本。注意这**不是开源许可证**(开源不允许限制商业用途),准确说法是「非商业许可」。完整条款见 [LICENSE](./LICENSE)。
+> 本项目采用 **MIT 许可证**,可自由使用、修改、再分发(含商业用途),保留版权与许可声明即可。
 
 ## ✨ 功能
 
@@ -39,6 +39,8 @@
 | **站点设置** | 设置页采用「左侧分组导航 + 右侧分区卡片」布局(手机上为顶部横向标签栏),当前分区会记在网址 `#` 后,刷新不丢;包含:站点名称与图标、主题配色与明暗、启动页(内置动画或你自己的 https 图片/视频/网页)、时区、是否允许游客浏览。 |
 | **系统状态** | 处理队列、内存与缓存占用、疑似损坏文件清理、高清预览安全事件。 |
 | **API 与命令行** | 所有操作都能通过 REST API 或零依赖命令行 `pgs` 完成。 |
+
+- **AI 生图工作台**(设置 → 其他 → 生图,默认仅管理员):对接任意 OpenAI 兼容接口(http/https + API Key,服务端请求,Key 加密保存);模型列表点选、尺寸比例 / 分辨率 / 质量等参数;图生图支持本地上传或从相册点选多张;批量任务可指定参考图相册、每次抽图张数与并发数;结果默认进「未归类」,也可指定相册。
 
 ### 三、细节与体验
 
@@ -471,43 +473,9 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 
 ## 📜 许可证
 
-本项目采用 **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)**(SPDX 标识:`PolyForm-Noncommercial-1.0.0`),这是一套由 PolyForm Project 发布的**非商业许可证**。完整条款见 [LICENSE](./LICENSE),归属声明见 [NOTICE](./NOTICE)。
+本项目采用 [MIT License](./LICENSE)(SPDX:`MIT`)。可自由使用、复制、修改、合并、发布、分发、再许可和销售,只需在副本或实质性部分中保留版权声明与许可声明。软件按「原样」提供,不附带任何担保。
 
-> 关于措辞:本许可证**不是开源许可证**。按 OSI 的《开源定义》,开源许可证不得限制商业用途,而本许可证明确禁止商业使用,因此它属于「源码公开、但非商业」的许可模式(source-available / noncommercial),而不是 open source。请勿把本项目描述为「开源软件」,准确说法是「非商业许可的公开源码软件」。
-
-| 你可以 | 你不可以 |
-|---|---|
-| ✅ 个人学习、研究、实验与业余项目 | ❌ 任何商业用途(收费托管、出售、集成盈利等) |
-| ✅ 教育机构、慈善组织、科研机构的非商业使用 | ❌ 将本项目作为付费产品的一部分交付 |
-| ✅ 修改本项目并制作衍生作品 | ❌ 删除或隐去 `Required Notice:` 归属声明 |
-| ✅ 向本项目提交贡献 | ❌ 分发时附带的许可证与声明不完整 |
-
-### 不可商用
-
-许可证的 **Noncommercial Purposes** 条款规定:「Any noncommercial purpose is a permitted purpose.」即**只有非商业目的**才属于授权范围。
-
-- 允许:个人学习研究、非盈利的业余项目、公益与教育机构使用、向本项目提交贡献
-- 禁止:对外收费的托管或订阅服务、将本项目打包进付费产品、基于本项目提供有偿服务
-- 商业使用需另行获得著作权人的书面授权
-
-### 修改后必须提到本项目
-
-许可证的 **Notices** 条款要求:任何获得本软件部分副本的人,都必须同时获得许可证副本(或官方 URL),以及所有以 `Required Notice:` 开头的纯文本行。
-
-因此,若你修改了本项目并对外分发(源码、容器镜像、二进制等任何形式),请务必保留:
-
-1. **[LICENSE](./LICENSE)** 全文(或官方 URL `https://polyformproject.org/licenses/noncommercial/1.0.0`);
-2. **[NOTICE](./NOTICE)** 文件,其中包含必须原样传递的声明行:
-
-   ```text
-   Required Notice: Copyright (c) 2026 DMing623 (https://github.com/DMing623/PicGalleryServer)
-   ```
-
-3. 各源文件顶部的 `SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0` 标识;
-4. 在 README 或产品说明中注明本项目来源:https://github.com/DMing623/PicGalleryServer
-
-> 许可证的 **Changes and New Works License** 条款允许你为任何许可用途制作修改与新作品;但附加的许可条款不得与本许可证冲突,也不能放宽其非商业限制。
-
+第三方依赖(含镜像内的 FFmpeg 等)各自遵循其原有许可证。
 ## 📄 说明
 
 开发者文档(目录结构、API、扩展方式)见 [project.md](./project.md)。

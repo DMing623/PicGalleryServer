@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 测试素材准备:从 NASA Image and Video Library 下载真实图片/视频,并合成若干边界文件。
  *

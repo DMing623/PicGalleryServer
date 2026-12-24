@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 按指定 IANA 时区做「日历日」换算的纯函数(前后端共用,无 IO)。
  * 图库「时间线」以天为最小单位:一天 = 站点时区(设置 → 系统状态 → 时区)里的 00:00 ~ 次日 00:00,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: MIT
 #
 # docker-compose.yml 的「变量传递」校验:不启动任何容器、不需要 root、不需要守护进程(只要 docker compose CLI)。
 # 用 `docker compose config --format json` 解析 compose 对不同 .env 的展开结果,验证:

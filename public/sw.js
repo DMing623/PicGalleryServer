@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+/* SPDX-License-Identifier: MIT
  * PicGalleryServer Service Worker
  * - 仅缓存「应用外壳」静态资源(/_next/static/、图标),用于可安装与更快启动
  * - 绝不缓存 /api/ 与 /f/(包含高清预览、原图、登录态数据),保证每次访问都在服务端校验权限

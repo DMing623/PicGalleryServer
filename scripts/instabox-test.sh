@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: MIT
 #
 # 在 InstaBox 测试机上:把运行中的容器更新为新镜像,并跑容器测试(test-docker.sh)。
 #

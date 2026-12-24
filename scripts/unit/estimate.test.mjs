@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
 import { estimateMemory, megapixelsFromSize, limitMessage, pixelLimitMessage, NON_CORRUPT_ERROR_PREFIXES } from "../../src/server/media/estimate.ts";

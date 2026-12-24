@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 进程内任务队列:负责「任务清单 / 去重 / 重试 / dirty 补跑」;
  * 「何时可以开跑」只由 admission.ts 的 Scheduler 决定(类别并发 → 内存预算 → FIFO + 老化)。

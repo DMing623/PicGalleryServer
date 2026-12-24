@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 全链路矩阵编排:对每个数据库驱动(PostgreSQL / SQLite)启动一个全新的服务实例,
  * 依次跑 e2e → cli → hd → 重启持久化检查,最后汇总。需要已 `npm run build`。
@@ -7,7 +7,7 @@
  * 用法:
  *   node scripts/test-matrix.mjs                         # 两种数据库全跑
  *   node scripts/test-matrix.mjs --drivers sqlite        # 只跑 SQLite
- *   node scripts/test-matrix.mjs --only e2e,cli          # 只跑指定套件(e2e|cli|hd|restart)
+ *   node scripts/test-matrix.mjs --only e2e,cli          # 只跑指定套件(e2e|cli|hd|imagegen|media|restart)
  *   node scripts/test-matrix.mjs --static                # 先做 typecheck + lint + build
  *   node scripts/test-matrix.mjs --keep                  # 结束后保留 /tmp/pgs-run-* 以便排查
  *
@@ -27,7 +27,7 @@ import { Client, ROOT, resetPgDb, startServer } from "./lib/harness.mjs";
 const { values: a } = parseArgs({
   options: {
     drivers: { type: "string", default: "postgres,sqlite" },
-    only: { type: "string", default: "e2e,cli,hd,media,restart" },
+    only: { type: "string", default: "e2e,cli,hd,imagegen,media,restart" },
     static: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     "e2e-only": { type: "string", default: "" },
@@ -118,6 +118,10 @@ for (const driver of a.drivers.split(",")) {
     if (suites.has("hd")) {
       const code = await run(process.execPath, ["scripts/test-hd.mjs"], { ...common, DATA_DIR: dataDir });
       results.push({ name: `${label}:hd`, ok: code === 0 });
+    }
+    if (suites.has("imagegen")) {
+      const code = await run(process.execPath, ["scripts/test-imagegen.mjs"], { ...common, DATA_DIR: dataDir });
+      results.push({ name: `${label}:imagegen`, ok: code === 0 });
     }
     if (suites.has("media")) {
       // 媒体内存治理:单独起一个 MEDIA_MAX_INPUT_MP=10、MEDIA_MAX_STREAM_MP=10、SHARP_CONCURRENCY=1 的服务,验证 [LIMIT] 与观测字段

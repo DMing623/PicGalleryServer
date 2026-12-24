@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 // 准入控制 / 分池调度 / 压力状态机的纯逻辑测试(不依赖 sharp / DB / 网络)
 import test from "node:test";
 import assert from "node:assert/strict";

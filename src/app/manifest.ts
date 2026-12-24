@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import type { MetadataRoute } from "next";
 import { manifestThemeColor } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";

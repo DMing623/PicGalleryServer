@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 运行时观测:RSS 滑动窗口峰值、事件循环延迟、cgroup 水位、sharp 计数器。
  * 采样器每秒一次、unref(不阻止进程退出);状态挂在 globalThis,开发热重载下只有一份。

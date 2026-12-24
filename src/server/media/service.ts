@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { favorites, media } from "@/db/schema";
@@ -472,7 +472,65 @@ export async function filterVisibleIds(ids: string[], user: AuthUser | null): Pr
   return out;
 }
 
-export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown }, user: AuthUser) {
+/** 「全选」范围:与列表查询同一组筛选参数(由后端解析成 id 列表,前端不必把所有页都加载下来) */
+export interface BatchScope {
+  album?: string | null;
+  q?: string | null;
+  kind?: string | null;
+  recursive?: boolean;
+  by?: "sort" | "upload";
+  from?: string | null;
+  to?: string | null;
+}
+
+/** 范围选择的上限:与列表翻页同一套可见性规则,避免一次操作拖垮进程 */
+export const SCOPE_MAX = 50_000;
+
+function parseScope(raw: unknown): BatchScope {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const s = (k: string) => (typeof o[k] === "string" && o[k] ? String(o[k]) : null);
+  return { album: s("album"), q: s("q"), kind: s("kind"), recursive: o.recursive === true || o.recursive === 1 || o.recursive === "1", by: o.by === "upload" ? "upload" : "sort", from: s("from"), to: s("to") };
+}
+
+/** 按范围逐页(200/页)翻出所有可见文件 id,去掉 exclude;不返回完整对象,内存只占 id */
+export async function resolveScopeIds(scope: BatchScope, exclude: Set<string>, user: AuthUser): Promise<string[]> {
+  const out: string[] = [];
+  let cursor: string | null = null;
+  for (let guard = 0; guard < Math.ceil(SCOPE_MAX / 200) + 5; guard++) {
+    const page: { items: Array<{ id: string }>; nextCursor: string | null } = await listMedia({ user, ...scope, cursor, limit: 200, order: "desc", sort: "time", includeFailed: can(user, "media.edit") });
+    for (const it of page.items) if (!exclude.has(it.id)) out.push(it.id);
+    if (!page.nextCursor || out.length >= SCOPE_MAX) break;
+    cursor = page.nextCursor;
+  }
+  return out.slice(0, SCOPE_MAX);
+}
+
+export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown}, user: AuthUser) {
+  // 范围模式(前端「全选」):不传 ids,而是传列表筛选条件 + 被反选掉的 exclude,由后端解析成 id
+  if (body.scope && typeof body.scope === "object") {
+    const exclude = new Set(Array.isArray(body.exclude) ? body.exclude.slice(0, 20_000).map(String) : []);
+    const resolved = await resolveScopeIds(parseScope(body.scope), exclude, user);
+    if (body.action === "count") return { affected: resolved.length, capped: resolved.length >= SCOPE_MAX };
+    if (body.action === "ids") return { affected: resolved.length, ids: resolved.slice(0, 5000), capped: resolved.length > 5000 };
+    if (!resolved.length) {
+      if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
+      if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+      return { affected: 0 };
+    }
+    // 分块执行,避免单条 SQL 参数过多(pg 上限 65535 / sqlite 32766)
+    let affected = 0;
+    const failed: Array<{ id: string; error: string }> = [];
+    const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+    for (let i = 0; i < resolved.length; i += 1000) {
+      const r = (await batchAction({ action: body.action, ids: resolved.slice(i, i + 1000), album: body.album, purge: body.purge }, user)) as { affected: number; failed?: typeof failed; results?: typeof results };
+      affected += r.affected;
+      if (r.failed) failed.push(...r.failed);
+      if (r.results) results.push(...r.results);
+    }
+    if (body.action === "delete") return { affected, purge: body.purge === true, failed };
+    if (body.action === "move") return { affected, results };
+    return { affected };
+  }
   if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 2000) throw E.badRequest("ids 必须是 1~2000 个 id 的数组");
   const requested = [...new Set(body.ids.map(String))];
   // 对象级可见性:看不见的文件视同不存在(静默忽略,不泄露存在性)

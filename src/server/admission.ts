@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 媒体处理的【单点准入控制】(纯逻辑,无任何项目内依赖,便于 node:test 单测)。
  *

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /** 单值缓存。Promise 身份就是当前代数;失效不打断旧调用者,但新调用者绝不等待旧查询。 */
 export function asyncCache<T>(ttlMs: number, load: () => Promise<T>, now = Date.now) {
   let value: { data: T; until: number } | undefined;

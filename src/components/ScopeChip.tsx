@@ -1,5 +1,5 @@
 "use client";
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 
 import { memo, useEffect, useState } from "react";
 import { api } from "@/lib/api";

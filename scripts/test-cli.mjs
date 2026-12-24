@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 命令行(cli/pgs.mjs)黑盒测试:对【正在运行】的服务逐条执行子命令,校验退出码、输出与服务端状态。
  * 覆盖:参数错误 / 凭据(令牌、环境变量、stdin、错误密码) / login·logout / status / album 全套 / upload(目录、递归、

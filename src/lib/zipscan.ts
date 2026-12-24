@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 浏览器端读取 ZIP 中央目录(只读文件末尾与目录区,不读压缩数据),用于在上传前提示压缩包内是否有嵌套文件夹。
  * 支持 ZIP64;文件名按 UTF-8 标志 / 合法 UTF-8 / GB18030 依次解码(与服务端解压一致)。读取失败返回 null(界面照常可用)。

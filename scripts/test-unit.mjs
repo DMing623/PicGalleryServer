@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 纯逻辑单元测试入口(node:test,零依赖,不需要构建/数据库/Docker/root)。
  * 被测模块(src/server 下不引用项目内其它模块的纯函数文件)直接以 .ts 导入,

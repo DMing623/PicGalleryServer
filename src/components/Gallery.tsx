@@ -1,5 +1,5 @@
 "use client";
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
@@ -295,10 +295,18 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const canShare = can("share");
   const selectable = !!album && (canMove || canDelete || canShare);
   const [packing, setPacking] = useState(false);
+  const [packIds, setPackIds] = useState<string[] | null>(null);
   /** 挂载相册(dir_ 开头,含自动生成的子目录相册):删除只会进黑名单,不会动服务器文件 */
   const isMounted = !!album && album.startsWith("dir_");
   const [selecting, setSelecting] = useState(false);
+  /**
+   * 选择模型:selAll=false 时 selected 是「被选中的 id」;selAll=true(全选范围)时 selected 是「被反选掉的 id」,
+   * 其余当前筛选下的所有文件都算选中——包括还没加载的分页,是否选中完全由后端按筛选条件解析,前端不展开、不翻页。
+   */
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [selAll, setSelAll] = useState(false);
+  /** 全选范围时,当前筛选下的文件总数(后端统计;未返回前为 null) */
+  const [scopeTotal, setScopeTotal] = useState<number | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [moving, setMoving] = useState(false);
   const itemsRef = useRef<MediaItem[]>([]);
@@ -336,6 +344,8 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const exitSelect = useCallback(() => {
     setSelecting(false);
     setSelected(new Set());
+    setSelAll(false);
+    setScopeTotal(null);
   }, []);
 
   // 离开相册 / 切换视图 / 无权限时退出多选;Esc 退出
@@ -377,37 +387,83 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     [params, listPath, startRequest],
   );
 
-  /** 全选:先把剩余分页全部加载(上限 2000 项,与批量接口一致),再选中全部 */
-  const selectAll = useCallback(async () => {
-    const generation = viewGeneration.current;
-    const CAP = 2000;
+  /** 后端解析「全选范围」所用的筛选条件(与列表查询同一组参数) */
+  const scopeOf = useCallback(() => {
+    const p = params as Record<string, unknown>;
+    const o: Record<string, unknown> = {};
+    for (const k of ["album", "recursive", "q", "kind", "by", "from", "to"]) if (p[k] !== undefined && p[k] !== "" && p[k] !== null) o[k] = p[k];
+    if (o.recursive === 1) o.recursive = true;
+    if (o.recursive === 0) delete o.recursive;
+    return o;
+  }, [params]);
+
+  /** 当前选择对应的批量接口请求体片段:全选范围 → scope + exclude;否则 ids */
+  const selectionBody = useCallback(
+    () => (selAll ? { scope: scopeOf(), exclude: [...selected] } : { ids: [...selected] }),
+    [selAll, selected, scopeOf],
+  );
+
+  const fetchScopeTotal = useCallback(async () => {
+    const gen = viewGeneration.current;
+    try {
+      const r = await api<{ affected: number }>("/media/batch", { method: "POST", json: { action: "count", scope: scopeOf() } });
+      if (gen === viewGeneration.current) setScopeTotal(r.affected);
+    } catch {
+      /* 统计失败不影响选择本身 */
+    }
+  }, [scopeOf]);
+
+  /** 全选:立刻生效(只是切换一个标记,当前看到的这一片瞬间打勾),总数与实际操作都交给后端 */
+  const selectAll = useCallback(() => {
+    setSelected(new Set());
+    setSelAll(true);
+    void fetchScopeTotal();
+  }, [fetchScopeTotal]);
+
+  /** 反选:翻转模型即可(被选 ↔ 被排除),无需遍历任何文件 */
+  const invertSelect = useCallback(() => {
+    setSelAll((v) => {
+      if (!v) void fetchScopeTotal();
+      return !v;
+    });
+  }, [fetchScopeTotal]);
+
+  const clearSelect = useCallback(() => {
+    setSelected(new Set());
+    setSelAll(false);
+  }, []);
+
+  // 筛选条件变了:全选范围随之失效
+  useEffect(() => {
+    setSelAll(false);
+    setScopeTotal(null);
+    setSelected(new Set());
+  }, [params]);
+
+  const selCount = selAll ? Math.max(0, (scopeTotal ?? items.length) - selected.size) : selected.size;
+  const isChecked = (id: string) => (selAll ? !selected.has(id) : selected.has(id));
+
+  /** 打包:全选范围时先让后端把范围解析成 id(最多 5000 个,与打包接口上限一致) */
+  async function startPack() {
+    if (!selCount) return;
+    if (!selAll) {
+      setPackIds([...selected]);
+      setPacking(true);
+      return;
+    }
     setBulkBusy(true);
     try {
-      for (let guard = 0; guard < 60 && cursorRef.current && itemsRef.current.length < CAP; guard++) {
-        if (generation !== viewGeneration.current) return;
-        if (busy.current) {
-          await new Promise((r) => setTimeout(r, 120));
-          continue;
-        }
-        await fetchPage(false);
-        await new Promise((r) => setTimeout(r, 40)); // 等 React 提交 items,itemsRef 才会更新
-      }
-      if (generation !== viewGeneration.current) return;
-      const all = itemsRef.current.slice(0, CAP);
-      setSelected(new Set(all.map((i) => i.id)));
-      if (cursorRef.current || itemsRef.current.length > CAP) void dlg.alert(`单次最多选择 ${CAP} 项,已选中前 ${CAP} 项;其余文件请分批操作。`);
+      const r = await api<{ ids: string[]; capped: boolean }>("/media/batch", { method: "POST", json: { action: "ids", ...selectionBody() } });
+      if (!r.ids.length) return void dlg.alert("当前选择里没有可打包的文件。");
+      if (r.capped) void dlg.alert("单次最多打包 5000 个文件,已选取前 5000 个;其余请分批打包。");
+      setPackIds(r.ids);
+      setPacking(true);
+    } catch (e) {
+      void dlg.alert((e as Error).message, "打包失败");
     } finally {
       setBulkBusy(false);
     }
-  }, [fetchPage, dlg]);
-
-  const invertSelect = useCallback(() => {
-    setSelected((prev) => {
-      const next = new Set<string>();
-      for (const it of itemsRef.current) if (!prev.has(it.id)) next.add(it.id);
-      return next;
-    });
-  }, []);
+  }
 
   /** 弹出删除确认框:返回是否物理删除源文件;取消返回 null */
   async function askDeleteMode(n: number, canPurge: boolean): Promise<boolean | null> {
@@ -435,14 +491,14 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
 
   /** 批量删除:受管相册可勾选「同时删除服务器文件」(需 media.purge);挂载相册一律只进删除黑名单 */
   async function deleteSelected() {
-    const ids = [...selected];
-    if (!ids.length || !canDelete) return;
+    const n = selCount;
+    if (!n || !canDelete) return;
     const canPurge = can("media.purge") && !isMounted;
     // 确认框打开期间,Esc 只关闭确认框,不退出多选
     confirmingRef.current = true;
     let purge: boolean | null;
     try {
-      purge = await askDeleteMode(ids.length, canPurge);
+      purge = await askDeleteMode(n, canPurge);
     } finally {
       // 延后一拍释放,避免关闭确认框的那次 Esc 同时触发退出多选
       setTimeout(() => {
@@ -453,21 +509,28 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     setBulkBusy(true);
     try {
       const names = new Map(itemsRef.current.map((i) => [i.id, i.filename]));
+      const wasAll = selAll;
+      const body = selectionBody();
       const r = await api<{ affected: number; failed: Array<{ id: string; error: string }> }>("/media/batch", {
         method: "POST",
-        json: { action: "delete", ids, purge },
+        json: { action: "delete", ...body, purge },
       });
       // 记录已删除(即使源文件删除失败,记录也已移除);全部从当前列表移除
-      const gone = new Set(ids);
-      setItems((prev) => prev.filter((x) => !gone.has(x.id)));
+      if (wasAll) void fetchPage(true);
+      else {
+        const gone = new Set((body as { ids: string[] }).ids);
+        setItems((prev) => prev.filter((x) => !gone.has(x.id)));
+      }
       setSelected(new Set());
+      setSelAll(false);
+      setScopeTotal(null);
       setSelecting(false);
       window.dispatchEvent(new Event("pgs:albums"));
       if (r.failed?.length) {
         void dlg.alert(
           <div className="space-y-1 text-sm">
             <p>
-              已删除 {ids.length} 项记录,其中 {r.failed.length} 个源文件未能从服务器删除:
+              已删除 {r.affected ?? n} 项记录,其中 {r.failed.length} 个源文件未能从服务器删除:
             </p>
             <ul className="max-h-48 list-disc space-y-0.5 overflow-y-auto pl-5 text-xs">
               {r.failed.slice(0, 20).map((f) => (
@@ -488,16 +551,19 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   }
 
   async function moveSelected(target: string | null) {
-    const ids = [...selected];
-    if (!ids.length) return;
+    if (!selCount) return;
+    const wasAll = selAll;
     const r = await api<{ affected: number; results: Array<{ id: string; ok: boolean; error?: string }> }>("/media/batch", {
       method: "POST",
-      json: { action: "move", ids, album: target },
+      json: { action: "move", ...selectionBody(), album: target },
     });
     const okIds = new Set(r.results.filter((x) => x.ok).map((x) => x.id));
     const failed = r.results.filter((x) => !x.ok);
     // 已移走的文件从当前相册的列表中移除(它们现在属于别的相册)
-    setItems((prev) => prev.filter((x) => !okIds.has(x.id)));
+    if (wasAll) void fetchPage(true);
+    else setItems((prev) => prev.filter((x) => !okIds.has(x.id)));
+    setSelAll(false);
+    setScopeTotal(null);
     setSelected(new Set(failed.map((x) => x.id)));
     setMoving(false);
     if (!failed.length) setSelecting(false);
@@ -770,7 +836,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
             {segs.map((seg) => {
               if (seg.kind === "gap") return <div key={seg.key} aria-hidden style={{ height: seg.h, flex: "none" }} />;
               const { it, idx, ar } = seg.t;
-              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} selecting={selecting} checked={selecting && selected.has(it.id)} canFav={!!me?.user} onSelect={handleSelect} />;
+              return <MasonryTile key={it.id} it={it} idx={idx} ar={ar} selecting={selecting} checked={selecting && isChecked(it.id)} canFav={!!me?.user} onSelect={handleSelect} />;
             })}
           </div>
         ))}
@@ -810,23 +876,23 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       {selectable && active && (
         <SelectionBall
           selecting={selecting}
-          count={selected.size}
+          count={selCount}
           busy={bulkBusy}
           onToggle={() => (selecting ? exitSelect() : setSelecting(true))}
-          onSelectAll={() => void selectAll()}
+          onSelectAll={selectAll}
           onInvert={invertSelect}
-          onClear={() => setSelected(new Set())}
+          onClear={clearSelect}
           onMove={canMove ? () => setMoving(true) : undefined}
-          onPack={canShare ? () => setPacking(true) : undefined}
+          onPack={canShare ? () => void startPack() : undefined}
           onDelete={canDelete ? () => void deleteSelected() : undefined}
         />
       )}
 
-      {packing && <PackDialog target={{ mode: "files", ids: [...selected] }} onClose={() => setPacking(false)} />}
+      {packing && packIds && <PackDialog target={{ mode: "files", ids: packIds }} onClose={() => { setPacking(false); setPackIds(null); }} />}
 
       {moving && (
         <AlbumPickerDialog
-          title={`移动 ${selected.size} 个文件`}
+          title={`移动 ${selCount} 个文件`}
           description="选择目标相册:受管相册的文件会同步移动到目标相册在服务器上的目录;挂载相册(非只读)的文件会真正移动到对应目录。只读相册不可选。"
           disabledCode={album && album !== "_unsorted" ? album : null}
           rootLabel={album === "_unsorted" ? null : "未归类 (收件箱)"}

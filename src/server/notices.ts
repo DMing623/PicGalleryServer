@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { and, desc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { noticeReads, notices } from "@/db/schema";

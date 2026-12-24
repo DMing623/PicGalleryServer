@@ -1,5 +1,5 @@
 "use client";
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 
 import type { ReactNode } from "react";
 
@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
  * 样式类 `.set-*` 定义在 globals.css;其余各标签页沿用 `.panel` 分区并由 `.set-main` 作用域统一美化。
  */
 
-export type IconName = "appearance" | "gate" | "albums" | "share" | "notices" | "blocklist" | "keys" | "users" | "perms" | "system";
+export type IconName = "appearance" | "gate" | "albums" | "share" | "notices" | "blocklist" | "keys" | "users" | "perms" | "system" | "other";
 
 const ICONS: Record<IconName, string[]> = {
   appearance: ["M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.9 1.6-1.9-.3-1 .3-2.1 1.4-2.1h2a4 4 0 0 0 4-4c0-5-4.5-10-9-10z", "M7.5 11h.01", "M10 7.5h.01", "M14.5 7.5h.01"],
@@ -21,6 +21,7 @@ const ICONS: Record<IconName, string[]> = {
   users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M22 21v-2a4 4 0 0 0-3-3.9", "M16 3.1a4 4 0 0 1 0 7.8"],
   perms: ["M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M1 14h6", "M9 8h6", "M17 16h6"],
   system: ["M22 12h-4l-3 9L9 3l-3 9H2"],
+  other: ["M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z", "M19 17v4", "M17 19h4"],
 };
 
 export function SetIcon({ name, size = 18 }: { name: IconName; size?: number }) {

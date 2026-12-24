@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 后台派生队列黑盒基准:上传一批文件,轮询处理完成时间,看「类别分池 / 内存预算 / 老化」是否把队列堵住。
  *

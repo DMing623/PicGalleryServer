@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { json } from "../http";

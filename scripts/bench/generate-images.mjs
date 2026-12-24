@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 合成基准素材(需要已执行 npm ci 的 sharp;不需要 root、不联网)。
  * 内容是「渐变 + 轻噪声」,压缩特性接近真实照片,但它【是合成素材】——结论需用真实素材复核。

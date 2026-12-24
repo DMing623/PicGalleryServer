@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { desc, eq, inArray, isNotNull, lt, and, sql } from "drizzle-orm";
 import { db, rawQuery } from "@/db";

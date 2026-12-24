@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 视频播放方案规划(纯函数,无 IO,前后端共用;自包含,可被 scripts/unit 直接以 .ts 导入单测)。
  *

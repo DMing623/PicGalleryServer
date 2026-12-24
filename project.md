@@ -89,6 +89,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 状态 | 位置 | 内容 | 重启/多实例后果 |
 |---|---|---|---|
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
+| `__pgsImagegen` | `server/imagegen/tasks.ts` | 生图任务列表(落盘 `DATA_DIR/imagegen/tasks.json`)、各任务的 AbortController、全局并发计数 | 重启后历史任务从文件恢复,未完成的标记「已中断」可手动重试;多实例会互相覆盖记录 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
 | `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
@@ -111,7 +112,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 .
 ├─ project.md / README.md             本文件(面向开发者) / 用户说明(功能与部署)
 ├─ VERSION                            版本号唯一来源(单行 x.y.z);只有 release 才改,改它并推送 main 才会触发镜像构建
-├─ LICENSE NOTICE                     PolyForm Noncommercial 1.0.0 与署名要求
+├─ LICENSE                            MIT 许可证
 ├─ .env.example                       完整环境变量模板(含 PGS_* 兼容变量);运行时读 .env
 ├─ Dockerfile docker-compose.yml      容器化:node:24-bookworm-slim + ffmpeg/tini/jemalloc/tzdata;
 │                                     ENV: HOME=/home/node XDG_CACHE_HOME=/tmp/.cache UV_THREADPOOL_SIZE=12 MALLOC_ARENA_MAX=2 TZ=Asia/Shanghai;
@@ -130,6 +131,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
+│    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -192,6 +194,11 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ favorites.ts                收藏夹(按用户隔离):分类增删改、收藏/改归类/取消、列表计数 `listFolders`、`favIdsOf`(给列表打 `fav` 标记)、媒体/用户删除时清理;列表查询在 `media/service.ts#listFavoriteMedia`
    │   ├─ gate.ts                     入口门禁:通行证 Cookie `pgs_gate`(HMAC、24h 可配、代数 epoch 可一键撤销)、`gateBlocks/hasGatePass/issuePass`、`isGateExempt` 豁免前缀、星座暗号 `checkSigil`(只比末尾、按 IP 限流静默失败)、小游戏挑战 `newChallenge/solveChallenge`(签名种子 + 一次性 nonce + 重放 + 最短墙钟时间)
    │   ├─ shares.ts                   在线分享:`createShare/listShares/updateShare/deleteShare`(必带有效期 5 分钟~365 天)、`openShare`(令牌→范围:相册+子孙相册 / 单文件)、`shareInfo/shareList/shareMediaDetail`(只读、无元数据与备注、面包屑不含上级)、`purgeExpiredShares`
+   │   ├─ imagegen/                   生图工作台服务端(§6.17):
+   │   │   ├─ config.ts               接口地址规范化与配置读写(pgs_settings key="imagegen",API Key 加密保存)
+   │   │   ├─ client.ts               OpenAI 兼容客户端(node:http/https):models / images/generations / images/edits
+   │   │   └─ tasks.ts                任务队列、并发、参考图处理与相册抽图、结果入库、任务落盘
+   │   ├─ api/imagegen.ts             /imagegen/*(§8.16)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
@@ -267,6 +274,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ (app)/albums/page.tsx       顶层相册列表
    │   ├─ (app)/albums/[code]/page.tsx  相册详情(子相册 + 图库 + 相册内搜索);code=_unsorted 为未归类
    │   ├─ (app)/settings/page.tsx     设置页
+   │   ├─ (app)/studio/page.tsx       生图工作台路由占位(由 Shell 常驻渲染 studio/ImageStudio)
    │   ├─ login/page.tsx              登录页
    │   ├─ v/page.tsx                  /v(缺令牌)→ 重定向主页
    │   ├─ v/[token]/page.tsx          在线分享页 /v/<token>:不经门禁、不含 Shell,渲染 `ShareView`
@@ -330,6 +338,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
+           (另)OtherTab.tsx           设置 →「其他」:生图工作台入口;工作台组件在 components/studio/:
+                                      studio/ImageStudio.tsx(页面与表单)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -459,7 +469,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有两个 key:`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有三个 key:`"imagegen"`(生图接口 `{baseUrl, apiKey(AES-GCM 密文), model, timeoutSec}`)、`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -649,6 +659,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `maintenance.ts`:启动 `recoverJobs`;每分钟 `sweepJobs`:24h 未续传的上传残留 → 删分片与记录;过期分享 → `expireShare`;保留满 24h 的失败压缩包 → 删除;孤儿目录/文件(>1h 无记录)→ 删除;陈旧记录与已确认横幅(30 天)→ 清理。
 - 密码只以 AES-256-GCM(密钥由 `SESSION_SECRET` 派生)加密存于 `params.pw`,任何接口都不返回;DTO 仅暴露 `hasPassword`。
 - 下载直链 `app/s/[token]/[[...name]]/route.ts`:免登录,HEAD/单段 Range,`attachment`,无效令牌按 IP 限流(`KEY_RATE_PER_MIN`),访问到期链接时惰性清除;仅 `start=0` 的请求计入下载次数。
+
+### 6.17 `imagegen/*`(AI 生图工作台)
+
+- `config.ts`:`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传 `hasKey`/`keyHint`。更换服务器 origin 且未重新填写时清除旧 Key。允许内网地址(仅 `settings` 权限可配置)。
+- `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
+- `tasks.ts`:任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类);记录保留最近 100 条。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
 ## 7. 关键流程
 
@@ -880,6 +896,9 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | GET `/media/:id/file` 与 **`/f/:id[.ext]`** | 无密钥→预览图/封面;`?key=<密钥>`→原文件;`&dl=1`→attachment |
 | GET `/media/:id/stream` | 视频播放(Range) |
 | GET `/media/:id/stream.mp4` | 同上的带 `.mp4` 后缀别名;`streamUrl` 使用它,使 Cloudflare 等 CDN 对其启用 Range 透传。可加 `&v=remux\|h264` 取兼容格式派生 MP4(须先经 `/playback?prepare=1` 生成,否则 `409 compat_not_ready`) |
+| GET `/media/:id/compat` | 兼容格式状态 `?variant=remux\|h264&prepare=1`(可见性同详情):`{status,progress,error,url}` |
+| POST `/media/:id/compat/pause` | 暂停兼容转码:终止 ffmpeg 并清除已转码文件,状态保存在服务端 |
+| POST `/media/:id/compat/resume` | 解除暂停并重新开始转码 |
 
 ### 8.5 下载密钥
 
@@ -1054,6 +1073,21 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/share/:token/m/:id/hd` | public | `t` | 带水印 HD 预览 |
 | GET `/share/:token/m/:id/stream` | public | `t` | 视频播放(沿用播放令牌与 Range) |
 
+### 8.16 生图工作台(定义在 `server/api/imagegen.ts`,全部需要 `settings` 权限)
+
+| 接口 | 说明 |
+|---|---|
+| GET `/imagegen/config` | 当前配置(不含 Key 明文) |
+| PUT `/imagegen/config` | 保存 `{baseUrl?, apiKey?, clearKey?, model?, timeoutSec?}` |
+| POST `/imagegen/models` | 拉取模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
+| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB) |
+| GET `/imagegen/refs/:id` | 预览已上传的参考图 |
+| GET `/imagegen/tasks` | 任务列表与进度 |
+| POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote}` |
+| POST `/imagegen/tasks/:id/cancel` | 取消进行中的任务 |
+| POST `/imagegen/tasks/:id/retry` | 重试失败 / 取消的批次 |
+| DELETE `/imagegen/tasks/:id` | 删除任务记录(图片保留) |
+
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
@@ -1202,6 +1236,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 增加元数据字段 | `media/metadata.ts`(提取)+ `lib/meta-labels.ts`(显示);搜索文本在 `buildSearchText` |
 | 支持新的 AI 工具参数格式 | `media/ai.ts#detectAi` |
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
+| 改生图(接口 / 参数 / 批量抽图 / 界面) | 服务端 `server/imagegen/*`、`server/api/imagegen.ts`;前端 `components/studio/*`、`lib/imagegen.ts`;测试 `scripts/test-imagegen.mjs` |
 | 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs  unit/tzday.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |

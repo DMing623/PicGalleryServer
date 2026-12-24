@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 视频拖动进度条(HTTP Range)链路诊断 —— 零依赖,Node >= 22。
  *

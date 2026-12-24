@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { ApiError, E, ok, readJson } from "../http";
 import { gateInfo, gateSequence, hasGatePass, checkSigil, issuePass, newChallenge, solveChallenge } from "../gate";
 import { hit } from "../rate";

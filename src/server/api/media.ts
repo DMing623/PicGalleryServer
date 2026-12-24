@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, dbKind, nullSafeEq, rawQuery } from "@/db";
 import { media } from "@/db/schema";
@@ -6,7 +6,7 @@ import { can } from "../auth";
 import { config } from "../config";
 import { issueStreamToken } from "../auth";
 import { serveMedia } from "../files";
-import { compatStatus } from "../media/compat";
+import { compatJobsOf, compatStatus, isCompatPaused, pauseCompat, resumeCompat } from "../media/compat";
 import { driverFor } from "../storage";
 import { E, boolParam, intParam, json, readJson } from "../http";
 import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } from "../media/ingest";
@@ -64,8 +64,9 @@ route("DELETE", "/media/:id", "media.delete", async (ctx) => {
 
 route("POST", "/media/batch", "user", async (ctx) => {
   const body = await readJson(ctx.req);
-  const need = body.action === "delete" ? "media.delete" : "media.edit";
-  if (!can(ctx.user, need)) throw E.forbidden(`需要权限: ${need}`);
+  // count / ids 只是「全选范围」的只读解析(受可见性约束),不要求编辑权限(打包分享等也要用)
+  const need = body.action === "delete" ? "media.delete" : body.action === "count" || body.action === "ids" ? null : "media.edit";
+  if (need && !can(ctx.user, need)) throw E.forbidden(`需要权限: ${need}`);
   return batchAction(body, ctx.user!);
 });
 
@@ -391,6 +392,32 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
     ...st,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
   };
+});
+
+/**
+ * 兼容转码的「暂停 / 继续 / 进度」(详情页「兼容格式留存时间」卡片;需要 media.edit):
+ *  - GET  /media/:id/compat          → {paused, jobs:[{variant,status,progress}]}(刷新页面后据此恢复进度显示)
+ *  - POST /media/:id/compat/pause    → 终止该视频进行中的转码并清除已生成的兼容文件,暂停期间播放不会再自动转码
+ *  - POST /media/:id/compat/resume   → 解除暂停(下一次播放会重新开始转码)
+ */
+async function compatRow(ctx: { params: Record<string, string>; user: Parameters<typeof getVisible>[1] }) {
+  const row = await getVisible(ctx.params.id, ctx.user);
+  if (row.kind !== "video") throw E.badRequest("仅视频支持兼容转码");
+  return row;
+}
+route("GET", "/media/:id/compat", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  return { paused: isCompatPaused(row.id), jobs: compatJobsOf(row.id) };
+});
+route("POST", "/media/:id/compat/pause", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  const r = pauseCompat(row.id);
+  return { paused: true, cancelled: r.cancelled };
+});
+route("POST", "/media/:id/compat/resume", "media.edit", async (ctx) => {
+  const row = await compatRow(ctx);
+  resumeCompat(row.id);
+  return { paused: false };
 });
 
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */

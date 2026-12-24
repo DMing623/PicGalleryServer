@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { headers } from "next/headers";
 import { authenticate, type AuthUser } from "./auth";
 import { gateBlocks } from "./gate";

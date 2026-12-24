@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 文档 ↔ 代码静态一致性校验(零依赖,不需要构建、数据库、Docker,也不需要 root 权限)。
  * 目的:防止代码演进后 project.md 等开发文档再次漂移(D-4)。

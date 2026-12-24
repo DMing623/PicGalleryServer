@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { authenticate } from "@/server/auth";
 import { gateBlocks, gateDenied } from "@/server/gate";
 import { serveMedia } from "@/server/files";

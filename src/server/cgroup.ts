@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 容器 cgroup 内存读取(只读、零依赖,可在无 cgroup 的环境安全返回 null)。
  *

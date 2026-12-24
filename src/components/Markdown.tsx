@@ -1,5 +1,5 @@
 "use client";
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 
 import { memo, useMemo } from "react";
 import { renderMarkdown } from "@/lib/markdown";
