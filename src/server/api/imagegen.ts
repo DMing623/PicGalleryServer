@@ -2,7 +2,8 @@
 import fs from "node:fs/promises";
 import { E, readJson } from "../http";
 import { listModels, UpstreamError } from "../imagegen/client";
-import { getConfig, normalizeBaseUrl, publicConfig, saveConfig } from "../imagegen/config";
+import type { ModelGroup } from "@/lib/imagegen";
+import { deleteProfile, getConfig, listProfiles, normalizeBaseUrl, publicConfig, saveConfig, saveProfile } from "../imagegen/config";
 import { cancelTask, createTask, deleteTask, listTasks, retryTask, storeUpload, uploadPath } from "../imagegen/tasks";
 import { parseUpload } from "../media/upload";
 import { route } from "../router";
@@ -13,10 +14,15 @@ route("GET", "/imagegen/config", "settings", async () => publicConfig());
 
 route("PUT", "/imagegen/config", "settings", async (ctx) => saveConfig(await readJson(ctx.req)));
 
-/** 获取模型列表;body 可带尚未保存的 {baseUrl, apiKey} 用于测试连通性 */
+/** 新增 / 更新一个接口配置:{id?, name, baseUrl, apiKey?, clearKey?, models?, activate?} */
+route("POST", "/imagegen/profiles", "settings", async (ctx) => saveProfile(await readJson(ctx.req)));
+
+route("DELETE", "/imagegen/profiles/:id", "settings", async (ctx) => deleteProfile(ctx.params.id));
+
+/** 获取模型列表;body 可带 profileId(缺省=当前配置)与尚未保存的 {baseUrl, apiKey} 用于测试连通性 */
 route("POST", "/imagegen/models", "settings", async (ctx) => {
   const b = await readJson(ctx.req);
-  const cfg = await getConfig();
+  const cfg = await getConfig(typeof b.profileId === "string" ? b.profileId : undefined);
   if (typeof b.baseUrl === "string" && b.baseUrl.trim()) {
     const url = normalizeBaseUrl(b.baseUrl);
     // 已保存的 Key 只发给已保存的那台服务器
@@ -31,6 +37,25 @@ route("POST", "/imagegen/models", "settings", async (ctx) => {
     if (e instanceof UpstreamError) throw E.badRequest(e.message, "upstream_error");
     throw e;
   }
+});
+
+/**
+ * 统一模型列表:每个配置一组。配置里手动填了模型名的直接列出;没填的并行向各自接口请求 /models
+ * (单个配置失败只在该组报 error,不影响其他组)。
+ */
+route("POST", "/imagegen/models/all", "settings", async () => {
+  const l = await listProfiles();
+  const groups: ModelGroup[] = await Promise.all(
+    l.profiles.map(async (p): Promise<ModelGroup> => {
+      if (p.models.length) return { profileId: p.id, name: p.name, models: p.models, source: "manual" };
+      try {
+        return { profileId: p.id, name: p.name, models: await listModels({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: "", timeoutSec: l.timeoutSec }), source: "remote" };
+      } catch (e) {
+        return { profileId: p.id, name: p.name, models: [], source: "remote", error: e instanceof Error ? e.message : String(e) };
+      }
+    }),
+  );
+  return { groups, activeId: l.activeId };
 });
 
 /** 本地上传参考图(multipart),返回 {refs:[{ref,name}]} */

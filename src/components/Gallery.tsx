@@ -655,6 +655,23 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     window.addEventListener("pgs:changed", h);
     return () => window.removeEventListener("pgs:changed", h);
   }, []);
+  // 静默刷新:从其它标签切回来 / 浏览器标签页重新可见时,后台对账一次(其它途径新增的文件无需手动刷新页面)
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const was = wasActive.current;
+    wasActive.current = active;
+    if (active && !was && openRef.current === null) void silentRef.current();
+  }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    const h = () => {
+      if (document.visibilityState !== "visible") return;
+      if (openRef.current !== null) pendingRefresh.current = true;
+      else void silentRef.current();
+    };
+    document.addEventListener("visibilitychange", h);
+    return () => document.removeEventListener("visibilitychange", h);
+  }, [active]);
   // 收藏夹视图:收藏/取消/归类变化后静默刷新(查看器打开期间先记账,关闭后再刷新)
   const isFavView = source?.mode === "fav";
   useEffect(() => {

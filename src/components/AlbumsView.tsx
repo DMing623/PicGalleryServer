@@ -285,6 +285,24 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
     return () => window.removeEventListener("pgs:albums", h);
   }, [load, loading, userId]);
 
+  // 静默刷新:Keep-Alive 的相册页从其它标签切回来、或浏览器标签页重新可见时,在后台重新拉取数量(不闪烁、不清空)
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const was = wasActive.current;
+    wasActive.current = active;
+    if (active && !was && !loading) void loadRef.current();
+  }, [active, loading]);
+  useEffect(() => {
+    if (!active || loading) return;
+    const h = () => document.visibilityState === "visible" && void loadRef.current();
+    document.addEventListener("visibilitychange", h);
+    return () => document.removeEventListener("visibilitychange", h);
+  }, [active, loading]);
+
   if (code === "_unsorted") {
     return (
       <div>

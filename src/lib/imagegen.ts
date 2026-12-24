@@ -5,7 +5,7 @@ export const RATIOS = ["auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"
 export const RESOLUTIONS = ["1K", "2K", "4K"] as const;
 export type Resolution = (typeof RESOLUTIONS)[number];
 
-export const LIMITS = { rounds: 200, concurrency: 8, n: 8, refsPerRequest: 16, prompt: 32000, pool: 5000 } as const;
+export const LIMITS = { rounds: 200, concurrency: 8, n: 8, refsPerRequest: 16, prompt: 32000, pool: 5000, target: 10000, fallbacks: 8 } as const;
 
 /**
  * 比例 + 分辨率 → "宽x高";auto 返回空串(不向接口传 size)。
@@ -34,13 +34,38 @@ export function computeSize(ratio: string, res: Resolution): string {
   return `${W}x${H}`;
 }
 
+export interface ProfileDto {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** 手动填写的模型名;为空 = 点「模型列表」时统一向接口请求 */
+  models: string[];
+  hasKey: boolean;
+  keyHint: string;
+}
+
 export interface ImageGenConfigDto {
+  /** 当前选中配置的地址 / Key 状态(兼容旧版字段) */
   baseUrl: string;
   model: string;
   timeoutSec: number;
   hasKey: boolean;
   keyHint: string;
+  activeId: string;
+  profiles: ProfileDto[];
 }
+
+export interface ModelGroup {
+  profileId: string;
+  name: string;
+  models: string[];
+  /** manual = 配置里手动填写;remote = 向接口请求得到 */
+  source: "manual" | "remote";
+  error?: string;
+}
+
+/** 历史记录:最近一次任务之外,只保留最近 5 条;批量任务不写入历史 */
+export const HISTORY_KEEP = 5;
 
 export interface RefInfo {
   /** "m:<媒体 id>" 或 "u:<上传 id>" */
@@ -58,6 +83,8 @@ export interface TaskItemDto {
   results: string[];
   error?: string;
   ms?: number;
+  /** 实际完成该请求的「配置名 · 模型」(启用备选配置时可能与主配置不同) */
+  via?: string;
 }
 
 export interface TaskParams {
@@ -78,6 +105,14 @@ export interface TaskParams {
   perRound: number;
   targetAlbum: string;
   saveNote: boolean;
+  /** 主配置 id;空 = 当前选中的配置 */
+  profileId?: string;
+  /** 备选配置:主配置额度不足 / 被拒绝时按顺序调用 */
+  fallbackIds?: string[];
+  /** 批量任务:不写入历史,仅在内存中保留 */
+  batch?: boolean;
+  /** 目标张数,达到即停止;0 = 不限(跑完所有批次) */
+  targetCount?: number;
 }
 
 export interface TaskDto {
