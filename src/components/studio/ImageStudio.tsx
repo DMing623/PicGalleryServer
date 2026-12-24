@@ -64,6 +64,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const lastJson = useRef("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const tasksRef = useRef<HTMLElement>(null);
 
   // 表单草稿存本地,刷新页面不丢
   useEffect(() => {
@@ -182,6 +183,9 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
         },
       });
       await refresh();
+      // 单栏布局时任务列表在表单下方:提交后滚过去;双栏时列表本就吸附在视野内
+      if (window.innerWidth < 1024) tasksRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      else tasksRef.current?.scrollTo({ top: 0 });
     });
 
   const onAction = useCallback(
@@ -353,7 +357,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
         </section>
       </div>
 
-      <section className="min-w-0 space-y-3" aria-label="生成任务">
+      <section ref={tasksRef} className="min-w-0 scroll-mt-12 space-y-3 lg:sticky lg:top-12 lg:max-h-[calc(100vh-112px)] lg:overflow-y-auto" aria-label="生成任务">
         {!tasks.length && <p className="muted panel rounded-2xl py-16 text-center text-sm">还没有任务。任务在服务器上执行,关闭或刷新页面不影响进度。</p>}
         {tasks.map((t) => (
           <TaskCard key={t.id} task={t} onAction={onAction} onView={setViewing} />
