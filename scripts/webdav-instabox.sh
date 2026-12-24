@@ -12,7 +12,8 @@
 # 可选环境变量:
 #   DAV_PORT=6060          容器与发布端口
 #   DAV_NAME=pgs-webdav    容器名
-#   SAMPLES=./dav-samples  示例图片目录(不存在则用 scripts/webdav-samples.mjs 生成;需要 sharp,即先 npm ci)
+#   SAMPLES=/tmp/pgs-dav-samples  示例图片目录(默认在仓库之外;不存在则用 scripts/webdav-samples.mjs 生成;需要 sharp,即先 npm ci)
+#                          注意:不要放在 git 仓库内,instabox cp 会因「未被 git 跟踪」而跳过全部文件
 #   IB="npx --yes instabox@latest"
 #
 # 做的事:
@@ -26,10 +27,9 @@ DAV_USER="${2:-pgs}"
 DAV_PASS="${3:-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)}"
 PORT="${DAV_PORT:-6060}"
 NAME="${DAV_NAME:-pgs-webdav}"
-SAMPLES="${SAMPLES:-./dav-samples}"
+SAMPLES="${SAMPLES:-${TMPDIR:-/tmp}/pgs-dav-samples}"
 : "${INSTABOX_API_KEY:?请先 export INSTABOX_API_KEY}"
 IB="${IB:-npx --yes instabox@latest}"
-ROOT="${PWD}"
 
 echo "== 1. 示例图片 =="
 if [ ! -d "$SAMPLES" ]; then node "$(dirname "$0")/webdav-samples.mjs" "$SAMPLES" 6; fi
@@ -69,8 +69,21 @@ curl -s -o /dev/null -w 'local auth:    %{http_code}\n' -u \"\$(printf '%s:%s' '
 "
 
 echo "== 4. 发布公网 URL =="
-$IB port publish "$MACHINE" "$PORT" --name "$NAME" --public 2>&1 || true
-$IB port ls "$MACHINE" 2>&1 || true
+PUB_OUT=$($IB port publish "$MACHINE" "$PORT" --name "$NAME" --public 2>&1 || true)
+echo "$PUB_OUT"
+URL=$(printf '%s\n' "$PUB_OUT" | grep -Eo 'https://[A-Za-z0-9./:_-]+' | head -1 || true)
+if [ -z "$URL" ]; then URL=$($IB port ls "$MACHINE" 2>/dev/null | grep -Eo "https://${PORT}-[A-Za-z0-9./:_-]+" | head -1 || true); fi
+
+echo "== 5. 公网自检 =="
+if [ -n "$URL" ]; then
+  curl -s -m 20 -o /dev/null -w '无凭据 PROPFIND → %{http_code}(应为 401)\n' -X PROPFIND -H 'Depth: 0' "$URL/" || true
+  curl -s -m 20 -o /dev/null -w '带凭据 PROPFIND → %{http_code}(应为 207)\n' -u "$DAV_USER:$DAV_PASS" -X PROPFIND -H 'Depth: 1' "$URL/" || true
+else
+  echo "未能解析公网地址,请执行: $IB port ls $MACHINE"
+fi
 echo
-echo "用户名: $DAV_USER"
-echo "密码:   $DAV_PASS"
+echo "WebDAV 地址: ${URL:-<见上方 port ls>}"
+echo "用户名:      $DAV_USER"
+echo "密码:        $DAV_PASS"
+echo "在 PicGalleryServer:设置 → 相册管理 → ☁ 挂载 WebDAV,填入以上三项并点「验证连接」。"
+echo "自动化测试: DAV_URL=$URL DAV_USER=$DAV_USER DAV_PASS=... BASE=http://127.0.0.1:3000 node scripts/test-webdav.mjs"
