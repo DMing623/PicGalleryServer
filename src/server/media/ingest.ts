@@ -11,7 +11,8 @@ import type { AuthUser } from "../auth";
 import { dirs } from "../config";
 import { E } from "../http";
 import { enqueue } from "../queue";
-import { driverFor, isStorageCode, moveFile, s3Available, type StorageCode } from "../storage";
+import { driverFor, isStorageCode, moveFile, type StorageCode } from "../storage";
+import { parseDavRoot } from "../storage/webdav";
 import { hintLocalCopy } from "./derive";
 import { noteUploadActivity } from "./corrupt";
 import { detectKind, randomId, safeName } from "./types";
@@ -20,21 +21,21 @@ import type { UploadedTmp } from "./upload";
 /**
  * 入库流程: 临时文件 → 去重 → 放入目标存储 → 写 pending 记录 → 入队生成派生图/元数据。
  * 目标由 resolveTarget 决定:
- *   album=<相册代码>  : 受管相册 → 相册自身的存储(local/s3); 挂载相册 → 写入该目录
+ *   album=<相册代码>  : 受管相册 → 相册自身的存储(local/webdav); 挂载相册 → 写入该目录
  *   dir=<绝对路径>    : 必须位于某个挂载相册的根目录内,不存在的子目录会自动创建并生成嵌套子相册
- *   均未指定           : 未归类收件箱(albums/_inbox),storage 参数决定 local 或 s3
+ *   均未指定           : 未归类收件箱(albums/_inbox),固定为 local
  */
 
 export interface IngestTarget {
   album: AlbumRow | null;
   storage: StorageCode;
-  /** local/s3: 键前缀; ext: 绝对目录 */
+  /** local/webdav: 键前缀; ext: 绝对目录 */
   dirKey: string;
 }
 
 export async function resolveTarget(p: { album?: string | null; dir?: string | null; storage?: string | null }): Promise<IngestTarget> {
   const wantStorage = p.storage ? p.storage : null;
-  if (wantStorage && !isStorageCode(wantStorage)) throw E.badRequest("storage 只能是 local | s3 | ext");
+  if (wantStorage && !isStorageCode(wantStorage)) throw E.badRequest("storage 只能是 local | webdav | ext");
   const t = await loadTree();
 
   if (p.dir) {
@@ -81,12 +82,17 @@ export async function resolveTarget(p: { album?: string | null; dir?: string | n
     }
     const st = a.storage as StorageCode;
     if (wantStorage && wantStorage !== st) throw E.badRequest(`该相册的存储代码是 ${st},与 storage=${wantStorage} 不一致`);
+    if (st === "webdav") {
+      const root = parseDavRoot(a.rootPath);
+      if (!root) throw E.badRequest("WebDAV 相册缺少远端目录信息,请重新挂载");
+      if (a.readonly) throw E.forbidden("该 WebDAV 相册是只读的,不能写入文件(可在相册设置里关闭只读)");
+      return { album: a, storage: st, dirKey: root.rel ? `${root.mountId}/${root.rel}` : root.mountId };
+    }
     return { album: a, storage: st, dirKey: st === "local" ? managedRelDir(t.byId, a) : `albums/${a.code}` };
   }
 
   const st = (wantStorage ?? "local") as StorageCode;
-  if (st === "ext") throw E.badRequest("未指定相册时 storage 只能是 local 或 s3");
-  if (st === "s3" && !s3Available()) throw E.badRequest("未配置对象存储", "s3_not_configured");
+  if (st !== "local") throw E.badRequest("未指定相册时 storage 只能是 local(上传到 WebDAV 请指定 WebDAV 相册)");
   return { album: null, storage: st, dirKey: "albums/_inbox" };
 }
 
@@ -126,7 +132,7 @@ async function uniqueKey(storage: StorageCode, dirKey: string, name: string, str
     const n = i === 0 ? name : `${stem}-${randomBytes(2).toString("hex")}${ext}`;
     const key = storage === "ext" ? path.join(dirKey, n) : `${dirKey}/${n}`;
     const [dup] = await db.select({ id: media.id }).from(media).where(and(eq(media.storage, storage), eq(media.storageKey, key))).limit(1);
-    const taken = !!dup || (storage !== "s3" && !!(await driver.stat(key)));
+    const taken = !!dup || !!(await driver.stat(key));
     if (!taken) return key;
     if (strict) throw E.conflict(`同名文件已存在:${name}(已勾选「保留原文件名」,不会自动重命名;取消勾选可自动改名保留两份)`);
   }
@@ -212,8 +218,8 @@ async function ingestOneInner(
         await db.delete(media).where(eq(media.id, id)).catch(() => undefined);
         throw e;
       }
-      consumed = target.storage !== "s3";
-      if (target.storage === "s3") {
+      consumed = target.storage !== "webdav";
+      if (target.storage === "webdav") {
         hintLocalCopy(id, file.tmp);
         keepTmp = true; // 派生任务完成后会清理该临时副本
       }

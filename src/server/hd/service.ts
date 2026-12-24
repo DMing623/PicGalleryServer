@@ -541,7 +541,7 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
         shared.catch(() => undefined); // 没有合并请求时不产生未处理的 rejection
         inflight.set(key, shared);
         try {
-          // 估算:优先用数据库里已有的宽高;S3 原图绝不为估算而提前下载
+          // 估算:优先用数据库里已有的宽高;WebDAV 原图绝不为估算而提前下载
           const { meta, heic, bmp } = await metaForRow(row);
           const singleMeta = { ...meta, pages: 1 };
           const singleEst = estimateMemory(singleMeta, heic ? "heic" : bmp ? "bmp" : "hd-miss", { filename: row.filename });

@@ -14,7 +14,7 @@ import { moovNeedsNormalize, normalizeMoov } from "./moovpatch";
  *  - 派生文件位置: DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.faststart.mp4
  *  - 缓存键版本 <ver12>: 由「内容哈希 + 记录大小 + 存储实测大小 + 修改时间(mtimeMs)」SHA-1 前 12 位决定,不依赖文件名;
  *    原文件被替换或修改后版本自动变化,旧派生文件立即清理
- *  - 原文件只读保护: 永远不覆盖或修改 local / ext / s3 原文件
+ *  - 原文件只读保护: 永远不覆盖或修改 local / ext / webdav 原文件
  *  - 已符合 Fast Start(moov 在 mdat 之前)且容器规范的视频标记为 native,不重复执行 FFmpeg、不产生冗余副本
  *  - moov 已前置但容器非标(如 Twitter-vork muxer:ctts v1 负偏移 + cslg + 缺失 edts/elst)的视频:
  *    · 大体积(> FASTSTART_REMUX_PREFER_MAX_BYTES)走 patched 模式:内存里对 moov 做等长无损规范化(media/moovpatch.ts),
@@ -311,7 +311,7 @@ function runFfmpegRemux(srcPath: string, outTmpPath: string, args: string[], tim
   });
 }
 
-/** 读取 S3 对象的前 64KB 头部用于快速判断 MP4 是否已经满足 Fast Start,避免盲目下载整个大视频 */
+/** 读取 WebDAV 对象的前 64KB 头部用于快速判断 MP4 是否已经满足 Fast Start,避免盲目下载整个大视频 */
 async function probeRemoteMp4Prefix(storage: string, storageKey: string, totalSize: number): Promise<Buffer | null> {
   if (totalSize < 32) return null;
   try {
@@ -464,8 +464,8 @@ async function generateFastStart(
   /** 原文件 moov 已前置但需规范化,且体积适合 FFmpeg 重封装(失败时回退 patched 模式) */
   let patchedFallback = false;
   try {
-    // 1) S3 存储且无本地临时副本时,先用 Range 读取前 64KB 判断是否已满足 Fast Start(零整文件下载)
-    if (!localHint && row.storage === "s3") {
+    // 1) WebDAV 存储且无本地临时副本时,先用 Range 读取前 64KB 判断是否已满足 Fast Start(零整文件下载)
+    if (!localHint && row.storage === "webdav") {
       const prefix = await probeRemoteMp4Prefix(row.storage, row.storageKey, statInfo.size);
       if (prefix) {
         const prefixCheck = parseMp4BoxesFromBuffer(prefix, statInfo.size);
@@ -650,7 +650,7 @@ function startOrCoalesce(
 
 /**
  * 后台入库阶段(processMedia)预热 Fast Start:
- *  - 中小体积 MP4(≤ FASTSTART_SYNC_MAX_BYTES)直接复用已物化的本地路径完成检测/重封装(通常 <100ms,且避免 S3 二次下载)
+ *  - 中小体积 MP4(≤ FASTSTART_SYNC_MAX_BYTES)直接复用已物化的本地路径完成检测/重封装(通常 <100ms,且避免 WebDAV 二次下载)
  *  - 超大体积 MP4 异步触发后台处理,不拖慢入库状态切换
  *  - 任何失败均静默捕获并记录任务状态,绝不影响媒体标记为 ready
  */
@@ -658,7 +658,7 @@ export async function prewarmVideoFastStart(row: VideoRowRef, localPath?: string
   if (!isMp4Candidate(row.filename, row.mime)) return;
   try {
     let statInfo: { size: number; mtimeMs: number } | null = null;
-    if (localPath && row.storage !== "s3") {
+    if (localPath && row.storage !== "webdav") {
       const s = await fs.stat(localPath).catch(() => null);
       if (s) statInfo = { size: s.size, mtimeMs: s.mtimeMs };
     }
@@ -678,7 +678,7 @@ export async function prewarmVideoFastStart(row: VideoRowRef, localPath?: string
       await promise;
     } else {
       // 超大视频异步后台生成(不传即将被 derive.ts 清理的临时 localPath,由后台自行安全读取)
-      void startOrCoalesce(row, ver, statInfo, row.storage === "s3" ? null : localPath);
+      void startOrCoalesce(row, ver, statInfo, row.storage === "webdav" ? null : localPath);
     }
   } catch {
     /* 预热失败不影响入库主流程 */
@@ -728,7 +728,7 @@ export async function resolveVideoPlaybackSource(
   }
 
   if (st.native.has(key)) {
-    // 若本地/挂载原文件在磁盘上可直接复核,快速确认;S3 直接信任同版本(id+ver)记录
+    // 若本地/挂载原文件在磁盘上可直接复核,快速确认;WebDAV 直接信任同版本(id+ver)记录
     st.stats.native++;
     return { kind: "original", size: statInfo.size, mtimeMs: statInfo.mtimeMs, ver, fastStart: "native", moovEnd: st.layout.get(key) };
   }

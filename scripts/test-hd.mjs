@@ -9,7 +9,7 @@
  *
  * 覆盖: 游客/登录用户/管理员 × 公开/私有相册、跨媒体令牌、过期令牌、令牌用户绑定、缺失令牌、
  *       响应头(no-store)、元数据剥离、真实水印、缓存命中/失效(替换原文件/删除)、并发合并、
- *       限流 429(IP 维度,且不影响普通缩略图)、异常批量访问封禁与安全日志、S3 临时文件清理(代码路径见 src/server/hd/service.ts 的 materialize())。
+ *       限流 429(IP 维度,且不影响普通缩略图)、异常批量访问封禁与安全日志、WebDAV 临时文件清理(代码路径见 src/server/hd/service.ts 的 materialize())。
  */
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";

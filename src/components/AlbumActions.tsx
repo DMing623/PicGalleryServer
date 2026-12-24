@@ -307,8 +307,8 @@ function MoveAlbumDialog({
           <p className="muted mb-2 text-xs leading-relaxed">
             {album.kind === "mounted"
               ? "当前为挂载服务器目录：移动仅改变项目内的相册层级链接与显示位置，不会实际移动服务器上的源文件夹。"
-              : album.storage === "s3"
-                ? "当前为受管相册(S3)：确认后将更新相册在项目中的所属文件夹层级。"
+              : album.storage === "webdav"
+                ? "当前为 WebDAV 相册：移动仅改变项目内的相册层级链接,不会移动远端 WebDAV 上的文件夹。"
                 : "当前为受管相册(本地)：确认后将同时移动 VPS 数据目录中的源文件夹到目的文件夹，并自动同步文件路径。"}
           </p>
           <div className="mb-2 flex items-center gap-1.5">
@@ -451,7 +451,6 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
   }
 
   if (!manage) return null;
-  const canStorageS3 = me?.features.s3;
 
   return (
     <>
@@ -461,7 +460,7 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
           disabled={busy}
           onClick={async () => {
             const name = await dlg.prompt({ title: "新建子相册", label: "子相册名称", confirmText: "创建", validate: (v: string) => (v ? (v.length > 80 ? "名称过长(最多 80 字)" : null) : "请输入名称") });
-            if (name) void run(() => api("/albums", { method: "POST", json: { name, parent: album.code, visibility: album.visibility, storage: canStorageS3 ? undefined : "local" } }));
+            if (name) void run(() => api("/albums", { method: "POST", json: { name, parent: album.code, visibility: album.visibility, } }));
           }}
         >
           ＋ 子相册

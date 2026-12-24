@@ -15,7 +15,6 @@ import { parseUpload } from "../media/upload";
 import { unreadCount } from "../notices";
 import { route } from "../router";
 import { getSite, patchSite, publicSite, setIcon } from "../settings";
-import { s3Available } from "../storage";
 
 /** 认证、站点公开配置、品牌图标、站点设置 */
 
@@ -48,7 +47,7 @@ route("GET", "/auth/me", "public", async (ctx) => {
     user: userView(ctx.user),
     perms: permsOf(ctx.user),
     site: publicSite(site),
-    features: { s3: s3Available(), thumbConcurrency: config.thumbConcurrency, uploadChunkMb: config.uploadChunkMb },
+    features: { thumbConcurrency: config.thumbConcurrency, uploadChunkMb: config.uploadChunkMb },
     unread: await unreadCount(ctx.user),
   };
 });

@@ -84,7 +84,8 @@ export function invalidateBlocklist() {
 
 export async function blockedExtKeys(): Promise<Set<string>> {
   if (extCache && Date.now() - extCache.at < 5000) return extCache.keys;
-  const rows = await db.select({ k: blocklist.storageKey }).from(blocklist).where(eq(blocklist.storage, "ext"));
+  // ext(绝对路径)与 webdav(`<连接id>/<路径>`)的键格式不会冲突,合并成一个集合
+  const rows = await db.select({ k: blocklist.storageKey }).from(blocklist).where(inArray(blocklist.storage, ["ext", "webdav"]));
   extCache = { at: Date.now(), keys: new Set(rows.map((r) => r.k)) };
   return extCache.keys;
 }
@@ -342,7 +343,7 @@ function localAbsOrNull(key: string): string | null {
  *  - 典型场景:挂载相册里被排除的文件,之后在服务器上被直接删掉。
  *  - 保护:① 挂载目录本身不可访问 / 是空目录(疑似磁盘没挂上)→ 该挂载下的记录一律跳过;
  *          ② 定时模式要连续 BLOCKLIST_PRUNE_STRIKES 次确认缺失才删;`force`(设置页手动「立即清理」)只需一次;
- *          ③ 只认 ENOENT/ENOTDIR 为缺失;对象存储(s3)不检测(网络错误无法与「不存在」区分)。
+ *          ③ 只认 ENOENT/ENOTDIR 为缺失;WebDAV 不检测(网络错误无法与「不存在」区分)。
  */
 export async function pruneMissingBlocked(opts: { force?: boolean } = {}): Promise<{ checked: number; removed: number; skipped: number }> {
   if (prune.running) return { checked: 0, removed: 0, skipped: 0 };
@@ -389,7 +390,7 @@ export async function pruneMissingBlocked(opts: { force?: boolean } = {}): Promi
       } else if (r.storage === "local") {
         abs = localAbsOrNull(r.storageKey);
       }
-      if (!abs) continue; // s3 / 非法路径:不检测
+      if (!abs) continue; // webdav / 非法路径:不检测
       checked++;
       const p = await probeFile(abs, r.kind === FOLDER_KIND);
       if (p === "missing") {

@@ -250,7 +250,7 @@ export default function AlbumPickerDialog({
             <span className="shrink-0 text-base">{isOpen && hasKids ? "📂" : "📁"}</span>
             <span className="min-w-0 flex-1 break-all text-left">{node.name}</span>
             {node.kind === "mounted" && <span className="chip shrink-0">目录</span>}
-            {node.kind === "managed" && node.storage === "s3" && <span className="chip shrink-0">S3</span>}
+            {node.kind === "managed" && node.storage === "webdav" && <span className="chip shrink-0">WebDAV</span>}
             {node.readonly && <span className="chip shrink-0">只读</span>}
             {(isCurrent || node.code === currentCode) && <span className="chip shrink-0">当前所在</span>}
             {hasKids && <span className="muted shrink-0 text-xs">{kids.length}</span>}

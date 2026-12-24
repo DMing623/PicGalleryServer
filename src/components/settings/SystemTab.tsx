@@ -18,7 +18,7 @@ interface Status {
     concurrency: number; running: number; waiting: number; done: number; failed: number;
     gates?: Record<string, { max: number; active: number; waiting: number }>;
   };
-  tools: { ffmpeg: boolean; ffprobe: boolean; s3: boolean };
+  tools: { ffmpeg: boolean; ffprobe: boolean };
   memory: {
     rss: number; heapUsed: number; heapTotal?: number; external?: number; arrayBuffers?: number; maxRss?: number; rssPeak10m?: number;
     cgroup?: { version: number; current: number | null; max: number | null; anon: number | null; workingSet: number | null } | null;
@@ -283,7 +283,6 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           )}
           <li>ffmpeg:{s.tools.ffmpeg ? "✓ 可用" : "✗ 未检测到(视频封面使用占位图)"}</li>
           <li>ffprobe:{s.tools.ffprobe ? "✓ 可用" : "✗ 未检测到(视频元数据为 N/A)"}</li>
-          <li>对象存储 S3:{s.tools.s3 ? "✓ 已配置" : "未配置"}</li>
           <li>处理并发上限:{s.queue.concurrency}(THUMB_CONCURRENCY)</li>
         </ul>
         {s.hd && (

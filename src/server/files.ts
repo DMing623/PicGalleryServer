@@ -37,7 +37,7 @@ const PLACEHOLDER = Buffer.from(
  * 将 Node Readable 包装为 Web ReadableStream:
  *  - 拉模式(pull-driven)背压:源流先暂停,仅在消费者 pull 时恢复读取,队列满(desiredSize <= 0)立即暂停;
  *    客户端暂停播放或慢速消费时服务端不会预读/堆积整部视频
- *  - 客户端断开连接(AbortSignal)或取消流(cancel)时立即 destroy 底层文件句柄 / S3 HTTP 流
+ *  - 客户端断开连接(AbortSignal)或取消流(cancel)时立即 destroy 底层文件句柄 / WebDAV HTTP 流
  */
 function toWeb(stream: Readable, signal?: AbortSignal): ReadableStream {
   let closed = false;

@@ -6,7 +6,7 @@
 #   · 无前缀名直接生效(THUMB_CONCURRENCY=2 → 容器收到 2)
 #   · 旧名 PGS_* 仍兼容;两者都写时无前缀优先
 #   · 都不写 → 传空串,把默认值交还 config.ts(按 CPU 自适应;不再被 compose 写死成 4)
-#   · 性能/内存/安全类变量(HD_CONCURRENCY / MEDIA_BUDGET_MB / COOKIE_SECURE / S3_* …)能进容器
+#   · 性能/内存/安全类变量(HD_CONCURRENCY / MEDIA_BUDGET_MB / COOKIE_SECURE …)能进容器
 #   · 必填项缺失时 compose 直接报错,不会用弱默认密码启动
 #   · 静态校验 scripts/check-config.mjs(代码读取的每个变量都已映射或登记「不映射」)
 #
@@ -58,7 +58,6 @@ expect "MEDIA_BUDGET_MB=300 → 容器 300" "$(env_of 'MEDIA_BUDGET_MB=300' MEDI
 expect "SHARP_CONCURRENCY=1 → 容器 1" "$(env_of 'SHARP_CONCURRENCY=1' SHARP_CONCURRENCY)" 1
 expect "MEDIA_MAX_INPUT_MP=100 → 容器 100" "$(env_of 'MEDIA_MAX_INPUT_MP=100' MEDIA_MAX_INPUT_MP)" 100
 expect "UV_THREADPOOL_SIZE=4 → 容器 4" "$(env_of 'UV_THREADPOOL_SIZE=4' UV_THREADPOOL_SIZE)" 4
-expect "S3_BUCKET=b1 → 容器 b1" "$(env_of 'S3_BUCKET=b1' S3_BUCKET)" b1
 expect "PUBLIC_BASE_URL 传入" "$(env_of 'PUBLIC_BASE_URL=https://pics.example.com' PUBLIC_BASE_URL)" https://pics.example.com
 expect "ALLOWED_HOSTS 传入" "$(env_of 'ALLOWED_HOSTS=pics.example.com' ALLOWED_HOSTS)" pics.example.com
 

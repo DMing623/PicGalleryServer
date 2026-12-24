@@ -19,7 +19,6 @@ import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
 import { runtimeSnapshot } from "../metrics";
 import { route } from "../router";
-import { s3Available } from "../storage";
 
 /** 下载密钥、用户账户、系统状态 */
 
@@ -224,7 +223,7 @@ route("GET", "/status", "status", async () => {
     videoCache: await videoCacheInfo(),
     videoCompat: await compatInfo(),
     playback: playbackInfo(),
-    tools: { ffmpeg: ffCache.ffmpeg, ffprobe: ffCache.ffprobe, s3: s3Available() },
+    tools: { ffmpeg: ffCache.ffmpeg, ffprobe: ffCache.ffprobe },
     memory: rt.memory,
     sharp: rt.sharp,
     eventLoop: rt.eventLoop,

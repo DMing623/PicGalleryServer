@@ -68,7 +68,7 @@ function AlbumTitleRow({ detail, showManage, compact = false, actions }: { detai
       {showManage && (
         <>
           <span className="chip shrink-0">{detail.visibility === "public" ? "公开" : "私有"}</span>
-          <span className="chip shrink-0">{detail.kind === "mounted" ? "挂载目录" : detail.storage === "s3" ? "受管 · S3" : "受管 · 本地"}</span>
+          <span className="chip shrink-0">{detail.kind === "mounted" ? "挂载目录" : detail.storage === "webdav" ? "受管 · WebDAV" : "受管 · 本地"}</span>
         </>
       )}
       <span className="muted shrink-0 text-sm">{detail.counts.mediaTotal} 项 · {bytes(detail.counts.sizeTotal)}</span>

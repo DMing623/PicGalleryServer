@@ -36,7 +36,7 @@
 
 > 入口门禁默认**开启**,所以 e2e / cli / hd / media 脚本开头都会先 `PUT /settings {gate:{enabled:false}}`(`lib/harness.mjs#openGate`),按「游客可直接浏览」的旧行为测试;只有 `gate` / `share` 章节自己开关并在结尾还原。自己写新的游客用例时同样要先关门禁。
 
-覆盖的存储:**local**(受管相册 `DATA_DIR/albums`)与 **ext**(挂载目录)。**s3** 需要对象存储,只测未配置时的拒绝路径(`s3_not_configured`)。
+覆盖的存储:**local**(受管相册 `DATA_DIR/albums`)与 **ext**(挂载目录)。**webdav** 需要远端 WebDAV 服务,自动化套件只测拒绝路径;真机验证用 `scripts/webdav-instabox.sh`(见下)。
 
 ## 2. 建议的测试步骤
 
@@ -173,7 +173,7 @@ node scripts/test-unit.mjs        # 纯逻辑单测
 
 ## 6. 已知局限(非缺陷,测试时请留意)
 
-- s3 存储未覆盖正向链路(需要 MinIO/S3);挂载目录的软删除有宽限期(`MISSING_GRACE_MS`),因此「磁盘删除」后首次扫描只会 `missing=1`,不会立刻 `removed`。
+- webdav 正向链路不在自动化套件内(用 `scripts/webdav-instabox.sh` 在 InstaBox 上部署 `hacdias/webdav` 手动验证);挂载目录的软删除有宽限期(`MISSING_GRACE_MS`),因此「磁盘删除」后首次扫描只会 `missing=1`,不会立刻 `removed`。
 - 限流类测试(登录/搜索/密钥)用固定来源 IP,依赖默认 `TRUST_PROXY=0` 且信任 `X-Real-IP`;若服务放在会覆盖该头的反代后,这一章节会失败,属环境差异。
 - HEIC 未提供素材(需要真实 HEIC 文件),如需覆盖请自行放入 `SAMPLES_DIR/synth/` 并在 `test-e2e.mjs` 里追加;基准侧把真实 `.heic` 放进 `bench` 的 `--real` / `REAL_DIR` 目录即可纳入。
 - **HD 水印成品缓存是异步落盘的**:服务端先响应、后写盘(`putCachedWm` 为 fire-and-forget)。测试脚本对「磁盘成品数量」的断言统一采用收敛后计数;若在负载较高的机器上出现「伪造 Host 不会产生新的成品文件」「登录用户请求没有写入新成品」失败,先确认是计数竞态(基线取早、漏等刚落盘的成品)而非产品缺陷——2026-11-25 的 `RUN_AS=12345` 实测即属此类,已由 `stableCount()` 修复。

@@ -77,7 +77,7 @@ export default function AlbumField({
           <span className="font-medium">{last ?? label}</span>
         </span>
         {cur?.kind === "mounted" && <span className="chip shrink-0">目录{cur.readonly ? "·只读" : ""}</span>}
-        {cur && cur.kind !== "mounted" && cur.storage === "s3" && <span className="chip shrink-0">S3</span>}
+        {cur && cur.kind !== "mounted" && cur.storage === "webdav" && <span className="chip shrink-0">WebDAV</span>}
         <span className="muted shrink-0 text-xs" aria-hidden>
           选择 ▾
         </span>

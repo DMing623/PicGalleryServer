@@ -94,7 +94,6 @@ const secret = resolveSessionSecret({
 /** 图片/视频/HEIC 分池并发:默认按 CPU 核数收敛,避免大批量导入时 OOM(issue §6.1) */
 const cpu = Math.max(1, os.availableParallelism?.() ?? os.cpus().length ?? 1);
 
-const s3Bucket = process.env.S3_BUCKET?.trim();
 
 /**
  * 数据库驱动:
@@ -288,17 +287,6 @@ export const config = {
       fontFile: process.env.HD_WM_FONT_FILE?.trim() || "",
     },
   },
-  s3: s3Bucket
-    ? {
-        bucket: s3Bucket,
-        region: process.env.S3_REGION?.trim() || "us-east-1",
-        endpoint: process.env.S3_ENDPOINT?.trim() || undefined,
-        accessKeyId: process.env.S3_ACCESS_KEY?.trim() || "",
-        secretAccessKey: process.env.S3_SECRET_KEY?.trim() || "",
-        forcePathStyle: flag("S3_FORCE_PATH_STYLE", true),
-        prefix: (process.env.S3_PREFIX?.trim() || "").replace(/^\/+|\/+$/g, ""),
-      }
-    : null,
 } as const;
 
 export const dirs = {

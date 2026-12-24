@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import {
   albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
-  resolveAlbum, unsortedCount, updateAlbum, visibleIds,
+  resolveAlbum, unsortedCount, updateAlbum, visibleIds, mountWebdav,
 } from "../albums";
+import { browseDav } from "../storage/webdav";
 import { can } from "../auth";
 import { E, boolParam, readJson } from "../http";
 import { route } from "../router";
@@ -49,6 +50,28 @@ route("POST", "/albums/mount", "album.mount", async (ctx) => {
     status: 201,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
+});
+
+/** 挂载 WebDAV 目录为相册:body { url, username, password, path?, name?, parent?, visibility?, readonly?, scan? } */
+route("POST", "/albums/mount-webdav", "album.mount", async (ctx) => {
+  const b = await readJson(ctx.req);
+  const code = await mountWebdav({
+    url: b.url, username: b.username, password: b.password, path: b.path, name: b.name, parent: (b.parent as string) || null,
+    visibility: b.visibility, readonly: b.readonly, scan: b.scan !== false,
+  });
+  return new Response(JSON.stringify({ ok: true, data: await albumDetail(code, ctx.user) }), {
+    status: 201,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+});
+
+/** 验证 WebDAV 连接并列出某目录下的子目录(挂载对话框用):body { url, username, password, path? } */
+route("POST", "/webdav/browse", "album.mount", async (ctx) => {
+  const b = await readJson(ctx.req);
+  return browseDav(
+    { url: String(b.url ?? ""), username: typeof b.username === "string" ? b.username : "", password: typeof b.password === "string" ? b.password : "" },
+    typeof b.path === "string" ? b.path : "",
+  );
 });
 
 route("GET", "/fs/browse", "album.mount", async (ctx) => browseDirs(ctx.q.get("path") ?? "/"));

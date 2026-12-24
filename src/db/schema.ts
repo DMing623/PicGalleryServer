@@ -39,7 +39,7 @@ export const albums = pgTable(
     description: text("description").notNull().default(""),
     parentId: text("parent_id"),
     kind: text("kind").notNull().default("managed"),
-    /** 存储代码: local | s3 | ext */
+    /** 存储代码: local | webdav | ext */
     storage: text("storage").notNull().default("local"),
     rootPath: text("root_path"),
     /** public | private */

@@ -18,7 +18,7 @@ export interface ZipSource {
   name: string;
   /** 条目时间(DOS 时间,本地时间,精度 2 秒) */
   mtime: Date;
-  /** 打开源文件:返回本地可读路径与清理函数(S3 会先下载到临时文件) */
+  /** 打开源文件:返回本地可读路径与清理函数(WebDAV 会先下载到临时文件) */
   open: () => Promise<{ path: string; cleanup: () => Promise<void> } | null>;
 }
 

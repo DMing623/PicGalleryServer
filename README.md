@@ -15,7 +15,7 @@
 
 | 功能 | 一句话说明 |
 |---|---|
-| **相册组织** | 树形嵌套相册。可在数据目录/S3 里新建**受管相册**,也可把服务器上任意目录**挂载**为相册(子目录自动成嵌套子相册,原文件不搬家,默认只读)。 |
+| **相册组织** | 树形嵌套相册。可在数据目录里新建**受管相册**,也可把服务器上任意目录**挂载**为相册(子目录自动成嵌套子相册,原文件不搬家,默认只读),还可在「相册管理 → ☁ 挂载 WebDAV」填入地址/用户名/密码、验证连接后点选远端目录,把 **WebDAV** 上的目录就地索引为相册(支持 Alist、坚果云、Nextcloud、`hacdias/webdav` 等)。 |
 | **原文件保护** | 游客只能看管理员设为「公开」的相册;网页与文件链接默认只给预览图,视频页面内仅供播放。要拿原图/原视频,须带**下载密钥**(全局密钥,或只对单个文件有效的临时密钥),或拥有「免密钥获取原文件」权限。 |
 | **多称号权限** | 游客 → 浏览者 → 上传者 → 编辑者 → 策展人 → 管理者 → 管理员,共 7 级。每项功能由哪些称号拥有,管理员可在 设置 → 权限管理 里像做问卷一样逐项勾选(详见下方「称号与权限」)。 |
 | **上传与导入** | 网页拖拽、直链上传、命令行批量上传;可勾选「保留原文件名,不自动重命名」;直链上传支持无扩展名链接(按文件头自动识别类型);大文件自动分片并可断点续传(兼容 Cloudflare 100MB 请求限制);按 SHA-256 去重。 |
@@ -47,7 +47,7 @@
 - **界面**:毛玻璃质感、默认经典 Claude 配色;顶部工具条常驻;相册可在卡片 / 列表间切换。
 - **PWA 与免责声明**:可安装到手机主屏幕;首次进入需同意免责声明。
 - **隐私**:游客默认只看到基础元数据(GPS、机身序列号等不下发,可用 `GUEST_META` 调整);**备注是公开属性**——公开相册里的备注游客也能看到并可按备注搜索(私有相册里的备注与文件一样不可见),但只有有编辑权限的账户能修改;`robots.txt` 默认禁止索引,图片响应带 `X-Robots-Tag: noindex`。
-- **存储与数据库**:原文件可放本地或 S3 兼容对象存储;数据库默认 PostgreSQL,设置 `DB_DRIVER=sqlite` 可改用零依赖的 SQLite 单文件(适合个人小图库)。
+- **存储与数据库**:原文件可放本地,或挂载远端 WebDAV;数据库默认 PostgreSQL,设置 `DB_DRIVER=sqlite` 可改用零依赖的 SQLite 单文件(适合个人小图库)。
 - **挂载目录安全**:挂载路径先 `realpath` 再校验白名单,拒绝嵌套重叠挂载;系统不会修改只读挂载目录里的文件。
 
 ### 称号与权限
@@ -319,7 +319,7 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 - **内存压力保护**(`MEDIA_PRESSURE_GUARD`,默认开):运行时按 cgroup 的 `anon` 水位(不含可回收页缓存)分 normal / elevated / high / critical 四档,逐级收紧准入;预估有误差时它是兜底。
 - 上表的并发数是**起点**;改完用 `/api/v1/status`(`memory` / `queue.admission` / `eventLoop`)观察一轮批量导入再调整。想在自己的机器上量一遍,见 `scripts/bench/README.md` 与 `scripts/bench-docker.sh`。
 
-> **docker compose 部署**:`.env` 里的性能/安全/存储类变量(`THUMB_CONCURRENCY`、`HD_*`、`COOKIE_SECURE`、`MAX_UPLOAD_MB`、`S3_*` …)由 `docker-compose.yml` 逐项映射进容器,**无前缀名直接生效**(旧的 `PGS_THUMB_CONCURRENCY` 等仍兼容);不设置时使用程序默认值(图片并发按 CPU 核数自适应)。新增配置项必须同步写进 compose 映射,`node scripts/check-config.mjs` 会校验。
+> **docker compose 部署**:`.env` 里的性能/安全/存储类变量(`THUMB_CONCURRENCY`、`HD_*`、`COOKIE_SECURE`、`MAX_UPLOAD_MB` …)由 `docker-compose.yml` 逐项映射进容器,**无前缀名直接生效**(旧的 `PGS_THUMB_CONCURRENCY` 等仍兼容);不设置时使用程序默认值(图片并发按 CPU 核数自适应)。新增配置项必须同步写进 compose 映射,`node scripts/check-config.mjs` 会校验。
 > 验证是否生效:`docker compose exec app printenv | grep -E 'HD_|THUMB_|COOKIE_SECURE'`,以及管理员登录后 `GET /api/v1/status` 的 `config` 字段。
 >
 > 容器部署时请同时设 `PGS_NODE_HEAP_MB`,让 V8 堆上限与容器内存限制匹配(默认 1024 不适合 1GB 机器),否则可能被 OOM Killer 直接杀掉;`UV_THREADPOOL_SIZE` 镜像默认 12,1C1G 建议 4(compose 已映射,`.env` 直接写)。
@@ -429,7 +429,6 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 | `TRUST_PROXY` | 信任几层反向代理,默认 0(只信反代覆盖的 `X-Real-IP`) |
 | `ALLOWED_HOSTS` | 生成链接/水印时可用的 Host 白名单;**同时决定 HD 游客水印成品能否缓存**(见 `.env.example`,建议直接设 `PUBLIC_BASE_URL`) |
 | `GUEST_META` | 游客可见的元数据级别(`full|basic|none`)。备注是公开属性,不再有开关 |
-| `S3_*` | 对象存储(可选) |
 | `HD_WM_OPACITY` | 高清预览水印透明度(默认 8,数值越大越明显) |
 | `DB_DRIVER` / `SQLITE_FILE` | 数据库驱动(`postgres`/`sqlite`)与 SQLite 文件路径 |
 | `TZ` | 站点默认时区,默认 `Asia/Shanghai` |

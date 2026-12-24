@@ -18,12 +18,12 @@ import { isGifHeader, probeGifFile } from "./gif";
 import { isWebpCandidate, parseWebpBuffer, probeWebpFile } from "./webp";
 
 /**
- * 解码前的轻量探测:只读文件头(KB 级),绝不解码整图,也绝不为探测去下载远程(S3)文件。
+ * 解码前的轻量探测:只读文件头(KB 级),绝不解码整图,也绝不为探测去下载远程(WebDAV)文件。
  *  - 本地 / 挂载(ext)图片:读前 256KB 交给 sharp().metadata()(从 Buffer 读,不 mmap 源文件)
  *  - BMP:读前 26 字节的头直接取宽高
  *  - HEIC:扫描 `ispe` box 取最大的宽高
  *  - 视频:不读像素,固定经验估算
- *  - 没有本地副本的 S3 文件:用数据库里已有的 width/height(重新处理时),否则按 size + mime 低置信度估算
+ *  - 没有本地副本的 WebDAV 文件:用数据库里已有的 width/height(重新处理时),否则按 size + mime 低置信度估算
  * 探测结果决定:类别(分池)、估算内存(预算准入)、是否超过硬限制(直接以 [LIMIT] 拒绝)。
  */
 

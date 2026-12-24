@@ -12,7 +12,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   // 原生/大体积依赖不参与打包
-  serverExternalPackages: ["sharp", "exifr", "heic-convert", "busboy", "@aws-sdk/client-s3", "@zip.js/zip.js"],
+  serverExternalPackages: ["sharp", "exifr", "heic-convert", "busboy", "@zip.js/zip.js"],
   poweredByHeader: false,
   experimental: { staleTimes: { dynamic: 300, static: 300 } },
   // 开发模式下允许局域网 / 本机回环地址访问 dev 资源(否则 Next 会拦截跨源请求,
