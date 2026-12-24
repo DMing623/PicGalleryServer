@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import sharp, { type OverlayOptions } from "sharp";
 import { PROJECT_URL, config, ensureWritableFontCache } from "../config";
+import { wmRuntime } from "../settings";
 
 /**
  * 服务端真实水印:文字直接合成进最终 WebP 像素,不是 CSS 覆盖。
@@ -28,8 +29,13 @@ export function userMarkCode(userId: string): string {
   return `U-${d.slice(0, 6)}`;
 }
 
+/** 生效的水印文字模板:设置页自定义内容优先,留空则用默认(HD_WM_TEXT,缺省「Source: {host} · {project}」) */
+function wmTemplate(): string {
+  return wmRuntime().text.trim() || config.hd.wm.text;
+}
+
 export function expandWatermarkText(host: string): string {
-  return config.hd.wm.text.replaceAll("{host}", host).replaceAll("{project}", PROJECT_URL);
+  return wmTemplate().replaceAll("{host}", host).replaceAll("{project}", PROJECT_URL);
 }
 
 /** 水印渲染逻辑版本:改动 buildLayer / applyWatermark 的输出时 +1,使旧成品缓存整体失效 */
@@ -56,7 +62,7 @@ export function wmFingerprint(host: string): string {
 
 /** 水印文字是否随请求域名变化(模板里没有 {host} 时,成品与域名无关) */
 export function wmDependsOnHost(): boolean {
-  return config.hd.wm.text.includes("{host}");
+  return wmTemplate().includes("{host}");
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

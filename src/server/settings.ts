@@ -37,6 +37,13 @@ export interface GateSetting {
   epoch: number;
 }
 
+/** 高清预览水印(设置 → 关于):enabled 控制是否合成水印;text 为空 = 使用默认「域名 + 项目 GitHub 地址」 */
+export interface WatermarkSetting {
+  enabled: boolean;
+  /** 自定义水印文字(≤120 字符,支持 {host} / {project} 宏);空串 = 默认 */
+  text: string;
+}
+
 export interface SiteSettings {
   siteName: string;
   theme: ThemeSetting;
@@ -49,6 +56,7 @@ export interface SiteSettings {
   /** 站点时区(IANA 名称):通知发布时间、日期分组按它换算,默认 Asia/Shanghai */
   timezone: string;
   gate: GateSetting;
+  watermark: WatermarkSetting;
 }
 
 export const DEFAULT_GATE: GateSetting = { enabled: true, games: ["g2048", "snake", "fishing"], level: 2, passHours: 24, sequence: [], epoch: 0 };
@@ -69,6 +77,7 @@ export const DEFAULT_SITE: SiteSettings = {
   guestBrowse: true,
   timezone: config.defaultTimezone,
   gate: DEFAULT_GATE,
+  watermark: { enabled: config.hd.wm.enabled, text: "" },
 };
 
 /** 时区白名单:用 Intl 能识别的 IANA 名称,拒绝随意字符串 */
@@ -96,6 +105,7 @@ function merge(raw: Partial<SiteSettings> | null | undefined): SiteSettings {
     ...r,
     theme: { ...DEFAULT_THEME, ...(r.theme ?? {}) },
     splash: { ...DEFAULT_SITE.splash, ...(r.splash ?? {}) },
+    watermark: { ...DEFAULT_SITE.watermark, ...(r.watermark ?? {}) },
     gate: { ...DEFAULT_GATE, ...(r.gate ?? {}), games: [...(r.gate?.games ?? DEFAULT_GATE.games)], sequence: [...(r.gate?.sequence ?? [])] },
   };
 }
@@ -131,6 +141,16 @@ export async function patchSite(patch: Record<string, unknown>): Promise<SiteSet
     const tz = String(patch.timezone).trim();
     if (!isValidTimezone(tz)) throw E.badRequest("timezone 必须是合法的 IANA 时区名(如 Asia/Shanghai)");
     next.timezone = tz;
+  }
+
+  const wmp = patch.watermark as Partial<WatermarkSetting> | undefined;
+  if (wmp && typeof wmp === "object") {
+    if (wmp.enabled !== undefined) next.watermark.enabled = !!wmp.enabled;
+    if (wmp.text !== undefined) {
+      const t = String(wmp.text).replace(/[\r\n]+/g, " ").trim();
+      if (t.length > 120) throw E.badRequest("水印文字最长 120 个字符");
+      next.watermark.text = t;
+    }
   }
 
   const gt = patch.gate as Partial<GateSetting> | undefined;
@@ -210,6 +230,14 @@ export async function setIcon(version: number, mime: string): Promise<SiteSettin
   const next = { ...(await getSite()), iconVersion: version, iconMime: mime };
   await save(next);
   return next;
+}
+
+/**
+ * 同步读取当前水印设置(依赖 getSite() 已把设置载入全局缓存;serveHd 入口会先 await getSite())。
+ * 缓存尚未建立时回退到环境变量默认值。
+ */
+export function wmRuntime(): WatermarkSetting {
+  return holder.__pgsSiteCache?.value.watermark ?? DEFAULT_SITE.watermark;
 }
 
 /** 面向前端/游客的公开配置 */

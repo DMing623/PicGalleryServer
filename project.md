@@ -338,6 +338,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
+           ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
            (另)OtherTab.tsx           设置 →「其他」:生图工作台入口;工作台组件在 components/studio/:
                                       studio/ImageStudio.tsx(页面与表单)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
 ```
@@ -838,7 +839,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
 | GET `/branding/icon` | public | — | 站点图标(自定义或内置 SVG) |
 | GET `/settings` | settings | — | 完整 `SiteSettings` |
-| PUT `/settings` | settings | body 补丁:`siteName`、`guestBrowse`、`theme{preset,mode(light\|dark\|auto),accent,background}`、`splash{enabled,mode(builtin\|url),url(https),durationMs,title,subtitle}`、`timezone`(IANA,经 `Intl` 校验) | 返回合并后的设置(附 `can`)。预设:`claude ocean forest rose violet mono` |
+| PUT `/settings` | settings | body 补丁:`siteName`、`guestBrowse`、`theme{preset,mode(light\|dark\|auto),accent,background}`、`splash{enabled,mode(builtin\|url),url(https),durationMs,title,subtitle}`、`timezone`(IANA,经 `Intl` 校验)、`watermark{enabled,text(≤120 字,空=默认)}` | 返回合并后的设置(附 `can`)。预设:`claude ocean forest rose violet mono` |
 | POST `/settings/icon` | settings | multipart,任意字段名的一个文件(PNG/JPG/WebP/SVG,≤2MB) | 光栅图统一转 256×256 PNG;SVG 原样保存并以严格 CSP 输出。返回 `{iconUrl}` |
 | DELETE `/settings/icon` | settings | — | 恢复默认图标 |
 
@@ -1153,8 +1154,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `HD_TOKEN_TTL_SEC` | 90 | 15-3600 | 令牌有效期 |
 | `HD_RATE_IP_PER_MIN` / `HD_RATE_USER_PER_MIN` / `HD_RATE_MEDIA_PER_MIN` / `HD_RATE_TOKEN_PER_MIN` | 30 / 40 / 120 / 60 | 1-100000 | 取图(IP/用户/媒体)与申请令牌(IP)的每分钟上限 |
 | `HD_SCAN_DISTINCT` / `HD_SCAN_WINDOW_SEC` / `HD_SCAN_BLOCK_SEC` | 150 / 300 / 300 | 5+ / 30-86400 / 10-86400 | 批量访问检测:窗口内不同图片数上限 / 窗口秒数 / 封禁秒数 |
-| `HD_WM_ENABLED` | true | — | 是否合成水印 |
-| `HD_WM_TEXT` | `Source: {host} · {project}` | — | 宏 `{host}`(请求域名,受 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 影响)、`{project}`(`PROJECT_URL`) |
+| `HD_WM_ENABLED` | true | — | 水印开关的**初始默认值**;运行时以设置 →「关于」保存的 `site.watermark.enabled` 为准 |
+| `HD_WM_TEXT` | `Source: {host} · {project}` | — | **默认**水印模板(设置 →「关于」的自定义内容 `site.watermark.text` 非空时优先)。宏 `{host}`(请求域名,受 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 影响)、`{project}`(`PROJECT_URL`) |
 | `HD_WM_OPACITY` / `HD_WM_FONT_SIZE` / `HD_WM_ANGLE` / `HD_WM_DENSITY` | 8 / 16 / -30 / 3 | 1-100 / 8-96 / -90~90 / 1-5 | 透明度(%)/字号(按图宽在 0.7~1.4 倍间缩放)/角度/平铺密度 |
 | `HD_WM_USER` | true | — | 登录用户叠加动态标识 `U-XXXXXX` |
 | `HD_WM_FONT_FILE` | 空 | — | 空 = `node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf`(仅拉丁字符;中文水印需 CJK 字体文件) |
