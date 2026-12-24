@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 压缩包上传解压 / 打包分享 端到端冒烟(对已运行的 SQLite 模式服务发请求):
  *   BASE=http://127.0.0.1:3100 ADMIN_USER=admin ADMIN_PASSWORD=... DATA_DIR=/tmp/pgs-data node scripts/test-archive.mjs

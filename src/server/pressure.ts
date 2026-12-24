@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 动态内存压力状态机(纯函数,无任何项目内依赖,便于单测)。
  *

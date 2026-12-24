@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: MIT
 #
 # 容器镜像端到端测试:用 docker 起【真实发布镜像】(PostgreSQL 与 SQLite 各一轮),
 # 在宿主机上跑 test-e2e / test-cli / test-hd,再校验:非 root 运行、ffmpeg/jemalloc、cgroup 观测、

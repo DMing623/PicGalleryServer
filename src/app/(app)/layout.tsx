@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import type { ReactNode } from "react";
 import { Suspense } from "react";
 import GatePage from "@/components/gate/GatePage";

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 最小 BMP 解码器(sharp / libvips 预编译版本不带 BMP 加载器,直接 sharp(bmp) 会报
  * "Input file contains unsupported image format")。

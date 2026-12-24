@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { createCipheriv, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import zlib from "node:zlib";

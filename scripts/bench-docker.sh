@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: MIT
 #
 # 在【真实镜像】里跑内存/耗时基准(最接近线上:jemalloc + MALLOC_ARENA_MAX=2 + cgroup 内存/CPU 限制 + 非 root),
 # 可按 1G / 2G / 4G 三档各跑一遍,把结果落到宿主机目录。**不需要 root**;docker 命令见 DOCKER。

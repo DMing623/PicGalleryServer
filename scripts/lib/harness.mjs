@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 测试公共库:断言计数、HTTP 客户端、服务进程管理、轮询工具。
  * 被 scripts/test-*.mjs 复用,零第三方依赖(仅 Node 内置)。

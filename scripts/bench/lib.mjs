@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * bench-hd / bench-queue 共用:连接目标服务(自启动临时 SQLite 实例,或连接已有服务)、
  * 进程峰值内存读取、素材生成、统计与 Markdown/JSON 报告。零第三方依赖,不需要 root。

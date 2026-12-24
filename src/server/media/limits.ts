@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 媒体处理的「有效上限」与「手动强制重试」登记(v1.6.6)。
  *

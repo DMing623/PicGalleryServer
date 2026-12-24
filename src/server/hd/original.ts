@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";

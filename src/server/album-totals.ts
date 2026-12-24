@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 interface Totals { media: number; size: number }
 
 /** 每次组装 DTO 独立创建,避免复用其他访问者的可见范围。迭代后序遍历,不依赖调用栈深度。 */

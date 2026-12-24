@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * WebP 元数据读取(只依赖 node:fs,可直接被 scripts/unit 导入测试)。
  *

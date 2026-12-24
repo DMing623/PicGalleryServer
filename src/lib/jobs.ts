@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /** 后台任务相关的前端类型与小工具(与 server/archive/jobs.ts#jobDto 对应) */
 
 export interface JobDto {

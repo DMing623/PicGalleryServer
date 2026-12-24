@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 
 /**
  * `moov` 原地无损规范化(纯 Node 实现,无项目内依赖,可直接单测)。

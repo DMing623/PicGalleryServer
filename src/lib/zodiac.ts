@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 黄道十二宫(星座)定义:入口场景(GatePage)与设置页「入口」序列编辑器共用。
  * 星点坐标为 0~100 的示意连线(并非天文精确位置),顺序 = 黄道顺序(下标 0~11 即暗号序列的取值)。

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import {
   albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
   resolveAlbum, unsortedCount, updateAlbum, visibleIds,

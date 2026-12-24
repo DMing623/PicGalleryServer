@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 高清预览(HD)集成测试 —— 对一个【正在运行】的服务做黑盒验证。
  *

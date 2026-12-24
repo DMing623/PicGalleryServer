@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 文件头嗅探(纯函数,无 IO,有 scripts/unit/sniff.test.mjs):
  * 直链往往不带扩展名(如 CDN 的 `.../o0Ly8AfBChEQ.../`),Content-Type 也可能是 application/octet-stream,

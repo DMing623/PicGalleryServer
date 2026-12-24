@@ -111,7 +111,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 .
 ├─ project.md / README.md             本文件(面向开发者) / 用户说明(功能与部署)
 ├─ VERSION                            版本号唯一来源(单行 x.y.z);只有 release 才改,改它并推送 main 才会触发镜像构建
-├─ LICENSE NOTICE                     PolyForm Noncommercial 1.0.0 与署名要求
+├─ LICENSE                            MIT 许可证
 ├─ .env.example                       完整环境变量模板(含 PGS_* 兼容变量);运行时读 .env
 ├─ Dockerfile docker-compose.yml      容器化:node:24-bookworm-slim + ffmpeg/tini/jemalloc/tzdata;
 │                                     ENV: HOME=/home/node XDG_CACHE_HOME=/tmp/.cache UV_THREADPOOL_SIZE=12 MALLOC_ARENA_MAX=2 TZ=Asia/Shanghai;

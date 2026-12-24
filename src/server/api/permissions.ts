@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { E, readJson } from "../http";
 import { currentMatrix, resetPermissions, savePermissions } from "../permissions";
 import { route } from "../router";

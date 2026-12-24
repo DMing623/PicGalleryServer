@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import net from "node:net";
 
 /** SSRF 防护用的 IP 分类(纯函数,无项目内依赖,可被 scripts/unit 直接测试) */

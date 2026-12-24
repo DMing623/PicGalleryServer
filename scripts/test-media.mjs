@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 媒体内存治理的黑盒测试 —— 对一个【正在运行】的服务做验证(不需要 root、不需要 Docker)。
  *

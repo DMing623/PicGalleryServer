@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 平台/容器健康检查(liveness):只要进程还能响应就返回 200。
  * 不查数据库 —— 数据库短暂抖动不应让容器被判死重启(issue §3.1)。

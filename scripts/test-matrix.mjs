@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 全链路矩阵编排:对每个数据库驱动(PostgreSQL / SQLite)启动一个全新的服务实例,
  * 依次跑 e2e → cli → hd → 重启持久化检查,最后汇总。需要已 `npm run build`。

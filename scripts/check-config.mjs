@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * 静态一致性校验(零依赖,不需要构建、数据库、Docker,也不需要 root 权限)。
  * 目的:让「代码 ↔ compose ↔ .env.example ↔ 数据库自举 ↔ 版本号」不再各改各的。

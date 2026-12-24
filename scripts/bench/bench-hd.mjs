@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * HD(高清预览 + 水印)黑盒基准:对真实服务发 HTTP 请求,度量进程峰值内存、总耗时、单请求 p50/p95。
  *

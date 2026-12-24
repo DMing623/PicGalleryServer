@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { config } from "../config";
 import { serveMedia } from "../files";
 import { RateLimited } from "../hd/guard";

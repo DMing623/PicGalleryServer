@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 // 入口门禁的纯逻辑:小游戏确定性规则 + 服务端重放核验(用机器人通关 / 篡改日志)、星座暗号格式。
 import test from "node:test";
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-License-Identifier: MIT
 """
 清理 GHCR 容器包中的历史版本:只保留【最新】与【前一个】两次构建的镜像。
 

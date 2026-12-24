@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 /**
  * REST API 端到端黑盒测试(对【正在运行】的服务)。覆盖:
  *   健康/认证/限流 · 用户与角色权限 · 受管相册(local)树与可见性 · 上传/去重/多格式/损坏文件 · 元数据(EXIF/AI/视频/NASA)

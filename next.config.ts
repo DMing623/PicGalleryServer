@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import type { NextConfig } from "next";
 
 /** 全局安全响应头(issue §1.11):所有路由统一补齐,避免逐个接口遗漏 */

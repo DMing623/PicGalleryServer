@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-License-Identifier: MIT
 import { E, readJson, str } from "../http";
 import { createNotice, deleteNotice, listNotices, markAllRead, markRead, unreadCount, updateNotice } from "../notices";
 import { route } from "../router";
