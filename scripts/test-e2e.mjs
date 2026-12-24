@@ -483,12 +483,23 @@ async function sUpload() {
     const [o1, o2] = up.data?.results ?? [];
     ok(o1?.status === "created" && o2?.status === "created", "issue13 样本上传成功", JSON.stringify(up.data?.results));
     if (o1?.id) {
-      const x = (await admin.get(`/media/${o1.id}`)).data;
+      // 上传后元数据在后台队列里提取:轮询到离开 pending 再断言(CI 冷启动 + 视频转码并发时,仅靠 wait=1 偶发读到未处理完的记录)
+      let x = (await admin.get(`/media/${o1.id}`)).data;
+      for (let i = 0; i < 60 && (!x?.status || x.status === "pending" || !x.takenAt); i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        x = (await admin.get(`/media/${o1.id}`)).data;
+      }
+      const diag = `status=${x?.status} error=${x?.error} takenAt=${x?.takenAt}`;
+      ok(!!x?.takenAt, "issue13 偏移样本已处理完成", diag);
       eq(new Date(x.takenAt).toISOString(), "2021-07-20T03:00:00.000Z", "带 OffsetTimeOriginal:takenAt = 墙上时间 + 偏移(与 TZ 无关)");
       eq(x.meta?.summary?.time?.taken, "2021-07-20T03:00:00.000Z", "summary.time.taken 与 takenAt 口径一致");
     }
     if (o2?.id) {
-      const x = (await admin.get(`/media/${o2.id}`)).data;
+      let x = (await admin.get(`/media/${o2.id}`)).data;
+      for (let i = 0; i < 60 && x?.status === "pending"; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        x = (await admin.get(`/media/${o2.id}`)).data;
+      }
       ok(x.status === "ready" && !("BadKey" in (x.meta?.text ?? {})), "畸形 iTXt 块被忽略,不产生回绕的垃圾文本", JSON.stringify(x.meta?.text));
     }
     for (const x of [o1, o2]) if (x?.id) await admin.del(`/media/${x.id}?purge=1`);
@@ -1310,7 +1321,7 @@ async function sMedia() {
   eq(r.status, 404, "media=delete 后文件记录不存在");
   if (DATA) ok(!fs.existsSync(path.join(DATA, "albums", T1.code)), "相册目录已删除");
   const blkInnerRow = (await admin.get("/blocklist")).data.items.find((b) => b.filename === `blk-inner-${tag}.jpg`);
-  ok(!!blkInnerRow, "相册删除后黑名单记录仍保留");
+  ok(!!blkInnerRow, "相册删除后黑名单记录仍保留", JSON.stringify(((await admin.get("/blocklist")).data.items || []).map((b) => b.filename)));
   if (blkInnerRow) {
     r = await admin.post(`/blocklist/${blkInnerRow.id}/restore`);
     ok(r.status === 200, "原相册被删后黑名单文件仍可从 _inbox 恢复");
