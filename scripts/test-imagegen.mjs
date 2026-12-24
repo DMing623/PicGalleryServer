@@ -38,6 +38,10 @@ const mock = http.createServer(async (req, res) => {
   }
   calls.push({ url: req.url, auth: req.headers.authorization, type: req.headers["content-type"], body });
   peak = Math.max(peak, ++inflight);
+  if (req.headers.authorization === "Bearer sk-empty-0000") {
+    inflight--;
+    return send(402, { error: { message: "insufficient_quota: 余额不足" } });
+  }
   await sleep(body.includes("SLOW") ? 5000 : 250);
   inflight--;
   if (body.includes("FAILME") && failOn) return send(400, { error: { message: "mock rejected sk-test-secret-1234" } });
@@ -125,6 +129,49 @@ try {
     await sleep(300);
     s.ok(fs.existsSync(path.join(process.env.DATA_DIR, "imagegen/tasks.json")), "任务记录已落盘");
   }
+  s.section("文件名 / 多配置 / 备选 / 目标数 / 批量不写历史 / 历史上限");
+  const mine = (await mediaOf("_unsorted")).find((m) => m.filename.startsWith("gpt-image-mock_"));
+  s.ok(/^gpt-image-mock_\d{14}_[0-9a-f]{6}\.png$/.test(mine?.filename ?? ""), "文件名含模型名:模型_时间戳_随机串.扩展名", mine?.filename);
+  r = await admin.post("/imagegen/profiles", { name: "无额度", baseUrl: mockBase, apiKey: "sk-empty-0000", models: "m-empty, m-empty-2" });
+  s.eq(r.data?.profiles?.length, 2, "新增第二个配置");
+  const prof2 = r.data.profiles.find((p) => p.name === "无额度");
+  s.eq(prof2?.models?.length, 2, "配置可填写多个模型名");
+  s.ok(!r.buf.toString().includes("sk-empty-0000"), "配置接口不回传 Key 明文");
+  const prof1 = r.data.profiles.find((p) => p.id !== prof2.id);
+  r = await admin.post("/imagegen/models/all", {});
+  s.ok(r.data?.groups?.length === 2 && r.data.groups.find((g) => g.profileId === prof2.id)?.source === "manual" && r.data.groups.find((g) => g.profileId === prof1.id)?.source === "remote", "统一模型列表:手填的直接列出,没填的向接口请求");
+  // 目标数:最多 10 批,累计 3 张即停
+  failOn = false;
+  let b0 = calls.length;
+  r = await create({ prompt: "target", batch: true, rounds: 10, concurrency: 2, n: 1, targetCount: 3, profileId: prof1.id });
+  t = await finished(r.data.id);
+  s.eq(t.status, "done", "目标数任务完成");
+  s.eq(t.items.flatMap((i) => i.results).length, 3, "达到目标数 3 张即停止");
+  s.eq(calls.length - b0, 3, "没有多发请求");
+  // 备选:主配置 402(无额度) → 顺序调用下一个配置
+  b0 = calls.length;
+  r = await create({ prompt: "fallback", batch: true, rounds: 3, concurrency: 1, profileId: prof2.id, fallbackIds: [prof1.id], model: "m-empty" });
+  t = await finished(r.data.id);
+  s.eq(t.status, "done", "主配置无额度时自动用备选配置完成");
+  s.ok(t.items.every((i) => i.status === "done" && /gpt-image-mock|m-empty/.test(i.via ?? "")), "记录实际使用的配置", JSON.stringify(t.items.map((i) => i.via)));
+  s.eq(calls.length - b0, 4, "无额度的配置只试一次(1 次 402)后被跳过,3 批都由备选完成(3 次)");
+  r = await create({ prompt: "noback", batch: true, profileId: prof2.id, model: "m-empty" });
+  t = await finished(r.data.id);
+  s.eq(t.status, "failed", "没有备选时无额度 → 失败");
+  if (process.env.DATA_DIR) {
+    await sleep(300);
+    const saved = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR, "imagegen/tasks.json"), "utf8"));
+    s.ok(saved.length > 0 && saved.every((x) => !x.params.batch), "批量任务不写入历史文件");
+  }
+  for (let i = 0; i < 8; i++) {
+    r = await create({ prompt: `hist ${i}`, profileId: prof1.id });
+    await finished(r.data.id);
+  }
+  s.ok((await tasks()).filter((x) => !x.params.batch).length <= 6, "历史只保留最近一次 + 之前 5 次,更早的自动删除");
+  r = await admin.del(`/imagegen/profiles/${prof2.id}`);
+  s.eq(r.data?.profiles?.length, 1, "删除配置");
+  await admin.put("/imagegen/config", { activeId: prof1.id });
+
   r = await admin.put("/imagegen/config", { baseUrl: "http://127.0.0.2:9/v1" });
   s.eq(r.data?.hasKey, false, "更换服务器地址后旧 Key 被清除");
 } catch (e) {

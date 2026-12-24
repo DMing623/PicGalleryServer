@@ -16,6 +16,8 @@ function TaskCard({ task, onAction, onView }: { task: TaskDto; onAction: (a: Tas
   const running = task.items.filter((i) => i.status === "running").length;
   const finished = task.items.filter((i) => i.status !== "queued" && i.status !== "running").length;
   const results = task.items.flatMap((i) => i.results);
+  const target = task.params.targetCount ?? 0;
+  const vias = [...new Set(task.items.map((i) => i.via).filter(Boolean))];
   const errors = [...new Set(task.items.filter((i) => i.status === "failed" && i.error).map((i) => i.error!))];
   const retryable = task.status !== "running" && task.items.some((i) => i.status === "failed" || i.status === "canceled");
   const refs = [...new Set(task.items.flatMap((i) => i.refs))];
@@ -28,7 +30,7 @@ function TaskCard({ task, onAction, onView }: { task: TaskDto; onAction: (a: Tas
           {new Date(task.createdAt).toLocaleString()} · {task.params.model} · {task.params.size || "自动尺寸"}
         </span>
         <span className="shrink-0">
-          {done}/{total}
+          {done}/{total}{target > 0 && ` · ${results.length}/${target} 张`}
           {running > 0 && ` · 进行中 ${running}`}
           {failed > 0 && ` · 失败 ${failed}`}
         </span>
@@ -56,6 +58,7 @@ function TaskCard({ task, onAction, onView }: { task: TaskDto; onAction: (a: Tas
           ))}
         </div>
       )}
+      {vias.length > 1 && <p className="muted break-words text-xs">使用配置:{vias.join("、")}</p>}
       {errors.slice(0, 3).map((e) => (
         <p key={e} className="break-words text-xs text-red-600">{e}</p>
       ))}

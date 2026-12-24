@@ -45,7 +45,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 自托管图片 / 视频相册服务。核心能力:
 
-- 相册分类(树形嵌套);两类相册:**受管相册**(文件存放在 `DATA_DIR` 或 S3)与**挂载相册**(把 VPS 上任意绝对路径目录就地索引,子目录自动成为嵌套子相册)。
+- 相册分类(树形嵌套);三类相册:**受管相册**(文件存放在 `DATA_DIR`)、**挂载相册**(把 VPS 上任意绝对路径目录就地索引,子目录自动成为嵌套子相册)与 **WebDAV 相册**(在「相册管理」里「☁ 挂载 WebDAV」:填地址/用户名/密码并验证连接后点选远端目录,就地索引远端文件,子目录自动成为嵌套子相册;原文件始终留在 WebDAV 服务器上)。
 - 缩略图 / 预览图自动生成(并发可控),详尽元数据提取(EXIF/XMP/IPTC/ICC、PNG 文本块与 WebP EXIF 块、Stable Diffusion / NovelAI / ComfyUI / InvokeAI 生成参数、视频流信息),缺失字段展示 `N/A`。
 - 原文件保护:游客只能看到管理员"公开"的相册;文件链接默认只返回预览图;原图/原视频必须带下载密钥(或具备 `original` 权限的登录用户)。
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
@@ -64,7 +64,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 数据库 | **PostgreSQL 或 SQLite 二选一**(Drizzle ORM;`pg` 驱动 / Node 内置 `node:sqlite` + `sqlite-proxy`) |
 | 图像 | `sharp@0.35`(libvips 8.18,缩放/转码/统计/水印合成;预编译版**没有** BMP 与 HEVC 解码器)、`exifr`(EXIF/XMP/IPTC/ICC)、`heic-convert`(HEIC→JPEG,libheif 的 wasm 版 + 纯 JS JPEG 编码)、`media/bmp.ts`(自写 BMP 解码,输出 RGBA 交给 sharp raw 输入)、`media/png.ts`(PNG 文本块 + 隐写)、`dejavu-fonts-ttf`(水印字体) |
 | 视频 | 外部 `ffmpeg` / `ffprobe`(可选,通过 `FFMPEG_PATH` / `FFPROBE_PATH`) |
-| 对象存储 | `@aws-sdk/client-s3`(可选,懒加载) |
+| 远端存储 | WebDAV(Node 内置 `fetch` 实现 PROPFIND/GET/PUT/MKCOL/DELETE,无第三方 SDK;`storage/webdav.ts`) |
 | 上传解析 | `busboy` 流式 multipart(边收边写临时文件并计算 SHA-256) |
 | 认证 | 自实现:scrypt 密码哈希 + HMAC 无状态令牌(Cookie / Bearer / Basic 三种携带方式) |
 
@@ -117,7 +117,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ Dockerfile docker-compose.yml      容器化:node:24-bookworm-slim + ffmpeg/tini/jemalloc/tzdata;
 │                                     ENV: HOME=/home/node XDG_CACHE_HOME=/tmp/.cache UV_THREADPOOL_SIZE=12 MALLOC_ARENA_MAX=2 TZ=Asia/Shanghai;
 │                                     入口脚本 pgs-entrypoint 加载 jemalloc、修正旧数据属主后 setpriv 降权到 uid 1000 并重新进入脚本校验 HOME/XDG_CACHE_HOME/fontconfig 可写(亦兼容平台以 --user 非 root 直接启动)
-├─ next.config.ts                     serverExternalPackages(sharp/exifr/heic-convert/busboy/aws-sdk) + 全局安全头 + HD 响应禁缓存头 + allowedDevOrigins
+├─ next.config.ts                     serverExternalPackages(sharp/exifr/heic-convert/busboy/@zip.js) + 全局安全头 + HD 响应禁缓存头 + allowedDevOrigins
 ├─ drizzle.config.json                drizzle-kit 配置(仅开发期 push/export)
 ├─ eslint.config.mjs  tsconfig.json  postcss.config.mjs
 ├─ .github/workflows/
@@ -132,6 +132,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
+│    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -216,7 +217,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/jobs.ts                 /jobs/* /shares/* /banners/* 路由(§8.12)
    │   ├─ api/gate.ts                 /gate/*  入口门禁(info/challenge/solve/sigil 对游客开放;config/revoke 需 settings,§8.14)
    │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
-   │   ├─ storage/index.ts            存储驱动抽象:local / ext / s3,materialize()
+   │   ├─ storage/index.ts            存储驱动抽象:local / ext / webdav,materialize()
+   │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
    │   │   ├─ cache.ts                无水印基图 + 游客水印成品磁盘缓存(LRU+TTL+版本号)、失效代数、统计
@@ -333,13 +335,14 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ ui.tsx                  设置页通用小组件:`SetIcon`(内联 SVG 图标)、`SetCard`(分区卡片:标题 / 说明 / 右上角操作)、`SetRow`(左说明右控件的设置行,窄屏自动上下排列)、`Switch`(role=switch 开关)、`Segmented`(分段选择)、`SaveBar`(吸附底部的保存条);样式为 `globals.css` 的 `.set-*`
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
-           ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择)/BlocklistTab/KeysTab/UsersTab
+           ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择;「☁ 挂载 WebDAV」见 `WebdavMountDialog.tsx`)/BlocklistTab/KeysTab/UsersTab
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认(底部吸附条复用 `.set-savebar`)
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
+           ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
            (另)OtherTab.tsx           设置 →「其他」:生图工作台入口;工作台组件在 components/studio/:
-                                      studio/ImageStudio.tsx(页面与表单)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
+                                      studio/ImageStudio.tsx(页面与表单:多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -351,9 +354,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 种类 | 取值 | 含义 |
 |---|---|---|
 | 存储代码 | `local` | 字节在 `DATA_DIR` 内,`storageKey` 为相对路径(如 `albums/alb_x1y2z3/IMG_1.jpg`) |
-| | `s3` | 字节在对象存储,`storageKey` 为对象键(受 `S3_PREFIX` 前缀) |
+| | `webdav` | 字节在远端 WebDAV 服务器,`storageKey` = `<连接id>/<相对服务器 URL 的路径>`(连接信息见 §6.7) |
 | | `ext` | 字节在服务器某绝对路径(挂载相册),`storageKey` 为文件绝对路径 |
-| 相册代码 | `alb_<8位>` | 受管相册(在默认 data 目录或 S3 下创建) |
+| 相册代码 | `alb_<8位>` | 受管相册(在默认 data 目录下创建;WebDAV 相册同为 `alb_` 前缀,`storage=webdav`、`root_path=dav://<连接id>/<远端目录>`) |
 | | `dir_<8位>` | 挂载相册(绝对路径目录,含自动生成的子目录相册) |
 | 特殊 | `_unsorted` | 仅在列表/URL 中使用:未归类媒体(收件箱),仅登录用户可见 |
 
@@ -461,7 +464,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_users**:`id`(uuid 文本,PK) `username`(唯一) `password_hash`(`scrypt$salt$hash`) `role` `disabled` `source`(`env|api`) `token_version`(令牌版本,改密码/重置时自增) `created_at` `last_login_at`
 
-**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|s3|ext`) `root_path`(挂载目录,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order` `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
+**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|webdav|ext`) `root_path`(挂载目录 / WebDAV 的 `dav://…`,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order` `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
 
 **pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `compat_retention_days`(视频兼容格式缓存留存天数:`NULL`=默认 `HD_CACHE_TTL_DAYS`,`0`=永久,N=最近一次播放后保留 N 天) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
 
@@ -469,7 +472,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有三个 key:`"imagegen"`(生图接口 `{baseUrl, apiKey(AES-GCM 密文), model, timeoutSec}`)、`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有三个 key:`"imagegen"`(生图接口 `{profiles[{id,name,baseUrl,apiKey(AES-GCM 密文),models[]}], activeId, model, timeoutSec}`;旧版单配置字段首次读取时自动迁移为名为「默认」的配置)、`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -527,7 +530,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 可见性:`visibleIds(user)` → `{t, allowed: Set|null}`(`null`=不受限);`resolveAlbum(code,user)`(返回同一快照的 `{t,album,allowed}`,不可见抛 404);`scopeIds(t, album, recursive, allowed)`。
 - 展示:`listAlbums(user, parent?)`、`albumDetail(code,user)`、`albumStatus(code,user)`、`albumDtos`(含 5 秒统计缓存:每相册计数/体积/处理中/失败、封面)、`unsortedCount()`。空列表跳过统计查询,详情与直接子相册一次组装;`album-totals.ts` 在每次组装内自底向上复用子树汇总,不跨访问者共享。`rootPath` 仅对具备 `album.mount` 的用户返回。
 - 变更:`createManaged`、`mountDir`、`updateAlbum`(`cascade:true` 时可见性级联到子孙;`readonly` 可改;`parent` 调整相册层级)、`deleteAlbum({media:'move'|'delete', purge, user})`、`deleteMediaByIds(ids, purge, {user, block})`、`relocateExtFile(row, targetAlbumId)`、`managedRelDir`、`realPath`。
-  - **移动相册文件夹(`updateAlbum` 的 `parent`)**:受管相册(`local`)通过 `managedRelDir` 按父链维护 `DATA_DIR/albums/...` 层级目录,移动任意相册时 `relocateManagedAlbum` 会同时把该子树中全部 `local` 受管相册在 VPS 上的源文件夹搬移到目的文件夹并同步更新子树内全部 `local` 媒体与黑名单记录的 `storage_key`(含上层为挂载/S3 相册、子孙为 `local` 受管相册的混合嵌套);挂载服务器目录(`mounted`)自身移动时不会实际移动服务器上的源文件夹,仅改变数据库 `parent_id` 层级链接与项目界面展示。
+  - **移动相册文件夹(`updateAlbum` 的 `parent`)**:受管相册(`local`)通过 `managedRelDir` 按父链维护 `DATA_DIR/albums/...` 层级目录,移动任意相册时 `relocateManagedAlbum` 会同时把该子树中全部 `local` 受管相册在 VPS 上的源文件夹搬移到目的文件夹并同步更新子树内全部 `local` 媒体与黑名单记录的 `storage_key`(含上层为挂载/WebDAV 相册、子孙为 `local` 受管相册的混合嵌套);挂载服务器目录(`mounted`)自身移动时不会实际移动服务器上的源文件夹,仅改变数据库 `parent_id` 层级链接与项目界面展示。
   - `deleteMediaByIds`:`purge=true` 才物理删除源文件;`block` 默认 `= !purge`,即未勾选删除源文件时把记录写入 `pgs_blocklist`(源文件保留)。「写黑名单 + 删记录」在同一事务里,物理删除在提交后执行,失败以 `{removed, failed[]}` 返回。扫描发现的"磁盘上已消失"的文件以 `block:false` 清理,不进黑名单。
   - `relocateExtFile`:把挂载相册(ext)里的文件真正移动到目标相册目录并返回新的 `{storageKey, filename}`,**由调用方在移动成功后再更新数据库**;用 `fs.link`+`unlink`(跨盘回落 `COPYFILE_EXCL`)保证不覆盖已有文件,失败直接抛错;目标或源相册为只读时抛 403。
   - **搬移串行化(v1.3.5)**:`relocateLocalFile` / `relocateExtFile` 外层包 `withMoveLock(row.id, ...)`,同一媒体 id 的搬移互斥;`moveNoOverwrite` 容忍 `unlink` 的 `ENOENT`(并发下另一请求已删源时,目标文件仍有效)。修复并发搬同一文件残留 nlink=2 孤儿硬链接。
@@ -538,9 +541,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `browseDirs(path)`、`detectMountRoots()`(**自动探测挂载起点**:允许范围内真实存在的根目录 + 读取 `/proc/self/mountinfo` 得到的位于允许范围内的挂载卷,过滤 proc/tmpfs/overlay 等伪文件系统与数据目录内部挂载,附 `fstype` 与 `statfs` 磁盘空间,最多 64 项;非 Linux 或读不到挂载表时只返回根目录)、`assertMountAllowed(abs)`(async,先 `realpath`;受 `ALLOWED_MOUNT_ROOTS` 约束,留空时只允许数据目录与 `/photos /mnt /media /srv /home /volume1`)、`scanAllMounted()`(`SCAN_INTERVAL_MIN` 定时器调用)。
 
 ### 6.7 `storage/index.ts`
-`driverFor(code)` 返回 `StorageDriver{put,open(range),stat,remove,localPath}`;`materialize(code,key)` 返回可读的本地路径(S3 会下载到 tmp,调用方负责 `cleanup()`);`moveFile` 处理跨设备 rename;`isStorageCode`、`s3Available`。
+`driverFor(code)` 返回 `StorageDriver{put,open(range),stat,remove,localPath}`;`materialize(code,key)` 返回可读的本地路径(WebDAV 会下载到 tmp,调用方负责 `cleanup()`);`moveFile` 处理跨设备 rename;`isStorageCode`。
 - `local` key 解析后必须仍在 `DATA_DIR` 内(防穿越)。`ext` 要求绝对路径。
-- S3 驱动 `put` 不删除源临时文件(便于复用本地副本生成派生图)。
+- WebDAV 驱动 `put` 不删除源临时文件(便于复用本地副本生成派生图);`open` 用 `Range` 取流,服务器忽略 Range 时在本地截取;写入前逐级 `MKCOL`。
+- **WebDAV 相册(`albums.ts`)**:`mountWebdav`(验证连接 + 目录 → `registerMount` 登记连接 → 建 `kind=managed, storage=webdav` 相册,默认只读)、`scanDavOne`(按 `PROPFIND Depth:1` 递归同步:新增入队、`(size,mtime)` 变化重处理、消失先软删除并有 7 天宽限、子目录映射为子相册、远端目录消失则清理子相册)。`scanAllMounted` 定时扫描最上层 WebDAV 相册。只读 WebDAV 相册拒绝上传/新建子相册/物理删除;在可写 WebDAV 相册下新建子相册会同步 `MKCOL`。删除黑名单对 webdav 键同样生效。
 
 ### 6.8 `media/*`
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
@@ -552,7 +556,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   - `ingestOne(file, target, {user,note,duplicate,keepName?})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名(默认同名自动加 `-4位随机` 后缀;`keepName=true` 即上传 UI「保留原文件名」时**绝不改名**,同名已存在 → 该文件返回 409 冲突错误,不覆盖) → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
     - **入库串行化(v1.3.5)**:外层包 `withHashLock(hash:albumId, ...)`,同一 `(hash, 相册)` 的入库互斥,消除"先查后插"的并发竞态(20 路并发同一文件曾入库 2 条)。未加数据库唯一约束,因为 `album_id` 可为 NULL 且历史数据可能已有重复。
   - `collectFiles / copyToTmp`:服务器路径导入使用。
-- `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 S3 远程文件**(无本地副本的 S3 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出有效像素上限(`limits.ts#pixelCapMp`:流式安全图取 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)`,其余取 `MEDIA_MAX_INPUT_MP`;**手动重试的任务 `isForced(id)` 放宽到 20000 / 5000MP**)或有效内存上限(`hardLimitMB`:自动 = `MEDIA_MAX_EST_MB`,手动重试 = 物理内存上限)时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
+- `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 WebDAV 远程文件**(无本地副本的 WebDAV 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出有效像素上限(`limits.ts#pixelCapMp`:流式安全图取 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)`,其余取 `MEDIA_MAX_INPUT_MP`;**手动重试的任务 `isForced(id)` 放宽到 20000 / 5000MP**)或有效内存上限(`hardLimitMB`:自动 = `MEDIA_MAX_EST_MB`,手动重试 = 物理内存上限)时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
 - `headers.ts`:纯函数(无项目内依赖)。`jpegInfo/pngInfo/tiffInfo/rasterInfo(read)` 返回宽高、位深、分量、渐进/隔行位与 **`streamSafe`**(基线 JPEG SOF0/1 8 位 1/3 分量;非隔行 PNG;经典 TIFF 条带或瓦片 ≤32MB 且非 CMYK、8/16 位)。判不准一律 `streamSafe=false`(保守沿用旧估算)。`rasterInfoFile(path)` 用 fd 读,供 `probe.ts` 与 `derive.ts` 共用。
 - `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;`meta.streamSafe` 为真(已校验逐行流式解码)且为单帧流式布局时,取旧系数与 `LARGE_STREAM_COEFS[stage]`(derive:固定 210MB + 0.25MB/MP;hd-miss:330MB + 0.25MB/MP;依据:158MB / 490MP 真实艺术扫描 JPEG 峰值 RSS 239MB,与 200MP 合成图 234MB 几乎相同——内存与像素数基本无关)中较小者并在结果上置 `streamSafe`(**小图估算不变**,只有大图受益);`limitMessage` / `pixelLimitMessage` 生成 `[LIMIT]` 文案(自动处理的文案提示可点「重新处理」放宽;手动重试仍装不下的文案写明物理上限与需要的内存);导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
 - `limits.ts`(**超限分层策略**,v1.6.6):自动处理(上传 / 扫描)保守,用户手动「重新处理」放宽,仍装不下才失败。`pixelCapMp(streamSafe, force)`:自动 = 流式安全图 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)` / 其余 `MEDIA_MAX_INPUT_MP`;`force` = 流式安全 `FORCE_STREAM_MP`(20000)/ 其余 `FORCE_BUFFERED_MP`(5000)。`hardLimitMB(force)`:自动 = `MEDIA_MAX_EST_MB`(0 = 管理员显式关闭则永不限制),`force` = `max(MEDIA_MAX_EST_MB, physicalCeilingMB())`,`physicalCeilingMB()` = 容器内存 ×90% − 进程基础占用(`config.media.derivation`)。`markForce(ids)` / `isForced(id)` / `clearForce(id)`:手动重试标记,**只存内存、6 小时 TTL**(重启后恢复保守策略),`processMedia` 成功 / `[LIMIT]` 失败 / `rejectMedia` 时清除,普通失败的指数退避重试期间保持。强制任务在 `Scheduler` 里照常「估算超预算 → 空闲时独占启动」,不会与其它图片任务并行。
@@ -607,7 +611,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `listBlocklist()`:按创建时间倒序返回,`leftJoin pgs_albums` 带出当前相册名;每项附 `folder`(文件夹条目 `{files,albums,size}` 摘要,普通文件为 `null`),不返回 `meta`。
 - **文件夹条目**(`FOLDER_KIND='folder'`,无需改表):`storage='ext'`、`storage_key`=文件夹绝对路径、`filename`=相册名、`album_id`=原父相册、`meta.folder`(`FolderInfo`:原相册代码/名称/父相册/可见性/只读/排序/文件数/总大小/相册数)。`unblock(id)` 遇文件夹条目走 `unblockFolder`:校验目录仍在且被某个已登记挂载覆盖 → 事务内删除该条目及其内部残留条目 → 以原代码(冲突则新代码)、原父相册(缺失则回落到物理上级挂载相册)重建挂载相册 → 后台 `scanAlbum` 重新索引全部内容(含曾单独被排除的文件与子文件夹相册),返回 `{id,albumId,albumCode,folder:true}`。`purgeBlocked` 对文件夹条目 `fs.rm` 递归删除整个文件夹(同样要求可写挂载,且拒绝删除挂载根目录);`pruneMissingBlocked` 对文件夹条目按「是否为目录」检测。`blockedFolderRoots()` / `nestedBlockIds(dir)` 供 `albums.ts` 使用。
 - `unblock(id)`:校验源文件仍存在 → 重新插入 `pgs_media`(`status=pending`,沿用原相册/备注/元数据)→ 删除黑名单行 → `enqueue(id, true)` 重新生成缩略图;源文件缺失抛 `source_missing`,已存在同路径记录抛 409。
-- `pruneMissingBlocked({force?})`:**自动清理源文件已不存在的黑名单记录**(源文件都没了,谈不上「解除」;典型:挂载相册里被排除的文件后来在服务器上被直接删掉)。`ready.ts` 启动 60 秒后跑一次,之后每 `BLOCKLIST_PRUNE_INTERVAL_MS`(10 分钟)一次;定时模式需**连续 2 次**检测确认缺失才删(内存计数 `__pgsBlockPrune.strikes`),`POST /blocklist/prune`(设置页「清理失效记录」)`force` 一次即删。保护:只认 `ENOENT/ENOTDIR` 为缺失(权限/IO 错误一律保留);`ext` 记录所属挂载根目录不可访问或是**空目录**(疑似磁盘没挂上)时整个挂载下的记录跳过;`s3` 不检测(网络错误无法与「不存在」区分)。返回 `{checked,removed,skipped}`。
+- `pruneMissingBlocked({force?})`:**自动清理源文件已不存在的黑名单记录**(源文件都没了,谈不上「解除」;典型:挂载相册里被排除的文件后来在服务器上被直接删掉)。`ready.ts` 启动 60 秒后跑一次,之后每 `BLOCKLIST_PRUNE_INTERVAL_MS`(10 分钟)一次;定时模式需**连续 2 次**检测确认缺失才删(内存计数 `__pgsBlockPrune.strikes`),`POST /blocklist/prune`(设置页「清理失效记录」)`force` 一次即删。保护:只认 `ENOENT/ENOTDIR` 为缺失(权限/IO 错误一律保留);`ext` 记录所属挂载根目录不可访问或是**空目录**(疑似磁盘没挂上)时整个挂载下的记录跳过;`webdav` 不检测(网络错误无法与「不存在」区分)。返回 `{checked,removed,skipped}`。
 - `purgeBlocked(id)`:物理删除源文件并移除黑名单行。`ext` 文件按**源文件路径**匹配已登记的挂载(取最深一层)判断只读;匹配不到(登记已移除)同样拒绝。
 - 唯一约束冲突统一用 `@/db` 的 `isUniqueViolation()` 判断(兼容 PG `23505` 与 SQLite `UNIQUE constraint failed`)。
 - 刻意不 import `albums.ts`(避免与 `albums.ts → blocklist.ts` 形成循环依赖)。
@@ -616,7 +620,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `noteUploadActivity()`:每次入库(含失败)调用,重置自动清理倒计时。
 - **非损坏错误硬性排除**:凡是 `error` 以 `[LIMIT]`(像素或内存估算超限)或 `[INTERRUPTED]`(处理多次中断)开头的记录,属于资源限制或运行中断而非文件损坏,`corruptSummary()`、未指定 `ids` 的 `purgeCorrupt()` 与定时 `sweep()` 均将其排除,**绝不自动物理删除用户原文件**。
 - `corruptSummary(limit)`:返回 `{count, items[≤limit], autoPurgeHours, purgeInSec}`。
-- `purgeCorrupt(ids?)`:受管存储(local/s3)连源文件删除(不进黑名单);挂载目录(ext)只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 删除黑名单」恢复或(管理员)彻底删除。
+- `purgeCorrupt(ids?)`:受管存储(local/webdav)连源文件删除(不进黑名单);挂载目录(ext)只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 删除黑名单」恢复或(管理员)彻底删除。
 - `startCorruptSweeper()`:每 10 分钟检查,若「距上次上传 ≥ `CORRUPT_AUTO_PURGE_HOURS`」则自动清理真正的损坏文件;`0` 关闭。
 
 ### 6.14 `hd/*`(高清预览)
@@ -662,9 +666,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 6.17 `imagegen/*`(AI 生图工作台)
 
-- `config.ts`:`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传 `hasKey`/`keyHint`。更换服务器 origin 且未重新填写时清除旧 Key。允许内网地址(仅 `settings` 权限可配置)。
+- `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
-- `tasks.ts`:任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类);记录保留最近 100 条。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
+- `tasks.ts`:任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
 ## 7. 关键流程
 
@@ -688,7 +692,7 @@ POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:i
 任务在进入 `processMedia` 前已由 `probe.ts#probeMedia` 完成文件头探测与上限检查,并由 `Scheduler` 分配类别槽位与内存预算。
 
 1. **列投影与启动标记**:按 `PROCESS_COLS` 查询必要列(不拉 `meta`/`search_text`),调 `invalidateHd(id)` 与 `invalidateVideoCache(id)`,写入 `processing_started_ms = Date.now()`。
-2. **取得本地路径**:优先复用 `localHints`(上传到 S3 时保留的本地副本),否则 `materialize()`。`finally` 中必定清理临时文件。
+2. **取得本地路径**:优先复用 `localHints`(上传到 WebDAV 时保留的本地副本),否则 `materialize()`。`finally` 中必定清理临时文件。
 3. **图片**:
    - `storage === 'ext'` 的常规图片先 `copyFile(..., COPYFILE_FICLONE)` 复制到 `tmp/src-*` 私有副本,防止外部截断引发 `SIGBUS`。
    - HEIC 调 `heicToJpeg(file)` 转 JPEG Buffer;BMP 调 `bmpInput(file)`(优先 `ffmpeg` 文件进文件出转 `tmp/bmp-*.png`,失败回退内置 `decodeBmp`)。
@@ -819,7 +823,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 
 ### 8.1 约定
 - 基址 `http(s)://host:PORT/api/v1`。除文件输出类接口外均为 JSON。
-- 成功:`{"ok":true,"data":...}`;失败:`{"ok":false,"error":{"code":"...","message":"..."}}`,HTTP 状态码与 `code` 对应:`400 bad_request|parent_not_found|album_not_found|dir_not_mounted|s3_not_configured|scan_failed`、`401 unauthorized`、`403 forbidden|invalid_key|stream_forbidden`、`404 not_found`、`405 method_not_allowed`、`409 conflict`、`429 too_many_requests`、`500 internal_error`。
+- 成功:`{"ok":true,"data":...}`;失败:`{"ok":false,"error":{"code":"...","message":"..."}}`,HTTP 状态码与 `code` 对应:`400 bad_request|parent_not_found|album_not_found|dir_not_mounted|webdav_auth|webdav_unreachable|webdav_use_mount|scan_failed`、`401 unauthorized`、`403 forbidden|invalid_key|stream_forbidden`、`404 not_found`、`405 method_not_allowed`、`409 conflict`、`429 too_many_requests`、`500 internal_error`。
 - **认证方式(任选其一)**:
   1. `Authorization: Basic base64(管理员名:密码)` —— 命令行/脚本推荐,`curl -u admin:密码`。
   2. `Authorization: Bearer <token>` —— `POST /auth/login` 返回的 `token`(有效期 `SESSION_DAYS`)。
@@ -833,12 +837,12 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/auth/login` | public | body `{username,password}` | `{user,perms,token,expiresInSec}`,并 Set-Cookie;失败 401,按 IP 限流 |
 | POST `/auth/logout` | public | — | 清除 Cookie(令牌是无状态 HMAC,单个令牌无法单独吊销) |
 | POST `/auth/logout-all` | user | — | 退出所有设备:递增 `tokenVersion`,该账户已签发的全部令牌(Cookie/Bearer/CLI)立即失效 |
-| GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{s3,thumbConcurrency}}` |
+| GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}}` |
 | POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可);旧密码错误 → 400 `wrong_password`,与登录共用失败限流;成功后令牌失效,响应带 `reloginRequired:true` |
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
 | GET `/branding/icon` | public | — | 站点图标(自定义或内置 SVG) |
 | GET `/settings` | settings | — | 完整 `SiteSettings` |
-| PUT `/settings` | settings | body 补丁:`siteName`、`guestBrowse`、`theme{preset,mode(light\|dark\|auto),accent,background}`、`splash{enabled,mode(builtin\|url),url(https),durationMs,title,subtitle}`、`timezone`(IANA,经 `Intl` 校验) | 返回合并后的设置(附 `can`)。预设:`claude ocean forest rose violet mono` |
+| PUT `/settings` | settings | body 补丁:`siteName`、`guestBrowse`、`theme{preset,mode(light\|dark\|auto),accent,background}`、`splash{enabled,mode(builtin\|url),url(https),durationMs,title,subtitle}`、`timezone`(IANA,经 `Intl` 校验)、`watermark{enabled,text(≤120 字,空=默认)}` | 返回合并后的设置(附 `can`)。预设:`claude ocean forest rose violet mono` |
 | POST `/settings/icon` | settings | multipart,任意字段名的一个文件(PNG/JPG/WebP/SVG,≤2MB) | 光栅图统一转 256×256 PNG;SVG 原样保存并以严格 CSP 输出。返回 `{iconUrl}` |
 | DELETE `/settings/icon` | settings | — | 恢复默认图标 |
 
@@ -847,15 +851,17 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | GET `/albums` | public | `parent=<code\|root>` 限定层级;`tree=1` 返回嵌套树(`children`) | `{albums[], unsorted}`(`unsorted` 仅登录用户为数字);只含可见相册 |
-| POST `/albums` | album.manage | `{name, parent?, visibility?(public\|private,默认private), description?, storage?(local\|s3), sortOrder?}` | **创建受管相册**(local 会在 `DATA_DIR/albums/<code>/` 建目录)。201,返回相册详情;代码 `alb_xxxxxxxx` |
+| POST `/albums` | album.manage | `{name, parent?, visibility?(public\|private,默认private), description?, sortOrder?}` | **创建受管相册**(local 会在 `DATA_DIR/albums/<code>/` 建目录;在 WebDAV 相册下创建则为 WebDAV 子相册并同步建远端目录;`storage=webdav` 只允许这种情形)。201,返回相册详情;代码 `alb_xxxxxxxx` |
 | POST `/albums/mount` | album.mount | `{path(绝对路径), name?, parent?, recursive?=true, visibility?, scan?=true}` | **挂载服务器目录**为相册,默认立即异步扫描,子目录自动生成嵌套子相册;受 `ALLOWED_MOUNT_ROOTS` 约束。201 |
+| POST `/albums/mount-webdav` | album.mount | `{url, username?, password?, path?(远端目录,相对 url,默认根), name?, parent?, visibility?, readonly?=true, scan?=true}` | **挂载 WebDAV 目录**为相册:先 PROPFIND 校验连接/认证/目录,再登记连接(密码加密保存)并建 `storage=webdav` 相册,默认立即异步扫描。重叠/重复挂载 409;认证失败/不可达 400(`webdav_auth`/`webdav_unreachable`) |
+| POST `/webdav/browse` | album.mount | `{url, username?, password?, path?}` | **验证连接并列出子目录**(挂载对话框用):`{path, dirs[], files}`;不保存任何凭据 |
 | GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框文件树按需懒加载子目录 |
 | GET `/fs/roots` | album.mount | — | `{roots:[{path,kind(root\|volume),label,fstype?,total?,free?}]}`:**自动探测**可挂载的起点目录(允许范围根目录 + 系统挂载卷),挂载对话框文件树的根节点 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
 | GET `/albums/:code/status` | public | — | 相册状态:计数(`media/images/videos/size/mediaTotal/sizeTotal/pending/failed/children`)、`scan` 状态、`descendants` 数 |
 | PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |
 | DELETE `/albums/:code` | album.manage | `media=move\|delete`(默认 move)、`purge=0\|1` | 挂载相册需 `album.mount`,只解除登记(`purge=1` 才删磁盘文件);**`purge=1`,或受管相册的 `media=delete`(物理删光文件)另需 `media.purge`**(否则 403,请改用 `media=move`);看不见的相册 404 |
-| POST `/albums/:code/scan` | album.mount | `recursive=1`、`wait=0\|1` | 重新扫描挂载相册;`wait=1` 同步返回 `{added,removed,updated,albumsCreated}` |
+| POST `/albums/:code/scan` | album.mount | `recursive=1`、`wait=0\|1` | 重新扫描挂载相册(含 WebDAV 相册);`wait=1` 同步返回 `{added,removed,updated,albumsCreated}` |
 
 相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,counts{...},lastScanAt,createdAt}`。
 
@@ -865,7 +871,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 |---|---|---|---|
 | GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`sort=time\|size`(排序依据,默认 `time`;`size` 按文件大小,`order=desc` 从大到小 / `asc` 从小到大,游标为 `[size,id]`,与 `kind` 等筛选叠加 = AND)、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
 | GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 公开(与文件同可见范围)、`error` 置空 |
-| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,s3 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
+| PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,webdav 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
 | POST `/media/batch` | media.edit(delete 需 media.delete;路由 access 为 `user`,权限在 handler 内按 `action` 校验) | `{action: delete\|move\|reprocess, ids[1..2000], album?, purge?}` | 批量;**ids 先按调用者可见性过滤**(看不见的静默忽略);`move` 返回逐项结果 `{affected, results:[{id,ok,error?}]}`;`delete` 返回 `{affected, purge, failed:[{id,error}]}`(`purge=true` 需 `media.purge`;只读挂载目录里的文件不能物理删除 → 403)。前端相册页垃圾桶即调用它(受管相册可选 purge,挂载相册恒 `purge=false` 进黑名单) |
 | POST `/media/:id/frame` | upload(handler 内另需 original) | `{time(秒,≥0), job(前端生成的 16~40 位 [a-z0-9] token)}` | **视频截图抽帧**:对原视频做原画质无损 PNG 抽帧并暂存,返回 `{token, filename, size, time}`;客户端断开请求(取消)时服务端立即杀 ffmpeg 并清除残留;无 ffmpeg → 400 `ffmpeg_missing`,非视频 400 |
@@ -875,7 +881,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/media/:id/reprocess` | media.edit | — | 重新生成派生图与元数据;**手动重试:放宽像素 / 内存上限并独占处理一次**(`limits.ts#markForce`),因 `[LIMIT]` 超限失败的大图可借此恢复 |
 | POST `/system/reprocess` | media.edit | — | 重新入队所有 `failed/pending`;响应 `{queued, limited, interrupted}`,后两者是其中因 `[LIMIT]` / `[INTERRUPTED]` 失败、本次按放宽上限强制重试的文件数 |
 | POST `/system/regenerate-derived` | media.edit | — | 把全部 `status=ready` 的记录重新入队,重新生成派生图与元数据(不改状态,生成完成前仍显示旧图);大库会长时间占满队列,慎用(CLI:`pgs regenerate-derived`) |
-| POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(`local` 或 `s3`)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`keepName`(`1`=保留原文件名,不自动重命名,同名冲突按失败项返回)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
+| POST `/media/upload` | upload | multipart(多文件,字段名任意)。参数可放 query 或表单字段:`album`、`dir`、`storage`(仅 `local`;上传到 WebDAV 请直接指定 `album` 为 WebDAV 相册)、`concurrency`(1..THUMB_CONCURRENCY,默认 4)、`duplicate`(`skip` 或 `keep`,默认 `skip`)、`keepName`(`1`=保留原文件名,不自动重命名,同名冲突按失败项返回)、`note`(需 media.edit)、`wait`/`waitMs`(等本次上传处理完) | 见 §7.1。全部失败返回 `ok:false` + 422;`dir` 须位于已挂载且非只读的目录内 |
 | POST `/media/upload/init` | upload | `{filename, size(字节), mime?}` | **分片上传 · 声明**(见 §6.8 `chunks.ts`):返回 `{uploadId, chunkSize, total, size}`;`size` 超过 `MAX_UPLOAD_MB` → 413,`UPLOAD_CHUNK_MB=0` → 400 `chunk_disabled`,磁盘不足 507 |
 | GET `/media/upload/:uploadId` | upload | — | 已收到的分片 `{uploadId, filename, size, chunkSize, total, received[]}`(断点续传);会话不存在/不属于自己 → 404 |
 | PUT `/media/upload/:uploadId/chunk` | upload | query `index`(0..total-1);body = 原始二进制(`application/octet-stream`) | 上传一个分片,大小必须等于应有大小(否则 400 `chunk_size_mismatch`);同序号重传幂等,可乱序、可并行 |
@@ -1078,12 +1084,15 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 接口 | 说明 |
 |---|---|
 | GET `/imagegen/config` | 当前配置(不含 Key 明文) |
-| PUT `/imagegen/config` | 保存 `{baseUrl?, apiKey?, clearKey?, model?, timeoutSec?}` |
-| POST `/imagegen/models` | 拉取模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
+| PUT `/imagegen/config` | 保存 `{activeId?, model?, timeoutSec?}`;兼容旧字段 `baseUrl/apiKey/clearKey`(作用于当前配置) |
+| POST `/imagegen/profiles` | 新增 / 更新配置 `{id?, name?, baseUrl, apiKey?, clearKey?, models?(数组或逗号分隔串), activate?}`,返回完整配置 |
+| DELETE `/imagegen/profiles/:id` | 删除配置 |
+| POST `/imagegen/models/all` | 统一模型列表:返回 `{groups:[{profileId,name,models,source:manual\|remote,error?}]}`;手填了模型名的配置直接列出,没填的并行请求各自的 `/models` |
+| POST `/imagegen/models` | 拉取某配置(`profileId`,缺省=当前)的模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
 | POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB) |
 | GET `/imagegen/refs/:id` | 预览已上传的参考图 |
 | GET `/imagegen/tasks` | 任务列表与进度 |
-| POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote}` |
+| POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote, profileId?, fallbackIds[], batch, targetCount}` |
 | POST `/imagegen/tasks/:id/cancel` | 取消进行中的任务 |
 | POST `/imagegen/tasks/:id/retry` | 重试失败 / 取消的批次 |
 | DELETE `/imagegen/tasks/:id` | 删除任务记录(图片保留) |
@@ -1136,7 +1145,6 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `GUEST_META` | `basic` | 游客元数据级别:`full` / `basic`(去 GPS/序列号/作者邮箱/raw)/ `none` |
 | `SEARCH_RATE_PER_MIN` / `KEY_RATE_PER_MIN` | 60 / 30 | 匿名搜索与无效密钥校验的每 IP 每分钟上限 |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | 视频工具路径 |
-| `S3_BUCKET` `S3_REGION` `S3_ENDPOINT` `S3_ACCESS_KEY` `S3_SECRET_KEY` `S3_FORCE_PATH_STYLE` `S3_PREFIX` | — | 配置 `S3_BUCKET` 即启用对象存储 |
 | `HD_*` | 见 §10.1 | 高清预览:宽度/质量/并发/缓存/令牌/限流/水印 |
 
 ### 10.1 `HD_*` 变量(`config.hd`)
@@ -1153,8 +1161,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `HD_TOKEN_TTL_SEC` | 90 | 15-3600 | 令牌有效期 |
 | `HD_RATE_IP_PER_MIN` / `HD_RATE_USER_PER_MIN` / `HD_RATE_MEDIA_PER_MIN` / `HD_RATE_TOKEN_PER_MIN` | 30 / 40 / 120 / 60 | 1-100000 | 取图(IP/用户/媒体)与申请令牌(IP)的每分钟上限 |
 | `HD_SCAN_DISTINCT` / `HD_SCAN_WINDOW_SEC` / `HD_SCAN_BLOCK_SEC` | 150 / 300 / 300 | 5+ / 30-86400 / 10-86400 | 批量访问检测:窗口内不同图片数上限 / 窗口秒数 / 封禁秒数 |
-| `HD_WM_ENABLED` | true | — | 是否合成水印 |
-| `HD_WM_TEXT` | `Source: {host} · {project}` | — | 宏 `{host}`(请求域名,受 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 影响)、`{project}`(`PROJECT_URL`) |
+| `HD_WM_ENABLED` | true | — | 水印开关的**初始默认值**;运行时以设置 →「关于」保存的 `site.watermark.enabled` 为准 |
+| `HD_WM_TEXT` | `Source: {host} · {project}` | — | **默认**水印模板(设置 →「关于」的自定义内容 `site.watermark.text` 非空时优先)。宏 `{host}`(请求域名,受 `PUBLIC_BASE_URL`/`ALLOWED_HOSTS` 影响)、`{project}`(`PROJECT_URL`) |
 | `HD_WM_OPACITY` / `HD_WM_FONT_SIZE` / `HD_WM_ANGLE` / `HD_WM_DENSITY` | 8 / 16 / -30 / 3 | 1-100 / 8-96 / -90~90 / 1-5 | 透明度(%)/字号(按图宽在 0.7~1.4 倍间缩放)/角度/平铺密度 |
 | `HD_WM_USER` | true | — | 登录用户叠加动态标识 `U-XXXXXX` |
 | `HD_WM_FONT_FILE` | 空 | — | 空 = `node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf`(仅拉丁字符;中文水印需 CJK 字体文件) |
@@ -1207,11 +1215,11 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 node cli/pgs.mjs login [--user 名] [--password-stdin] | logout [--all]   (--all:同时让该账户所有设备令牌失效)
 node cli/pgs.mjs status | status queue [--watch]
 node cli/pgs.mjs album list [--tree] | info <code> | status <code>
-node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage local|s3]
+node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage local]
 node cli/pgs.mjs album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
 node cli/pgs.mjs album set <code> [--name] [--public|--private] [--cascade] [--readonly|--no-readonly] [--parent 代码|root]
 node cli/pgs.mjs album rm <code> [--delete-media] [--purge]      |  album scan <code> [--wait]
-node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
+node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
 node cli/pgs.mjs import <服务器路径...> [--album|--dir|--storage] [-c 并发]
 node cli/pgs.mjs media list [--all] [--cursor C] [--json] | get <id> [--links] | note | rm | move | reprocess
 node cli/pgs.mjs blocklist list | restore <id> | purge <id>
@@ -1236,6 +1244,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 增加元数据字段 | `media/metadata.ts`(提取)+ `lib/meta-labels.ts`(显示);搜索文本在 `buildSearchText` |
 | 支持新的 AI 工具参数格式 | `media/ai.ts#detectAi` |
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
+| 改 WebDAV 挂载 / 浏览 / 扫描 / 存储驱动 | `server/storage/webdav.ts`(客户端、驱动、连接登记)、`server/albums.ts#mountWebdav/scanDavOne`、`server/api/albums.ts`(`/albums/mount-webdav`、`/webdav/browse`)、`components/settings/WebdavMountDialog.tsx`;上传目标解析见 `server/media/ingest.ts#resolveTarget` |
 | 改生图(接口 / 参数 / 批量抽图 / 界面) | 服务端 `server/imagegen/*`、`server/api/imagegen.ts`;前端 `components/studio/*`、`lib/imagegen.ts`;测试 `scripts/test-imagegen.mjs` |
 | 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
@@ -1336,7 +1345,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 上传全程流式,不进内存;SHA-256 边写边算;后台派生与交互式 HD 共用单点准入调度器 `Scheduler`(`admission.ts`:类别并发池 `image/heic/video` + 软内存预算 `MEDIA_BUDGET_MB` + 老化防饥饿 + 动态内存压力折扣 `pressure.ts`),解码前先经 `probe.ts` 轻量读文件头做估算与硬上限(`MEDIA_MAX_INPUT_MP`/`MEDIA_MAX_EST_MB`)拦截;`sharp.cache(false)` 避免缓存膨胀;缩略图由预览图再缩小,避免二次解码大图;输入统一加 `limitInputPixels` 与 `sequentialRead` 防解压炸弹。
 - EXIF 只读文件头(`EXIF_READ_BYTES`,默认 1MB,读不到再放大到 8MB),不再整文件读入。
 - 列表走键集分页 `(sort_at,id)` 与复合索引;相册树、统计与游客可见集合在内存短时缓存,`loadTree/loadStats` 有 in-flight 合并;媒体入库只做 2 秒防抖失效,避免批量上传期间反复全表聚合;搜索走 `pg_trgm` GIN 索引。
-- 文件输出与派生/HD 查询均做列投影(不含 `meta`/`search_text`);派生图 `ETag` + `max-age=300`,原文件 `no-store`;所有 S3 访问懒加载 SDK。
+- 文件输出与派生/HD 查询均做列投影(不含 `meta`/`search_text`);派生图 `ETag` + `max-age=300`,原文件 `no-store`;WebDAV 凭据只存服务端(AES-256-GCM),不回传前端。
 - 密码 scrypt;失败路径只跑 1 次 scrypt(时序均衡复用固定哈希);Basic 与登录共用 IP + 用户名双维度限流;下载密钥只存哈希、最小长度 16、校验单条 SQL 完成并通过 `clientIp()` 限流;令牌 HMAC 常量时间比较并携带 `token_version`(改密码即失效);`local` 存储路径防穿越;挂载路径 `realpath` 后比对白名单并检查重叠;自定义图标光栅化重编码、SVG 以 `sandbox` CSP 输出;媒体 `Content-Type` 来自扩展名白名单且附带 `nosniff`。
 - 全局安全响应头在 `next.config.ts` 统一注入;`/f/*` 与 `/api/v1/media/*` 带 `X-Robots-Tag: noindex`;`public/robots.txt` 默认 `Disallow: /`;游客元数据按 `GUEST_META` 裁剪(GPS/序列号/作者邮箱/raw 不返回),备注是公开属性(与文件同可见范围,游客读得到但改不了)、`error` 对游客置空。
 - 水印在服务端合成进最终 WebP 像素(默认透明度 8%),前端不会先展示无水印大图;游客且域名可信时缓存水印成品(`cache/hd/` 下带 `.<wmFp8>` 后缀的文件),每次请求仍先完整校验令牌、限流与可见性;高清缓存目录不对外暴露;水印层缓存变体上限 24,**FIFO** 淘汰。

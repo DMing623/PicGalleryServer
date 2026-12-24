@@ -9,6 +9,7 @@ import { db } from "@/db";
 import { media } from "@/db/schema";
 import { signToken, verifyToken, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
+import { getSite, wmRuntime } from "../settings";
 import { ApiError, E } from "../http";
 import { AdmissionAbortError, AdmissionTimeoutError } from "../admission";
 import { bmpInput, heicToJpeg } from "../media/derive";
@@ -444,7 +445,9 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
   }
 
   const sched = getScheduler();
-  const wmOn = config.hd.wm.enabled;
+  // 水印开关与文字来自设置页(关于);先载入设置缓存,下游同步函数 wmRuntime() 才读得到最新值
+  await getSite();
+  const wmOn = wmRuntime().enabled;
   const host = (() => {
     try {
       return new URL(baseUrl(req)).host;
@@ -538,7 +541,7 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
         shared.catch(() => undefined); // 没有合并请求时不产生未处理的 rejection
         inflight.set(key, shared);
         try {
-          // 估算:优先用数据库里已有的宽高;S3 原图绝不为估算而提前下载
+          // 估算:优先用数据库里已有的宽高;WebDAV 原图绝不为估算而提前下载
           const { meta, heic, bmp } = await metaForRow(row);
           const singleMeta = { ...meta, pages: 1 };
           const singleEst = estimateMemory(singleMeta, heic ? "heic" : bmp ? "bmp" : "hd-miss", { filename: row.filename });

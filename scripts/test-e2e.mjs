@@ -307,8 +307,8 @@ async function sAlbums() {
   ok(r.status === 400 || r.status === 404, "不存在的 parent 被拒绝", String(r.status));
   r = await admin.post("/albums", { name: "" });
   eq(r.status, 400, "空名称 → 400");
-  r = await admin.post("/albums", { name: "s3", storage: "s3" });
-  ok(r.status === 400, "未配置 S3 时创建 s3 相册 → 400", `${r.status} ${r.err?.code}`);
+  r = await admin.post("/albums", { name: "dav", storage: "webdav" });
+  ok(r.status === 400, "无 WebDAV 父相册时创建 webdav 相册 → 400", `${r.status} ${r.err?.code}`);
   r = await admin.post("/albums", { name: "t".repeat(300) });
   ok(r.status === 400 || (r.status === 201 && r.data.name.length <= 200), "超长名称被拒绝或截断", String(r.status));
   if (r.status === 201) await admin.del(`/albums/${r.data.code}`);
@@ -558,8 +558,8 @@ async function sUpload() {
   ok(r.status >= 400 && r.status < 500, "没有文件的上传 → 4xx", String(r.status));
   r = await admin.upload({ album: "alb_nonexist" }, [{ path: S("dup-source.jpg") }]);
   ok(r.status === 400 || r.status === 404, "上传到不存在的相册 → 4xx", String(r.status));
-  r = await admin.upload({ storage: "s3" }, [{ path: S("dup-source.jpg") }]);
-  ok(r.status === 400, "未配置 S3 时 storage=s3 → 400", `${r.status} ${r.err?.code}`);
+  r = await admin.upload({ storage: "webdav" }, [{ path: S("dup-source.jpg") }]);
+  ok(r.status === 400, "未指定相册时 storage=webdav → 400", `${r.status} ${r.err?.code}`);
   r = await admin.upload({ album: st.A.code, wait: 1 }, [{ data: fs.readFileSync(S("fmt.webp")), filename: "../../evil name.webp" }]);
   const ev = r.data?.results?.[0];
   ok(ev?.status === "created" || ev?.status === "duplicate", "路径穿越文件名被安全处理", JSON.stringify(ev));

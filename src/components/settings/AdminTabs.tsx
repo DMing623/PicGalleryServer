@@ -12,6 +12,7 @@ import AlbumField from "../AlbumField";
 import { useApp } from "../AppProvider";
 import DirTree from "../DirTree";
 import { useDialog } from "../DialogProvider";
+import WebdavMountDialog from "./WebdavMountDialog";
 
 /* ============ 相册管理 + 目录挂载 ============ */
 
@@ -166,11 +167,12 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
 }
 
 export function AlbumManager({ active = true }: { active?: boolean }) {
-  const { can, me } = useApp();
+  const { can } = useApp();
   const dlg = useDialog();
   const [albums, setAlbums] = useState<AlbumDto[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [mountOpen, setMountOpen] = useState(false);
+  const [davOpen, setDavOpen] = useState(false);
   const [err, setErr] = useState("");
   /** 当前所在文件夹路径(相册代码链);空 = 顶层 */
   const [path, setPath] = useState<string[]>([]);
@@ -266,15 +268,9 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
   async function create() {
     const name = await dlg.prompt({ title: "新建相册", label: "相册名称", placeholder: "例如:旅行", confirmText: "创建", validate: (v) => (v ? (v.length > 80 ? "名称过长(最多 80 字)" : null) : "请输入相册名称") });
     if (!name) return;
-    let storage = "local";
-    if (me?.features.s3) {
-      const pick = await dlg.choose({ title: "选择存储位置", message: "新相册的原文件存放在哪里?", options: [{ value: "local", label: "本地数据目录", kind: "primary" }, { value: "s3", label: "对象存储 S3" }] });
-      if (!pick) return;
-      storage = pick;
-    }
     const parent = activePath.length ? activePath[activePath.length - 1] : null;
     try {
-      await api("/albums", { method: "POST", json: { name, storage, visibility: "private", parent } });
+      await api("/albums", { method: "POST", json: { name, visibility: "private", parent } });
       await load();
       window.dispatchEvent(new Event("pgs:albums"));
     } catch (e) {
@@ -287,7 +283,8 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
       <div className="flex flex-wrap items-center gap-2">
         <button className="btn btn-primary" onClick={create}>＋ 新建受管相册</button>
         {can("album.mount") && <button className="btn" onClick={() => setMountOpen(true)}>📂 挂载服务器目录</button>}
-        <span className="muted text-xs">受管相册 = 文件保存在数据目录 / S3;挂载相册 = 就地索引服务器上的已有目录。此处不提供文件预览,只展示文件夹属性相册。</span>
+        {can("album.mount") && <button className="btn" onClick={() => setDavOpen(true)}>☁ 挂载 WebDAV</button>}
+        <span className="muted text-xs">受管相册 = 文件保存在数据目录;挂载相册 = 就地索引服务器上的已有目录;WebDAV 相册 = 索引远端 WebDAV 目录。此处不提供文件预览,只展示文件夹属性相册。</span>
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
 
@@ -325,7 +322,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
                 )}
                 <span className="min-w-0 break-all font-medium">{a.name}</span>
                 <span className="chip">{a.visibility === "public" ? "公开" : "私有"}</span>
-                <span className="chip">{a.kind === "mounted" ? (a.readonly ? "挂载·只读" : "挂载·可写") : a.storage === "s3" ? "受管·S3" : "受管·本地"}</span>
+                <span className="chip">{a.kind === "mounted" ? (a.readonly ? "挂载·只读" : "挂载·可写") : a.storage === "webdav" ? (a.readonly ? "WebDAV·只读" : "WebDAV·可写") : "受管·本地"}</span>
                 <code className="muted text-xs">{a.code}</code>
                 <span className="muted text-xs">{a.counts.media} 项 · {bytes(a.counts.size)}</span>
                 {kids > 0 && (
@@ -346,6 +343,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
         )}
       </div>
       {mountOpen && <MountDialog albums={albums} onClose={() => setMountOpen(false)} onDone={load} />}
+      {davOpen && <WebdavMountDialog albums={albums} onClose={() => setDavOpen(false)} onDone={load} />}
     </div>
   );
 }

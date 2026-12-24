@@ -15,13 +15,14 @@ import { E } from "./http";
 import { removeDerived } from "./media/derive";
 import { detectKind, randomId } from "./media/types";
 import { cancelRetry, enqueue } from "./queue";
-import { driverFor, isStorageCode, s3Available } from "./storage";
+import { driverFor, isStorageCode } from "./storage";
+import { browseDav, cleanRel, davRootPath, ensureDir, getMount, listDir, normalizeDavUrl, parseDavRoot, registerMount } from "./storage/webdav";
 import { getSite } from "./settings";
 import { deleteKeysForMedia } from "./keys";
 
 /**
  * 相册分类:树结构、可见性、挂载目录扫描。
- * 相册代码: alb_xxxxxxxx = 受管相册(数据存放于 DATA_DIR 或 S3); dir_xxxxxxxx = 挂载的服务器绝对路径目录。
+ * 相册代码: alb_xxxxxxxx = 受管相册(数据存放于 DATA_DIR,或 storage=webdav 时对应远端 WebDAV 目录,rootPath=dav://…); dir_xxxxxxxx = 挂载的服务器绝对路径目录。
  * 可见性: 游客仅可见 "自身及全部祖先均为 public" 的相册;登录用户(任意角色)可见全部。
  */
 
@@ -377,7 +378,7 @@ async function moveDirectory(srcAbs: string, dstAbs: string): Promise<void> {
 
 /**
  * 移动相册层级时,同步把该相册及其子孙中所有受管相册(local)在 VPS 数据目录中的源文件夹搬到目标目录,
- * 并更新子树下所有 local 媒体与黑名单记录的 storageKey(兼容上层为挂载/S3 相册、子孙为 local 受管相册的混合嵌套)。
+ * 并更新子树下所有 local 媒体与黑名单记录的 storageKey(兼容上层为挂载/WebDAV 相册、子孙为 local 受管相册的混合嵌套)。
  */
 async function relocateManagedAlbum(t: Tree, a: AlbumRow, nextParentId: string | null): Promise<void> {
   const nextById = new Map(t.byId);
@@ -459,8 +460,12 @@ export async function createManaged(input: {
   const t = await loadTree();
   const parent = parentOf(t, input.parent);
   const storage = input.storage === undefined || input.storage === "" ? parent && parent.kind === "managed" ? parent.storage : "local" : input.storage;
-  if (!isStorageCode(storage) || storage === "ext") throw E.badRequest("受管相册的 storage 只能是 local 或 s3");
-  if (storage === "s3" && !s3Available()) throw E.badRequest("未配置对象存储", "s3_not_configured");
+  if (!isStorageCode(storage) || storage === "ext") throw E.badRequest("受管相册的 storage 只能是 local 或 webdav");
+  if (storage === "webdav") {
+    // WebDAV 相册只能经「挂载 WebDAV」创建,或在已有 WebDAV 相册下新建子相册(同步创建远端目录)
+    if (!parent || !isDavAlbum(parent)) throw E.badRequest("WebDAV 相册请使用「挂载 WebDAV」创建,或在已挂载的 WebDAV 相册下新建子相册", "webdav_use_mount");
+    return createDavChild(t, parent, input);
+  }
   const code = `alb_${randomId(8)}`;
   const row: typeof albums.$inferInsert = {
     id: randomId(14), code, name: cleanName(input.name), parentId: parent?.id ?? null, kind: "managed", storage,
@@ -629,7 +634,7 @@ export async function deleteMediaByIds(
       const chunk = ids.slice(i, i + 500);
       const rows = await db.select({ id: media.id, storage: media.storage, albumId: media.albumId }).from(media).where(inArray(media.id, chunk));
       for (const r of rows) {
-        if (r.storage !== "ext") continue;
+        if (r.storage !== "ext" && r.storage !== "webdav") continue;
         const owner = r.albumId ? t.byId.get(r.albumId) : undefined;
         if (owner?.readonly) throw E.forbidden("源文件位于只读挂载目录,不能物理删除;如需删除请先在相册设置里关闭只读");
       }
@@ -705,7 +710,7 @@ async function relocateLocalFileInner(
   if (row.storage !== "local") return null;
   const t = await loadTree();
   const target = targetAlbumId ? t.byId.get(targetAlbumId) : undefined;
-  // 目标是挂载相册或非本地受管相册(如 s3):文件仍留在原数据目录内,不跨存储搬动
+  // 目标是挂载相册或非本地受管相册(如 webdav):文件仍留在原数据目录内,不跨存储搬动
   if (target && (target.kind === "mounted" || target.storage !== "local")) return null;
   const dstDir = target ? path.join(config.dataDir, managedRelDir(t.byId, target)) : path.join(dirs.albums, "_inbox");
   const src = localAbs(row.storageKey);
@@ -794,7 +799,7 @@ async function relocateExtFileInner(
 /**
  * 重命名单个文件(详情页「图片名称」旁的铅笔按钮)。
  *  - local(受管/上传/链接上传)与未只读的 ext(挂载)文件:先在磁盘上原目录内改名(不覆盖同名文件),成功后由调用方写库;
- *  - 其它存储(如 s3):只改显示名,对象 key 不变;
+ *  - 其它存储(如 webdav):只改显示名,对象 key 不变;
  *  - 只读挂载相册里的文件一律拒绝(源文件不属于本系统)。
  * 扩展名始终保留:新名称不以原扩展名结尾时自动补上,避免 MIME 与后缀脱节。
  * 返回新的 storageKey/filename;名称无变化返回 null;失败抛错。
@@ -1416,6 +1421,202 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
   await db.update(albums).set({ lastScanAt: new Date() }).where(eq(albums.id, a.id));
 }
 
+/* ---------- WebDAV 挂载 ---------- */
+
+/** 该相册是否是 WebDAV 相册(storage=webdav 且 rootPath 为 dav://…) */
+export function isDavAlbum(a: Pick<AlbumRow, "storage" | "rootPath">): boolean {
+  return a.storage === "webdav" && !!parseDavRoot(a.rootPath);
+}
+
+function davFolderName(name: string): string {
+  const n = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().replace(/^\.+/, "");
+  if (!n) throw E.badRequest("相册名称不能作为 WebDAV 目录名");
+  return n.slice(0, 120);
+}
+
+/** 挂载一个 WebDAV 目录为相册:先验证连接与目录,再登记连接并创建(受管 · WebDAV)相册,可选立即扫描 */
+export async function mountWebdav(input: {
+  url: unknown; username?: unknown; password?: unknown; path?: unknown; name?: unknown; parent?: string | null;
+  visibility?: unknown; readonly?: unknown; scan?: boolean;
+}) {
+  const creds = {
+    url: normalizeDavUrl(input.url),
+    username: typeof input.username === "string" ? input.username : "",
+    password: typeof input.password === "string" ? input.password : "",
+  };
+  const rel = cleanRel(typeof input.path === "string" ? input.path : "");
+  await browseDav(creds, rel); // 连接 / 认证 / 目录存在性校验(失败直接抛出具体原因)
+  const t = await loadTree();
+  const mountId = await registerMount(creds);
+  const rootPath = davRootPath(mountId, rel);
+  for (const r of t.rows) {
+    const o = parseDavRoot(r.rootPath);
+    if (!o || o.mountId !== mountId) continue;
+    const a = o.rel, b = rel;
+    if (a === b || a.startsWith(b ? b + "/" : "") || b.startsWith(a ? a + "/" : "")) {
+      throw E.conflict(`该目录与已挂载的 WebDAV 相册「${r.name}」重叠或相同,请勿重复/嵌套挂载`);
+    }
+  }
+  const parent = parentOf(t, input.parent);
+  const code = `alb_${randomId(8)}`;
+  await db.insert(albums).values({
+    id: randomId(14), code, name: input.name ? cleanName(input.name) : rel.split("/").pop() || new URL(creds.url).host,
+    parentId: parent?.id ?? null, kind: "managed", storage: "webdav", rootPath,
+    visibility: cleanVisibility(input.visibility),
+    // 默认只读:不写入、不物理删除远端文件(可在相册设置里关闭)
+    readonly: input.readonly === undefined ? true : !!input.readonly,
+  });
+  invalidateAlbums();
+  if (input.scan !== false) void scanAlbum(code, true).catch((e) => console.error("[scan]", e));
+  return code;
+}
+
+/** 在 WebDAV 相册下新建子相册:同步在远端创建同名目录 */
+async function createDavChild(t: Tree, parent: AlbumRow, input: { name: unknown; visibility?: unknown; description?: unknown; sortOrder?: unknown }) {
+  const root = parseDavRoot(parent.rootPath);
+  if (!root) throw E.badRequest("父相册不是 WebDAV 相册");
+  if (parent.readonly) throw E.forbidden("该 WebDAV 相册是只读的,不能新建子相册(可在相册设置里关闭只读)");
+  const name = cleanName(input.name);
+  const rel = cleanRel(`${root.rel}/${davFolderName(name)}`);
+  const rootPath = davRootPath(root.mountId, rel);
+  if (t.rows.some((r) => r.rootPath === rootPath)) throw E.conflict("该 WebDAV 目录已对应一个相册");
+  const m = await getMount(root.mountId);
+  if (!m) throw E.badRequest("WebDAV 连接已不存在,请重新挂载", "webdav_mount_missing");
+  await ensureDir(m, rel);
+  const code = `alb_${randomId(8)}`;
+  await db.insert(albums).values({
+    id: randomId(14), code, name, parentId: parent.id, kind: "managed", storage: "webdav", rootPath,
+    visibility: cleanVisibility(input.visibility),
+    description: typeof input.description === "string" ? input.description.slice(0, ALBUM_NOTE_MAX) : "",
+    sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
+    readonly: parent.readonly,
+  });
+  invalidateAlbums();
+  return code;
+}
+
+/** 扫描一个 WebDAV 相册(对应远端一个目录):按 (size, mtime) 同步媒体记录,子目录映射为子相册 */
+async function scanDavOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: number, blocked: Set<string>): Promise<void> {
+  const root = parseDavRoot(a.rootPath);
+  if (!root) return;
+  const mount = await getMount(root.mountId);
+  if (!mount) throw new Error("WebDAV 连接已不存在,请重新挂载(为避免误删,已保留现有记录)");
+  // 列目录失败(网络 / 认证 / 目录不存在)会直接抛出,此时不动任何记录
+  const items = await listDir(mount, root.rel);
+  const keyOf = (p: string) => `${root.mountId}/${p}`;
+  const files = items.filter((x) => !x.isDir && !x.name.startsWith(".") && detectKind(x.name) && !blocked.has(keyOf(x.path)));
+  const subdirs = items.filter((x) => x.isDir && !x.name.startsWith(".") && !SKIP_DIR.test(x.name) && !blocked.has(keyOf(x.path)));
+
+  const existing = await db
+    .select({ id: media.id, key: media.storageKey, size: media.size, mtimeMs: media.mtimeMs, missingAt: media.missingAt })
+    .from(media)
+    .where(and(eq(media.albumId, a.id), eq(media.storage, "webdav")));
+  const known = new Map(existing.map((r) => [r.key, r]));
+  const seen = new Set<string>();
+  const fresh: Array<typeof media.$inferInsert> = [];
+  const changed: string[] = [];
+  const revived: string[] = [];
+  for (const f of files) {
+    const key = keyOf(f.path);
+    seen.add(key);
+    const old = known.get(key);
+    const k = detectKind(f.name)!;
+    if (!old) {
+      fresh.push({
+        id: randomId(12), albumId: a.id, kind: k.kind, filename: f.name, mime: k.mime, size: f.size, mtimeMs: Math.round(f.mtimeMs) || null,
+        sortAt: new Date(f.mtimeMs || Date.now()), storage: "webdav", storageKey: key, searchText: f.name.toLowerCase(), status: "pending",
+      });
+    } else if (old.missingAt) {
+      revived.push(old.id);
+    } else if (old.size !== f.size || (old.mtimeMs !== null && f.mtimeMs && old.mtimeMs !== Math.round(f.mtimeMs))) {
+      changed.push(old.id);
+      await db.update(media).set({ size: f.size, mtimeMs: Math.round(f.mtimeMs) || null, status: "pending" }).where(eq(media.id, old.id));
+    }
+  }
+  if (revived.length) await db.update(media).set({ missingAt: null }).where(inArray(media.id, revived));
+
+  const gone = existing.filter((r) => !seen.has(r.key));
+  const newlyGone = gone.filter((r) => !r.missingAt);
+  if (newlyGone.length) {
+    const total = existing.length;
+    const ratio = total ? newlyGone.length / total : 0;
+    if (total >= config.scanPruneMinCount && ratio > config.scanPruneMaxRatio) {
+      throw new Error(
+        `检测到 ${newlyGone.length}/${total} 个文件消失(${Math.round(ratio * 100)}%),已中止清理并保留现有记录。` +
+          `若确属预期(如批量删除),请调大 SCAN_PRUNE_MAX_RATIO 或手动删除后再扫描。`,
+      );
+    }
+  }
+  for (let i = 0; i < fresh.length; i += 500) {
+    const ins = await db.insert(media).values(fresh.slice(i, i + 500)).onConflictDoNothing().returning({ id: media.id });
+    s.added += ins.length;
+    ins.forEach((r) => enqueue(r.id));
+  }
+  changed.forEach((id) => enqueue(id));
+  s.updated += changed.length;
+  if (gone.length) {
+    const now = Date.now();
+    const expired: string[] = [];
+    const newlyMissing: string[] = [];
+    for (const r of gone) {
+      if (r.missingAt && now - r.missingAt.getTime() > MISSING_GRACE_MS) expired.push(r.id);
+      else if (!r.missingAt) newlyMissing.push(r.id);
+    }
+    if (newlyMissing.length) {
+      await db.update(media).set({ missingAt: new Date() }).where(inArray(media.id, newlyMissing));
+      s.missing += newlyMissing.length;
+    }
+    if (expired.length) {
+      await deleteMediaByIds(expired, false, { block: false });
+      s.removed += expired.length;
+    }
+  }
+
+  if (recursive) {
+    const t = await loadTree();
+    const seenRoots = new Set<string>();
+    for (const d of subdirs) {
+      if (depth >= config.scanMaxDepth) {
+        s.truncated++;
+        continue;
+      }
+      const rp = davRootPath(root.mountId, d.path);
+      seenRoots.add(rp);
+      let child = t.rows.find((c) => c.rootPath === rp);
+      if (!child) {
+        const [created] = await db
+          .insert(albums)
+          .values({
+            id: randomId(14), code: `alb_${randomId(8)}`, name: d.name, parentId: a.id, kind: "managed", storage: "webdav", rootPath: rp,
+            visibility: a.visibility, readonly: a.readonly,
+          })
+          .returning();
+        child = created;
+        s.albumsCreated++;
+        invalidateAlbums();
+      }
+      await scanDavOne(child, recursive, s, depth + 1, blocked);
+    }
+    // 远端目录已消失(上级列目录成功却没有它)的子相册:清理相册与记录(不进黑名单,不动远端)
+    if (depth < config.scanMaxDepth) {
+      const selfPrefix = root.rel ? root.rel + "/" : "";
+      const vanished = t.rows.filter((c) => {
+        const o = parseDavRoot(c.rootPath);
+        return c.id !== a.id && o && o.mountId === root.mountId && o.rel.startsWith(selfPrefix) && !o.rel.slice(selfPrefix.length).includes("/") && o.rel !== root.rel && !seenRoots.has(c.rootPath!);
+      });
+      for (const v of vanished) {
+        const ids = descendants(t, v.id);
+        const rows = await db.select({ id: media.id }).from(media).where(inArray(media.albumId, ids));
+        if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), false, { block: false });
+        await db.delete(albums).where(inArray(albums.id, ids));
+        s.albumsRemoved++;
+        invalidateAlbums();
+      }
+    }
+  }
+  await db.update(albums).set({ lastScanAt: new Date() }).where(eq(albums.id, a.id));
+}
+
 export async function scanAlbum(code: string, recursive = true): Promise<ScanState> {
   // 竞态修复:先同步占位再 await。原先在 await loadTree() 之后才检查 running,
   // 多个并发请求会同时通过检查,导致同一目录被并行扫描(重复建相册/重复入队)。
@@ -1426,13 +1627,14 @@ export async function scanAlbum(code: string, recursive = true): Promise<ScanSta
     const t = await loadTree();
     const a = t.byCode.get(code);
     if (!a) throw E.notFound("相册不存在");
-    if (a.kind !== "mounted" || !a.rootPath) throw E.badRequest("只有挂载的目录相册可以扫描");
+    const dav = isDavAlbum(a);
+    if (!dav && (a.kind !== "mounted" || !a.rootPath)) throw E.badRequest("只有挂载的目录相册(含 WebDAV 相册)可以扫描");
     // 互斥范围是整棵相册树与物理路径包含链:祖先正在递归扫描、或子孙正在扫描时,同一目录会被两个任务并发处理
     // (重复建相册/重复入队/重复标记缺失),所以祖先、子孙或物理路径重叠的挂载相册任一在扫描都拒绝
     const related = new Set<string>(descendants(t, a.id).filter((id) => id !== a.id).map((id) => t.byId.get(id)?.code ?? ""));
     for (let p = a.parentId ? t.byId.get(a.parentId) : undefined; p; p = p.parentId ? t.byId.get(p.parentId) : undefined) related.add(p.code);
     for (const r of t.rows) {
-      if (r.id !== a.id && r.kind === "mounted" && r.rootPath && (within(r.rootPath, a.rootPath) || within(a.rootPath, r.rootPath))) {
+      if (!dav && r.id !== a.id && r.kind === "mounted" && r.rootPath && (within(r.rootPath, a.rootPath!) || within(a.rootPath!, r.rootPath))) {
         related.add(r.code);
       }
     }
@@ -1446,11 +1648,14 @@ export async function scanAlbum(code: string, recursive = true): Promise<ScanSta
       missing: 0, albumsCreated: 0, albumsRemoved: 0, albumsMoved: 0, truncated: 0, error: null,
     };
     scanStates.set(a.id, s);
-    const st = await fs.stat(a.rootPath).catch(() => null);
-    if (!st?.isDirectory()) throw new Error(`目录不可访问: ${a.rootPath}(为避免误删,已保留现有记录)`);
+    if (!dav) {
+      const st = await fs.stat(a.rootPath!).catch(() => null);
+      if (!st?.isDirectory()) throw new Error(`目录不可访问: ${a.rootPath}(为避免误删,已保留现有记录)`);
+    }
     // 扫描开始时一次性取黑名单,避免长扫描里反复过期重查
     const blocked = await blockedExtKeys();
-    await scanOne(a, recursive, s, 0, blocked);
+    if (dav) await scanDavOne(a, recursive, s, 0, blocked);
+    else await scanOne(a, recursive, s, 0, blocked);
   } catch (e) {
     if (s) s.error = String((e as Error).message ?? e);
     else throw e;
@@ -1572,6 +1777,12 @@ export async function detectMountRoots(): Promise<{ roots: MountRoot[] }> {
 export async function scanAllMounted() {
   const t = await loadTree();
   for (const a of t.rows) {
+    // WebDAV 相册:只扫「最上层的 WebDAV 相册」(子目录由递归扫描覆盖)
+    if (isDavAlbum(a)) {
+      const p = a.parentId ? t.byId.get(a.parentId) : undefined;
+      if (!(p && isDavAlbum(p) && parseDavRoot(p.rootPath)?.mountId === parseDavRoot(a.rootPath)?.mountId)) await scanAlbum(a.code, true).catch(() => undefined);
+      continue;
+    }
     if (a.kind !== "mounted" || !a.rootPath) continue;
     const parent = a.parentId ? t.byId.get(a.parentId) : undefined;
     const coveredByAncestor =

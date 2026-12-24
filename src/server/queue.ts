@@ -3,7 +3,7 @@
  * 进程内任务队列:负责「任务清单 / 去重 / 重试 / dirty 补跑」;
  * 「何时可以开跑」只由 admission.ts 的 Scheduler 决定(类别并发 → 内存预算 → FIFO + 老化)。
  *
- * 流程:enqueue → 等待表(先探测类别与内存估算,只读文件头,绝不解码、绝不触发 S3 下载)
+ * 流程:enqueue → 等待表(先探测类别与内存估算,只读文件头,绝不解码、绝不触发 WebDAV 下载)
  *        → Scheduler.pick() 放行 → runner 执行 → finish 释放资源并再次 pump。
  * 状态挂在 globalThis,开发热重载下也只有一个队列。
  */

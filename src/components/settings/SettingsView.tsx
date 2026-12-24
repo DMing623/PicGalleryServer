@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useApp } from "../AppProvider";
 import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
+import AboutTab from "./AboutTab";
 import AppearanceTab from "./AppearanceTab";
 import GateTab from "./GateTab";
 import NoticeTab from "./NoticeTab";
@@ -41,6 +42,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     { id: "perms", label: "权限管理", icon: "perms", title: "权限管理", desc: "逐项决定每个功能由哪些称号拥有。", group: "访问与安全", ok: can("perms") },
     { id: "system", label: "系统状态", icon: "system", title: "系统状态", desc: "运行指标、队列、缓存与安全事件,以及站点时区。", group: "系统", ok: can("status") },
     { id: "other", label: "其他", icon: "other", title: "其他", desc: "附加工具:AI 生图等。", group: "其他", ok: can("settings") },
+    { id: "about", label: "关于", icon: "about", title: "关于", desc: "项目地址与版本,以及高清预览水印的开关与自定义内容。", group: "其他", ok: can("settings") },
   ];
   const tabs = all.filter((t) => t.ok);
   const [tab, setTab] = useState<string>("");
@@ -176,6 +178,11 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
         {(active === "other" || visited.other) && (
           <div hidden={active !== "other"} className="min-w-0">
             <OtherTab />
+          </div>
+        )}
+        {(active === "about" || visited.about) && (
+          <div hidden={active !== "about"} className="min-w-0">
+            <AboutTab />
           </div>
         )}
         {(active === "system" || visited.system) && (

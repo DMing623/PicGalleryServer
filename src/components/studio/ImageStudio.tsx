@@ -3,13 +3,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { computeSize, LIMITS, RATIOS, RESOLUTIONS, type ImageGenConfigDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
+import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
 import { api } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
 import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 import { Switch } from "../settings/ui";
-import { Chips, Field, Modal, Stepper, Thumb, refThumb } from "./parts";
+import { Chips, Dropdown, Field, Modal, ProcImg, Stepper, Thumb, refThumb } from "./parts";
 import RefPicker from "./RefPicker";
 import TaskCard, { type TaskAction } from "./TaskCard";
 
@@ -29,6 +29,9 @@ const EMPTY = {
   extra: "",
   fixedRefs: [] as RefInfo[],
   batch: false,
+  usePool: false,
+  targetCount: 0,
+  fallbackIds: [] as string[],
   poolAlbum: "",
   poolRecursive: false,
   perRound: 1,
@@ -45,12 +48,15 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
   const allowed = !!me?.user && can("settings");
 
   const [cfg, setCfg] = useState<ImageGenConfigDto | null>(null);
-  const [conn, setConn] = useState({ baseUrl: "", apiKey: "" });
+  /** 接口配置编辑表单:id 为空 = 正在新建 */
+  const [conn, setConn] = useState({ id: "", name: "", baseUrl: "", apiKey: "", models: "" });
   const [connOpen, setConnOpen] = useState(false);
   const [connMsg, setConnMsg] = useState("");
-  const [models, setModels] = useState<string[] | null>(null);
+  const [groups, setGroups] = useState<ModelGroup[] | null>(null);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [modelOpen, setModelOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
+  const [histOpen, setHistOpen] = useState(false);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
@@ -82,12 +88,20 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     return () => clearTimeout(t);
   }, [d, restored]);
 
+  const producedRef = useRef<number | null>(null);
   const refresh = useCallback(async () => {
     const r = await api<{ tasks: TaskDto[] }>("/imagegen/tasks");
     const json = JSON.stringify(r.tasks);
     if (json !== lastJson.current) {
       lastJson.current = json;
       setTasks(r.tasks);
+      // 有新图入库:通知相册页 / 图库静默刷新数量与列表(无需手动刷新页面)
+      const total = r.tasks.reduce((n, t) => n + t.items.reduce((m, i) => m + i.results.length, 0), 0);
+      if (producedRef.current !== null && total !== producedRef.current) {
+        window.dispatchEvent(new Event("pgs:albums"));
+        window.dispatchEvent(new Event("pgs:changed"));
+      }
+      producedRef.current = total;
     }
   }, []);
 
@@ -96,8 +110,8 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     api<ImageGenConfigDto>("/imagegen/config")
       .then((c) => {
         setCfg(c);
-        setConn({ baseUrl: c.baseUrl, apiKey: "" });
-        if (!c.baseUrl) setConnOpen(true);
+        editProfile(c, c.activeId);
+        if (!c.profiles.length) setConnOpen(true);
       })
       .catch((e) => setErr(e.message));
     api<{ albums: AlbumFieldItem[] }>("/albums").then((r) => setAlbums(r.albums)).catch(() => undefined);
@@ -133,27 +147,78 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     }
   }
 
+  /** 把某个已保存的配置载入编辑表单(找不到 = 空白的新建表单) */
+  function editProfile(c: ImageGenConfigDto, id: string) {
+    const p = c.profiles.find((x) => x.id === id);
+    setConn({ id: p?.id ?? "", name: p?.name ?? "", baseUrl: p?.baseUrl ?? "", apiKey: "", models: (p?.models ?? []).join(", ") });
+    setConnMsg("");
+  }
+
+  const curProfile: ProfileDto | undefined = cfg?.profiles.find((p) => p.id === conn.id);
+
+  const pickProfile = (id: string) => {
+    if (!cfg) return;
+    editProfile(cfg, id);
+    setCfg({ ...cfg, activeId: id });
+    void api("/imagegen/config", { method: "PUT", json: { activeId: id } }).catch(() => undefined);
+  };
+
+  const addProfile = () => {
+    setConn({ id: "", name: "", baseUrl: "", apiKey: "", models: "" });
+    setConnMsg("正在新建配置,填写后点「保存」");
+  };
+
   const saveConn = () =>
     guard("save", async () => {
-      const c = await api<ImageGenConfigDto>("/imagegen/config", { method: "PUT", json: { ...conn, model: d.model } });
+      const c = await api<ImageGenConfigDto>("/imagegen/profiles", {
+        method: "POST",
+        json: { id: conn.id || undefined, name: conn.name, baseUrl: conn.baseUrl, apiKey: conn.apiKey, models: conn.models, activate: true },
+      });
       setCfg(c);
-      setConn({ baseUrl: c.baseUrl, apiKey: "" });
+      // 保存后停留在这条配置上(新建时它是最后一条)
+      const saved = conn.id ? conn.id : c.profiles[c.profiles.length - 1]?.id;
+      if (saved && saved !== c.activeId) await api("/imagegen/config", { method: "PUT", json: { activeId: saved } });
+      editProfile({ ...c, activeId: saved ?? c.activeId }, saved ?? c.activeId);
+      setCfg({ ...c, activeId: saved ?? c.activeId });
       setConnMsg("已保存");
     });
 
-  const fetchModels = () =>
-    guard("models", async () => {
-      const r = await api<{ models: string[] }>("/imagegen/models", { method: "POST", json: conn });
-      setModels(r.models);
-      setModelFilter("");
-      setModelOpen(true);
-      setConnMsg(`连接成功,共 ${r.models.length} 个模型`);
+  const removeProfile = async () => {
+    if (!curProfile) return;
+    if (!(await dialog.confirm({ title: `删除配置「${curProfile.name}」?`, message: "只删除这条接口配置(含已保存的 Key),不影响已生成的图片。", danger: true, confirmText: "删除" }))) return;
+    await guard("save", async () => {
+      const c = await api<ImageGenConfigDto>(`/imagegen/profiles/${curProfile.id}`, { method: "DELETE" });
+      setCfg(c);
+      editProfile(c, c.activeId);
+      set({ fallbackIds: d.fallbackIds.filter((x) => x !== curProfile.id) });
+    });
+  };
+
+  /** 测试当前表单里的配置并拉取它的模型列表,结果直接填进「模型名称」框 */
+  const testConn = () =>
+    guard("test", async () => {
+      const r = await api<{ models: string[] }>("/imagegen/models", { method: "POST", json: { profileId: conn.id || undefined, baseUrl: conn.baseUrl, apiKey: conn.apiKey } });
+      setConnMsg(`连接成功,接口返回 ${r.models.length} 个模型`);
     });
 
-  function pickModel(m: string) {
+  /** 统一模型列表:已手动填写模型名的配置直接列出,没填的统一向各自接口请求;每个配置一组,默认折叠 */
+  const fetchModels = () =>
+    guard("models", async () => {
+      const r = await api<{ groups: ModelGroup[]; activeId: string }>("/imagegen/models/all", { method: "POST", json: {} });
+      setGroups(r.groups);
+      setOpenGroups({});
+      setModelFilter("");
+      setModelOpen(true);
+    });
+
+  function pickModel(m: string, profileId: string) {
     set({ model: m });
     setModelOpen(false);
-    void api("/imagegen/config", { method: "PUT", json: { model: m } }).catch(() => undefined);
+    if (cfg && profileId !== cfg.activeId) {
+      setCfg({ ...cfg, activeId: profileId });
+      editProfile(cfg, profileId);
+    }
+    void api("/imagegen/config", { method: "PUT", json: { model: m, activeId: profileId } }).catch(() => undefined);
   }
 
   const upload = (list: FileList | null) => {
@@ -178,8 +243,15 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
           ...d,
           model,
           size,
-          rounds: d.rounds,
-          poolAlbum: d.batch ? d.poolAlbum || "_unsorted" : "",
+          profileId: cfg?.activeId,
+          batch: d.batch,
+          // 批量任务才有批次 / 并发 / 每次张数 / 目标数 / 备选配置;普通任务就是一次请求
+          rounds: d.batch ? d.rounds : 1,
+          concurrency: d.batch ? d.concurrency : 1,
+          n: d.batch ? d.n : 1,
+          targetCount: d.batch ? d.targetCount : 0,
+          fallbackIds: d.batch ? d.fallbackIds : [],
+          poolAlbum: d.batch && d.usePool ? d.poolAlbum || "_unsorted" : "",
         },
       });
       await refresh();
@@ -204,7 +276,10 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
           n: p.n,
           extra: p.extra,
           fixedRefs: p.fixedRefs,
-          batch: !!p.poolAlbum,
+          batch: !!p.batch,
+          usePool: !!p.poolAlbum,
+          targetCount: p.targetCount ?? 0,
+          fallbackIds: p.fallbackIds ?? [],
           poolAlbum: p.poolAlbum === "_unsorted" ? "" : p.poolAlbum,
           poolRecursive: p.poolRecursive,
           perRound: p.perRound,
@@ -238,7 +313,12 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     );
   }
 
-  const shownModels = (models ?? []).filter((m) => m.toLowerCase().includes(modelFilter.toLowerCase()));
+  const q = modelFilter.trim().toLowerCase();
+  const shownGroups = (groups ?? []).map((g) => ({ ...g, shown: g.models.filter((m) => !q || m.toLowerCase().includes(q) || g.name.toLowerCase().includes(q)) }));
+  const singles = tasks.filter((t) => !t.params.batch);
+  const batchTasks = tasks.filter((t) => t.params.batch);
+  const history = singles.slice(1, 1 + HISTORY_KEEP);
+  const others = (cfg?.profiles ?? []).filter((p) => p.id !== cfg?.activeId);
 
   return (
     <div className="mx-auto max-w-6xl space-y-3 px-3 lg:grid lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)] lg:items-start lg:gap-4 lg:space-y-0">
@@ -246,19 +326,38 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
         <section className="panel space-y-3 rounded-2xl p-3">
           <button type="button" className="flex w-full items-center gap-2 text-left" aria-expanded={connOpen} onClick={() => setConnOpen((v) => !v)}>
             <span className="flex-1 text-sm font-semibold">接口设置</span>
-            <span className="muted max-w-[60%] truncate text-xs">{cfg?.baseUrl || "未配置"} {connOpen ? "▴" : "▾"}</span>
+            <span className="muted max-w-[60%] truncate text-xs">{cfg?.profiles.find((p) => p.id === cfg.activeId)?.name || "未配置"} {connOpen ? "▴" : "▾"}</span>
           </button>
           {connOpen && (
             <>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Dropdown
+                    label="选择接口配置"
+                    value={conn.id}
+                    placeholder={conn.id ? "" : "新建配置(未保存)"}
+                    options={(cfg?.profiles ?? []).map((p) => [p.id, p.name] as const)}
+                    onChange={pickProfile}
+                  />
+                </div>
+                <button type="button" className="btn shrink-0 !px-3" title="新增配置" aria-label="新增配置" disabled={!!busy} onClick={addProfile}>＋</button>
+                <button type="button" className="btn btn-danger shrink-0 !px-3" title="删除当前配置" aria-label="删除当前配置" disabled={!!busy || !curProfile} onClick={removeProfile}>🗑</button>
+              </div>
+              <Field label="配置名称" hint="可不填,默认「配置N」">
+                <input className="field" placeholder="如 官方 / 中转站 A" maxLength={40} value={conn.name} onChange={(e) => setConn({ ...conn, name: e.target.value })} />
+              </Field>
               <Field label="接口地址" hint="OpenAI 兼容,支持 http / https">
                 <input className="field" placeholder="https://api.openai.com/v1" value={conn.baseUrl} onChange={(e) => setConn({ ...conn, baseUrl: e.target.value })} />
               </Field>
-              <Field label="API Key" hint={cfg?.hasKey ? `已保存 ${cfg.keyHint},留空表示不修改` : "仅保存在服务端(加密)"}>
+              <Field label="API Key" hint={curProfile?.hasKey ? `已保存 ${curProfile.keyHint},留空表示不修改` : "仅保存在服务端(加密)"}>
                 <input className="field" type="password" autoComplete="off" placeholder="sk-..." value={conn.apiKey} onChange={(e) => setConn({ ...conn, apiKey: e.target.value })} />
               </Field>
-              <div className="flex items-center gap-2">
+              <Field label="模型名称" hint="可填多个(逗号或换行分隔);不填则点「模型列表」时统一向接口请求">
+                <textarea className="field min-h-14 resize-y" placeholder="如 gpt-image-1, gpt-image-2" value={conn.models} onChange={(e) => setConn({ ...conn, models: e.target.value })} aria-label="模型名称" />
+              </Field>
+              <div className="flex flex-wrap items-center gap-2">
                 <button type="button" className="btn btn-primary" disabled={!!busy || !conn.baseUrl.trim()} onClick={saveConn}>保存</button>
-                <button type="button" className="btn" disabled={!!busy || !conn.baseUrl.trim()} onClick={fetchModels}>测试并获取模型</button>
+                <button type="button" className="btn" disabled={!!busy || !conn.baseUrl.trim()} onClick={testConn}>{busy === "test" ? "测试中…" : "测试连接"}</button>
                 <span className="muted text-xs">{connMsg}</span>
               </div>
             </>
@@ -293,31 +392,58 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
           </Field>
 
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-semibold">批量抽图<span className="muted ml-2 font-normal">每次请求从相册随机抽参考图</span></div>
-            <Switch checked={d.batch} onChange={(v) => set({ batch: v })} label="批量抽图" />
+            <div className="text-xs font-semibold">批量任务<span className="muted ml-2 font-normal">多批次并发生成,不写入历史</span></div>
+            <Switch checked={d.batch} onChange={(v) => set({ batch: v })} label="批量任务" />
           </div>
           {d.batch && (
-            <div className="space-y-2">
-              <AlbumField albums={albums} value={d.poolAlbum} onChange={(v) => set({ poolAlbum: v })} rootLabel="未归类" title="选择参考图文件夹" allowReadonly />
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs">每次抽取</span>
-                <Stepper label="每次抽取张数" value={d.perRound} min={1} max={LIMITS.refsPerRequest} onChange={(v) => set({ perRound: v })} />
-                <span className="text-xs">包含子相册</span>
-                <Switch checked={d.poolRecursive} onChange={(v) => set({ poolRecursive: v })} label="包含子相册" />
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-4">
+                <Field label="任务批次" hint="最多请求次数">
+                  <Stepper label="任务批次" value={d.rounds} min={1} max={LIMITS.rounds} onChange={(v) => set({ rounds: v })} />
+                </Field>
+                <Field label="并发数">
+                  <Stepper label="并发数" value={d.concurrency} min={1} max={LIMITS.concurrency} onChange={(v) => set({ concurrency: v })} />
+                </Field>
+                <Field label="每次抽取" hint="张 / 请求">
+                  <Stepper label="每次抽取张数" value={d.n} min={1} max={LIMITS.n} onChange={(v) => set({ n: v })} />
+                </Field>
               </div>
+              <Field label="目标数" hint={d.targetCount ? `累计生成 ${d.targetCount} 张即停止,不再发起新请求` : "0 = 不限,跑完所有批次"}>
+                <Stepper label="目标张数" value={d.targetCount} min={0} max={LIMITS.target} onChange={(v) => set({ targetCount: v })} />
+              </Field>
+              <Field label="备选配置" hint="主配置额度不足 / 被拒绝时,按点选顺序调用下一个">
+                {others.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {others.map((p) => {
+                      const at = d.fallbackIds.indexOf(p.id);
+                      return (
+                        <button key={p.id} type="button" role="checkbox" aria-checked={at >= 0} className={`btn !px-2.5 !py-1 text-xs ${at >= 0 ? "btn-primary" : ""}`} onClick={() => set({ fallbackIds: at >= 0 ? d.fallbackIds.filter((x) => x !== p.id) : [...d.fallbackIds, p.id] })}>
+                          {at >= 0 ? `${at + 1}. ` : ""}{p.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="muted text-xs">还没有其他配置。在「接口设置」里点 ＋ 添加后可作为备选。</p>
+                )}
+              </Field>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold">从相册随机抽参考图<span className="muted ml-2 font-normal">每次请求抽几张作为图生图参考</span></span>
+                <Switch checked={d.usePool} onChange={(v) => set({ usePool: v })} label="从相册随机抽参考图" />
+              </div>
+              {d.usePool && (
+                <div className="space-y-2">
+                  <AlbumField albums={albums} value={d.poolAlbum} onChange={(v) => set({ poolAlbum: v })} rootLabel="未归类" title="选择参考图文件夹" allowReadonly />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs">每次抽取参考图</span>
+                    <Stepper label="每次抽取参考图张数" value={d.perRound} min={1} max={LIMITS.refsPerRequest} onChange={(v) => set({ perRound: v })} />
+                    <span className="text-xs">包含子相册</span>
+                    <Switch checked={d.poolRecursive} onChange={(v) => set({ poolRecursive: v })} label="包含子相册" />
+                  </div>
+                </div>
+              )}
             </div>
           )}
-          <div className="flex flex-wrap gap-4">
-            <Field label="任务批次" hint="请求次数">
-              <Stepper label="任务批次" value={d.rounds} min={1} max={LIMITS.rounds} onChange={(v) => set({ rounds: v })} />
-            </Field>
-            <Field label="并发数">
-              <Stepper label="并发数" value={d.concurrency} min={1} max={LIMITS.concurrency} onChange={(v) => set({ concurrency: v })} />
-            </Field>
-            <Field label="每次张数" hint="n">
-              <Stepper label="每次张数" value={d.n} min={1} max={LIMITS.n} onChange={(v) => set({ n: v })} />
-            </Field>
-          </div>
         </section>
 
         <section className="panel space-y-3 rounded-2xl p-3">
@@ -350,7 +476,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             <Switch checked={d.saveNote} onChange={(v) => set({ saveNote: v })} label="把提示词写入图片备注" />
           </div>
           <button type="button" className="btn btn-primary w-full !py-2.5" disabled={!!busy || !d.prompt.trim() || !model || !cfg?.baseUrl} onClick={submit}>
-            {busy === "submit" ? "提交中…" : d.rounds > 1 ? `开始批量生成(${d.rounds} 批)` : "开始生成"}
+            {busy === "submit" ? "提交中…" : d.batch ? `开始批量任务(${d.rounds} 批${d.targetCount ? ` · 目标 ${d.targetCount} 张` : ""})` : "开始生成"}
           </button>
           {!cfg?.baseUrl && <p className="muted text-center text-xs">请先在「接口设置」里保存接口地址</p>}
           {err && <p className="text-center text-xs text-red-600">{err}</p>}
@@ -359,9 +485,20 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
 
       <section ref={tasksRef} className="min-w-0 scroll-mt-12 space-y-3 lg:sticky lg:top-12 lg:max-h-[calc(100vh-112px)] lg:overflow-y-auto" aria-label="生成任务">
         {!tasks.length && <p className="muted panel rounded-2xl py-16 text-center text-sm">还没有任务。任务在服务器上执行,关闭或刷新页面不影响进度。</p>}
-        {tasks.map((t) => (
+        {batchTasks.length > 0 && <div className="muted px-1 text-xs font-semibold">批量任务<span className="ml-2 font-normal">不写入历史,服务重启后清空</span></div>}
+        {batchTasks.map((t) => (
           <TaskCard key={t.id} task={t} onAction={onAction} onView={setViewing} />
         ))}
+        {singles[0] && <TaskCard key={singles[0].id} task={singles[0]} onAction={onAction} onView={setViewing} />}
+        {history.length > 0 && (
+          <div className="space-y-3">
+            <button type="button" className="panel flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-sm" aria-expanded={histOpen} onClick={() => setHistOpen((v) => !v)}>
+              <span className="flex-1 font-semibold">历史记录<span className="muted ml-2 text-xs font-normal">最近 {HISTORY_KEEP} 次,更早的自动删除</span></span>
+              <span className="muted text-xs">{history.length} 条 {histOpen ? "▴" : "▾"}</span>
+            </button>
+            {histOpen && history.map((t) => <TaskCard key={t.id} task={t} onAction={onAction} onView={setViewing} />)}
+          </div>
+        )}
       </section>
 
       {picker && (
@@ -370,13 +507,30 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
       {modelOpen && (
         <Modal title="选择模型" onClose={() => setModelOpen(false)}>
           <div className="space-y-2">
-            <input className="field" placeholder="筛选模型名称" aria-label="筛选模型" value={modelFilter} onChange={(e) => setModelFilter(e.target.value)} />
-            {shownModels.map((m) => (
-              <button key={m} type="button" className={`btn w-full !justify-start ${m === model ? "btn-primary" : ""}`} onClick={() => pickModel(m)}>
-                <span className="truncate">{m}</span>
-              </button>
-            ))}
-            {!shownModels.length && <p className="muted py-6 text-center text-sm">没有匹配的模型</p>}
+            <input className="field" placeholder="筛选模型 / 配置名称" aria-label="筛选模型" value={modelFilter} onChange={(e) => setModelFilter(e.target.value)} />
+            {shownGroups.map((g) => {
+              const open = q ? g.shown.length > 0 : !!openGroups[g.profileId];
+              return (
+                <div key={g.profileId} className="rounded-xl" style={{ border: "1px solid color-mix(in srgb, var(--fg) 12%, transparent)" }}>
+                  <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" aria-expanded={open} onClick={() => setOpenGroups({ ...openGroups, [g.profileId]: !open })}>
+                    <span className="min-w-0 flex-1 truncate font-medium">{g.name}{g.profileId === cfg?.activeId && <span className="chip ml-2">当前</span>}</span>
+                    <span className="muted shrink-0 text-xs">{g.error ? "获取失败" : `${g.models.length} 个${g.source === "manual" ? "(手动)" : ""}`} {open ? "▴" : "▾"}</span>
+                  </button>
+                  {open && (
+                    <div className="space-y-1 px-2 pb-2">
+                      {g.error && <p className="break-words px-1 text-xs text-red-600">{g.error}</p>}
+                      {g.shown.map((m) => (
+                        <button key={m} type="button" className={`btn w-full !justify-start text-left text-sm ${m === model && g.profileId === cfg?.activeId ? "btn-primary" : ""}`} onClick={() => pickModel(m, g.profileId)}>
+                          <span className="truncate">{m}</span>
+                        </button>
+                      ))}
+                      {!g.shown.length && !g.error && <p className="muted py-3 text-center text-xs">没有匹配的模型</p>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {!shownGroups.length && <p className="muted py-6 text-center text-sm">还没有接口配置,请先在「接口设置」里添加</p>}
           </div>
         </Modal>
       )}
@@ -391,8 +545,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             </div>
           }
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/api/v1/media/${viewing}/preview`} alt="生成结果预览" className="mx-auto max-h-[65vh] rounded-xl object-contain" />
+          <ProcImg src={`/api/v1/media/${viewing}/preview`} alt="生成结果预览" className="mx-auto max-h-[65vh] rounded-xl object-contain" />
         </Modal>
       )}
     </div>

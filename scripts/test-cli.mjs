@@ -134,8 +134,8 @@ r = pgs(["upload"], { noAuth: true });
 ok(r.code !== 0, "缺少参数 → 非 0");
 r = pgs(["upload", path.join(upDir, "a.jpg"), "--album", "alb_nonexist"], { noAuth: true });
 ok(r.code !== 0 || /✗/.test(r.out), "上传到不存在的相册 → 失败", r.out.trim().slice(0, 120));
-r = pgs(["upload", path.join(upDir, "a.jpg"), "--storage", "s3"], { noAuth: true });
-ok(r.code !== 0 || /✗/.test(r.out), "未配置 S3 → storage=s3 失败");
+r = pgs(["upload", path.join(upDir, "a.jpg"), "--storage", "webdav"], { noAuth: true });
+ok(r.code !== 0 || /✗/.test(r.out), "未指定相册时 storage=webdav 被拒绝");
 
 section("media 子命令");
 r = pgs(["media", "list", "--album", A.code, "--all", "--json"], { noAuth: true });

@@ -14,6 +14,7 @@
 | `test-hd.mjs` | 高清预览(HD):令牌/水印/缓存/限流/异常批量访问封禁、**游客水印成品缓存**(命中/权限重校验/Key 隔离/伪造 Host/登录用户不串用/替换与删除失效)、BMP 高清预览、**原图原画预览(仅 admin:游客 401 / viewer、manager 403 / 矩阵不可授予 / direct 与 tiles 模式 / 切片尺寸与越界 / 缓存头)**、**静态/动态 WebP 高清预览**(多帧缩放/透明通道/帧延迟/循环次数/首帧水印/旧缓存升级/截断动图首帧抢救与安全降级,约 92 条断言) | 对已运行的服务,需要 `DATA_DIR` 与 `SESSION_SECRET`;水印成品缓存要求服务配置 `ALLOWED_HOSTS` 或 `PUBLIC_BASE_URL`(matrix/docker 脚本已配置,未配置时相关断言降级为校验「不缓存」);水印成品是**异步落盘**,凡涉及「磁盘成品数量」的断言一律用收敛后计数(连续两次统计一致才算稳定),避免慢机器/高负载下误报 |
 | `test-media.mjs` | 媒体内存治理:`/status` 观测字段、超像素上限 → `[LIMIT]`(文案提示可「重新处理」)、自动清理绝不删 `[LIMIT]` 原文件、**手动重新处理放宽上限后流式大图强制重试成功(v1.6.6)**、`/system/reprocess` 返回 `limited` 计数、预算归零 | 服务须以 `MEDIA_MAX_INPUT_MP=10 MEDIA_MAX_STREAM_MP=10` 启动(matrix/docker 脚本自动处理) |
 | `test-imagegen.mjs` | 生图工作台:权限、配置与 Key 保密、模型列表、文生图 / 图生图、相册抽图批量与并发、URL 结果、失败脱敏与重试、取消与删除(自带 OpenAI 兼容 mock,不访问外网) | 对已运行的服务,需要 `DATA_DIR`;matrix 套件名 `imagegen` |
+| `test-webdav.mjs` | WebDAV 挂载:错误码、验证连接与浏览、挂载扫描(嵌套子相册)、预览/原图/Range 回源、上传落远端、只读拒绝、新建子相册、软删除与 purge(自带最小 WebDAV 服务,也可用 `DAV_URL/DAV_USER/DAV_PASS` 测真机) | 对已运行的服务;不依赖 `DATA_DIR` |
 | `test-matrix.mjs` | **一键编排**:对 PostgreSQL 与 SQLite 各起一个全新服务,依次跑 e2e → cli → hd → 重启持久化检查,并扫描服务日志里的未处理异常 | 本机全链路入口 |
 | `test-docker.sh` | **容器镜像测试**:用 docker 起真实镜像(Postgres/SQLite 各一轮),宿主机跑 e2e/cli/hd,再检查应用进程 uid、ffmpeg、jemalloc、数据目录可写、**无前缀环境变量真正进容器并生效**、cgroup 观测与预算推导、重启持久化、HEALTHCHECK;最后单起一个容器跑 `test-media`。`RUN_AS=1000`/任意 uid 可模拟「平台以非 root 直接启动镜像」,`MEM_LIMIT`/`CPUS` 带 cgroup 限制运行 | 需要 Docker;**宿主机用户也不必是 root**(`DOCKER="sudo docker"` 即可;容器写出的文件用一次性 root 容器清理) |
 | `test-compose.sh` | **compose 变量传递校验**:`docker compose config` 展开不同 `.env`,验证无前缀名直接生效、`PGS_*` 旧名兼容且无前缀优先、不设置时传空串(默认值交还 `config.ts`)、必填项缺失即报错、镜像 tag 恒为 `latest`;并跑 `check-config` | 只需 `docker compose` CLI,**不启动容器、不需要守护进程、不需要 root** |
@@ -36,7 +37,7 @@
 
 > 入口门禁默认**开启**,所以 e2e / cli / hd / media 脚本开头都会先 `PUT /settings {gate:{enabled:false}}`(`lib/harness.mjs#openGate`),按「游客可直接浏览」的旧行为测试;只有 `gate` / `share` 章节自己开关并在结尾还原。自己写新的游客用例时同样要先关门禁。
 
-覆盖的存储:**local**(受管相册 `DATA_DIR/albums`)与 **ext**(挂载目录)。**s3** 需要对象存储,只测未配置时的拒绝路径(`s3_not_configured`)。
+覆盖的存储:**local**(受管相册 `DATA_DIR/albums`)与 **ext**(挂载目录)。**webdav** 需要远端 WebDAV 服务,自动化套件只测拒绝路径;真机验证用 `scripts/webdav-instabox.sh`(见下)。`scripts/test-webdav.mjs` 在进程内起一个最小 WebDAV 服务,自包含地覆盖:错误码、验证连接、挂载扫描、嵌套子相册、预览/原图/Range、上传落远端、只读拒绝、新建子相册(MKCOL)、软删除与 purge(`BASE=… ADMIN_PASSWORD=… node scripts/test-webdav.mjs`;设置 `DAV_URL/DAV_USER/DAV_PASS` 可改测外部真机)。
 
 ## 2. 建议的测试步骤
 
@@ -173,7 +174,7 @@ node scripts/test-unit.mjs        # 纯逻辑单测
 
 ## 6. 已知局限(非缺陷,测试时请留意)
 
-- s3 存储未覆盖正向链路(需要 MinIO/S3);挂载目录的软删除有宽限期(`MISSING_GRACE_MS`),因此「磁盘删除」后首次扫描只会 `missing=1`,不会立刻 `removed`。
+- webdav 正向链路不在自动化套件内(用 `scripts/webdav-instabox.sh` 在 InstaBox 上部署 `hacdias/webdav` 手动验证);挂载目录的软删除有宽限期(`MISSING_GRACE_MS`),因此「磁盘删除」后首次扫描只会 `missing=1`,不会立刻 `removed`。
 - 限流类测试(登录/搜索/密钥)用固定来源 IP,依赖默认 `TRUST_PROXY=0` 且信任 `X-Real-IP`;若服务放在会覆盖该头的反代后,这一章节会失败,属环境差异。
 - HEIC 未提供素材(需要真实 HEIC 文件),如需覆盖请自行放入 `SAMPLES_DIR/synth/` 并在 `test-e2e.mjs` 里追加;基准侧把真实 `.heic` 放进 `bench` 的 `--real` / `REAL_DIR` 目录即可纳入。
 - **HD 水印成品缓存是异步落盘的**:服务端先响应、后写盘(`putCachedWm` 为 fire-and-forget)。测试脚本对「磁盘成品数量」的断言统一采用收敛后计数;若在负载较高的机器上出现「伪造 Host 不会产生新的成品文件」「登录用户请求没有写入新成品」失败,先确认是计数竞态(基线取早、漏等刚落盘的成品)而非产品缺陷——2026-11-25 的 `RUN_AS=12345` 实测即属此类,已由 `stableCount()` 修复。

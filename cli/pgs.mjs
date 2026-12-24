@@ -276,7 +276,7 @@ async function uploadChunked(file, query, chunkMb) {
 }
 
 async function upload(inputs) {
-  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local|s3] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
+  if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
   const { files, skipped } = collect(inputs, !!flags.recursive);
   if (!files.length) throw new Error("没有找到可上传的图片/视频");
   if (skipped.length) console.error(`跳过 ${skipped.length} 个路径:\n  ${skipped.slice(0, 20).join("\n  ")}`);
@@ -370,12 +370,12 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   status queue [--watch]                       队列状态(可 2 秒刷新)
   album list [--tree] [--parent 代码]          相册列表 / 树
   album info <code> | album status <code>      相册详情 / 状态
-  album create <名称> [--parent 代码] [--public] [--storage local|s3]
+  album create <名称> [--parent 代码] [--public] [--storage local]
   album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
   album set <code> [--name 名] [--public|--private] [--cascade] [--parent 代码|root] [--readonly|--no-readonly]
   album rm <code> [--delete-media] [--purge]
   album scan <code> [--wait]
-  upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local|s3] [-c 并发]
+  upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发]
          [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
   import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]

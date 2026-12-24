@@ -6,7 +6,7 @@ import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { media } from "@/db/schema";
-import { LIMITS, type RefInfo, type TaskDto, type TaskItemDto, type TaskParams } from "@/lib/imagegen";
+import { HISTORY_KEEP, LIMITS, type RefInfo, type TaskDto, type TaskItemDto, type TaskParams } from "@/lib/imagegen";
 import { resolveAlbum, scopeIds } from "../albums";
 import type { AuthUser } from "../auth";
 import { config, dirs } from "../config";
@@ -15,7 +15,7 @@ import { derivedPath } from "../media/derive";
 import { ingestOne, resolveTarget } from "../media/ingest";
 import { materialize } from "../storage";
 import { generate, UpstreamError, type RefFile } from "./client";
-import { getConfig } from "./config";
+import { getConfig, getProfile, listProfiles } from "./config";
 
 /**
  * 生图任务队列(单进程):任务在服务端执行,与浏览器页面无关,刷新 / 关闭页面不影响进度。
@@ -23,7 +23,9 @@ import { getConfig } from "./config";
  */
 
 const GLOBAL_CONCURRENCY = 8;
-const KEEP_TASKS = 100;
+/** 历史:最近一次任务 + 之前的 HISTORY_KEEP 条;超出自动删除。批量任务只留内存、不入历史 */
+const KEEP_HISTORY = HISTORY_KEEP + 1;
+const KEEP_BATCH = 5;
 const REF_TTL_MS = 7 * 24 * 3600_000;
 
 const root = () => path.join(config.dataDir, "imagegen");
@@ -45,7 +47,7 @@ function load(): Promise<TaskDto[]> {
   return (state.tasks ??= (async () => {
     let list: TaskDto[] = [];
     try {
-      list = JSON.parse(await fs.readFile(storeFile(), "utf8"));
+      list = (JSON.parse(await fs.readFile(storeFile(), "utf8")) as TaskDto[]).filter((t) => !t.params.batch);
     } catch {
       /* 首次使用 */
     }
@@ -56,8 +58,24 @@ function load(): Promise<TaskDto[]> {
         if (i.status === "queued" || i.status === "running") Object.assign(i, { status: "canceled", error: "服务重启,任务中断" });
       }
     }
+    prune(list);
     return list;
   })());
+}
+
+/** 列表按创建时间倒序:已结束的普通任务只保留 KEEP_HISTORY 条、批量任务只保留 KEEP_BATCH 条,更旧的自动删除 */
+function prune(list: TaskDto[]): void {
+  let history = 0;
+  let batch = 0;
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    if (t.status === "running") continue;
+    const over = t.params.batch ? ++batch > KEEP_BATCH : ++history > KEEP_HISTORY;
+    if (over) {
+      list.splice(i, 1);
+      i--;
+    }
+  }
 }
 
 function save(): void {
@@ -65,7 +83,8 @@ function save(): void {
     .then(async () => {
       const list = await load();
       await fs.mkdir(root(), { recursive: true });
-      await fs.writeFile(`${storeFile()}.tmp`, JSON.stringify(list), { mode: 0o600 });
+      // 批量任务不写历史:只保存普通任务
+      await fs.writeFile(`${storeFile()}.tmp`, JSON.stringify(list.filter((t) => !t.params.batch)), { mode: 0o600 });
       await fs.rename(`${storeFile()}.tmp`, storeFile());
     })
     .catch((e) => console.error("[imagegen] 保存任务记录失败", e));
@@ -194,11 +213,16 @@ function parseExtra(raw: string): Record<string, unknown> {
 }
 
 export async function createTask(body: Record<string, unknown>, user: AuthUser): Promise<TaskDto> {
-  const cfg = await getConfig();
-  if (!cfg.baseUrl) throw E.badRequest("请先填写并保存接口地址");
+  const all = await listProfiles();
+  const profileId = typeof body.profileId === "string" && all.profiles.some((p) => p.id === body.profileId) ? body.profileId : all.activeId;
+  const prof = all.profiles.find((p) => p.id === profileId);
+  if (!prof?.baseUrl) throw E.badRequest("请先填写并保存接口地址");
+  const fallbackIds = [...new Set((Array.isArray(body.fallbackIds) ? body.fallbackIds : []).map(String))]
+    .filter((id) => id !== profileId && all.profiles.some((p) => p.id === id))
+    .slice(0, LIMITS.fallbacks);
   const prompt = String(body.prompt ?? "").trim().slice(0, LIMITS.prompt);
   if (!prompt) throw E.badRequest("请填写提示词");
-  const model = String(body.model ?? cfg.model).trim().slice(0, 200);
+  const model = String(body.model || all.model || prof.models[0] || "").trim().slice(0, 200);
   if (!model) throw E.badRequest("请选择模型");
   const size = String(body.size ?? "");
   if (size && !/^\d{2,5}x\d{2,5}$/.test(size)) throw E.badRequest("尺寸格式应为 宽x高,例如 1024x1024");
@@ -243,6 +267,10 @@ export async function createTask(body: Record<string, unknown>, user: AuthUser):
     perRound,
     targetAlbum,
     saveNote: body.saveNote !== false,
+    profileId,
+    fallbackIds,
+    batch: body.batch === true,
+    targetCount: int(body.targetCount, 0, LIMITS.target, 0),
   };
   const task: TaskDto = {
     id: randomBytes(12).toString("hex"),
@@ -258,7 +286,7 @@ export async function createTask(body: Record<string, unknown>, user: AuthUser):
   };
   const list = await load();
   list.unshift(task);
-  while (list.length > KEEP_TASKS && list[list.length - 1].status !== "running") list.pop();
+  prune(list);
   save();
   void run(task, user);
   return task;
@@ -273,25 +301,63 @@ function release() {
   state.waiters.shift()?.();
 }
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const producedOf = (task: TaskDto) => task.items.reduce((n, i) => n + i.results.length, 0);
+
 async function run(task: TaskDto, user: AuthUser) {
   const abort = new AbortController();
   state.aborts.set(task.id, abort);
+  const p = task.params;
+  const target = p.targetCount ?? 0;
   const queue = task.items.filter((i) => i.status === "queued");
+  /** 本次运行中已确认「额度不足 / 被拒绝」的配置:后续请求直接跳过 */
+  const dead = new Set<string>();
+  /** 已发出但尚未返回的张数:与已生成张数一起决定还需要多少,避免超出目标数 */
+  let planned = 0;
   const worker = async () => {
-    for (let item = queue.shift(); item && !abort.signal.aborted; item = queue.shift()) {
+    for (;;) {
+      if (abort.signal.aborted) return;
+      if (target && producedOf(task) >= target) return;
+      let idle = false;
       await acquire();
       try {
-        if (!abort.signal.aborted) await runItem(task, item, user, abort.signal);
+        if (abort.signal.aborted) return;
+        let want = p.n;
+        if (target) {
+          const room = target - producedOf(task) - planned;
+          if (room <= 0) {
+            // 目标数已被在途请求「预订」完:等它们返回(失败了还要补上)
+            if (planned === 0) return;
+            idle = true;
+          } else want = Math.min(p.n, room);
+        }
+        if (!idle) {
+          const item = queue.shift();
+          if (!item) return;
+          planned += want;
+          try {
+            await runItem(task, item, user, abort.signal, want, dead);
+          } finally {
+            planned -= want;
+          }
+        }
       } finally {
         release();
         save();
       }
+      if (idle) await sleep(250);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(task.params.concurrency, queue.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(p.concurrency, queue.length) }, worker));
   state.aborts.delete(task.id);
+  const reached = !!target && producedOf(task) >= target;
+  if (reached && !abort.signal.aborted) {
+    // 达到目标数:没发出去的批次直接移除,不当作「已取消」
+    task.items = task.items.filter((i) => i.status !== "queued");
+  }
   for (const i of task.items) if (i.status === "queued") i.status = "canceled";
-  task.status = abort.signal.aborted ? "canceled" : task.items.every((i) => i.status === "failed") ? "failed" : "done";
+  task.status = abort.signal.aborted ? "canceled" : reached || !task.items.every((i) => i.status === "failed") ? "done" : "failed";
+  prune(await load());
   save();
 }
 
@@ -307,7 +373,20 @@ async function withRetry<T>(fn: () => Promise<T>, signal: AbortSignal): Promise<
   }
 }
 
-async function runItem(task: TaskDto, item: TaskItemDto, user: AuthUser, signal: AbortSignal) {
+/** 是否「额度不足 / 凭据被拒」:这类错误换一个备选配置重试才有意义 */
+function isQuotaError(e: unknown): boolean {
+  if (!(e instanceof UpstreamError)) return false;
+  if ([401, 402, 403].includes(e.status)) return true;
+  return /quota|insufficient|balance|billing|credit|exhaust|payment|额度|余额|欠费|充值|用尽/i.test(e.message);
+}
+
+/** 备选配置没有该模型时,改用它自己填写的第一个模型 */
+const modelFor = (models: string[], wanted: string) => (models.length && !models.includes(wanted) ? models[0] : wanted);
+
+/** 文件名里的模型名:只留字母数字和 ._-,其余折成 - */
+const fileModel = (m: string) => m.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "ai";
+
+async function runItem(task: TaskDto, item: TaskItemDto, user: AuthUser, signal: AbortSignal, want: number, dead: Set<string>) {
   const started = Date.now();
   item.status = "running";
   item.error = undefined;
@@ -315,9 +394,40 @@ async function runItem(task: TaskDto, item: TaskItemDto, user: AuthUser, signal:
     const p = task.params;
     const refs: RefFile[] = [];
     for (const [i, ref] of item.refs.entries()) refs.push(await readRef(ref, i));
-    const cfg = await getConfig();
-    const images = await withRetry(() => generate(cfg, { ...p, extra: parseExtra(p.extra) }, refs, signal), signal);
-    for (const data of images) item.results.push(await keep(data, task, user));
+    const base = await getConfig();
+    const chain = [p.profileId ?? "", ...(p.fallbackIds ?? [])];
+    let images: Buffer[] | null = null;
+    let usedModel = p.model;
+    let lastErr: unknown = null;
+    for (const [idx, pid] of chain.entries()) {
+      if (signal.aborted) break;
+      if (idx > 0 && dead.has(pid)) continue;
+      if (idx === 0 && pid && dead.has(pid)) continue;
+      const prof = pid ? await getProfile(pid) : null;
+      const cfg = pid ? { ...base, baseUrl: prof?.baseUrl ?? "", apiKey: prof?.apiKey ?? "" } : base;
+      if (!cfg.baseUrl) {
+        dead.add(pid);
+        lastErr = new UpstreamError("配置已被删除或没有接口地址");
+        continue;
+      }
+      const model = modelFor(prof?.models ?? [], p.model);
+      try {
+        images = await withRetry(() => generate(cfg, { ...p, model, n: want, extra: parseExtra(p.extra) }, refs, signal), signal);
+        usedModel = model;
+        item.via = chain.length > 1 ? `${prof?.name ?? "配置"} · ${model}` : undefined;
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (signal.aborted || !(e instanceof UpstreamError)) throw e;
+        const hasNext = chain.slice(idx + 1).some((x) => !dead.has(x));
+        if (isQuotaError(e)) dead.add(pid);
+        // 额度不足 / 限流:有备选配置就顺序换下一个;没有就按原样报错
+        else if (!(e.status === 429 && hasNext)) throw e;
+        if (!hasNext) throw e;
+      }
+    }
+    if (!images) throw lastErr ?? new UpstreamError("所有配置都不可用(额度不足或已被删除)");
+    for (const data of images) item.results.push(await keep(data, task, user, usedModel));
     item.status = "done";
   } catch (e) {
     item.status = signal.aborted ? "canceled" : "failed";
@@ -326,8 +436,8 @@ async function runItem(task: TaskDto, item: TaskItemDto, user: AuthUser, signal:
   item.ms = Date.now() - started;
 }
 
-/** 生成结果入库:默认进「未归类」,指定了相册则进相册 */
-async function keep(data: Buffer, task: TaskDto, user: AuthUser): Promise<string> {
+/** 生成结果入库:默认进「未归类」,指定了相册则进相册;文件名 = 模型名_时间戳_随机串.扩展名 */
+async function keep(data: Buffer, task: TaskDto, user: AuthUser, model: string): Promise<string> {
   const format = (await sharp(data).metadata().catch(() => null))?.format;
   const ext = format === "jpeg" ? "jpg" : format;
   if (!ext || !["jpg", "png", "webp", "gif", "avif", "tiff"].includes(ext)) throw new UpstreamError("接口返回的内容不是可识别的图片");
@@ -337,7 +447,7 @@ async function keep(data: Buffer, task: TaskDto, user: AuthUser): Promise<string
   try {
     const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
     const res = await ingestOne(
-      { name: `ai_${stamp}_${randomBytes(3).toString("hex")}.${ext}`, mime: `image/${format}`, tmp, size: data.length, hash: createHash("sha256").update(data).digest("hex"), truncated: false },
+      { name: `${fileModel(model)}_${stamp}_${randomBytes(3).toString("hex")}.${ext}`, mime: `image/${format}`, tmp, size: data.length, hash: createHash("sha256").update(data).digest("hex"), truncated: false },
       await resolveTarget({ album: task.params.targetAlbum || null }),
       { user, duplicate: "keep", note: task.params.saveNote ? task.params.prompt.slice(0, 2000) : "" },
     );

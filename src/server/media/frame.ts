@@ -247,8 +247,8 @@ export async function saveFrame(token: string, user: AuthUser, album: string | n
     const file: UploadedTmp = { name: job.filename, mime: "image/png", tmp: job.out, size: job.size, hash: await sha256File(job.out), truncated: false };
     const r = await ingestOne(file, target, { user, note: "", duplicate: "keep" });
     if (r.status === "error") throw E.conflict(r.error ?? "保存失败");
-    // 本地/挂载存储已移走临时文件;S3 的临时副本由派生任务负责清理
-    dispose(job, target.storage !== "s3");
+    // 本地/挂载存储已移走临时文件;WebDAV 的临时副本由派生任务负责清理
+    dispose(job, target.storage !== "webdav");
     return r;
   } finally {
     job.saving = false;

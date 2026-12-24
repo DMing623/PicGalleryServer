@@ -448,12 +448,10 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
   const where = target
     ? target.kind === "mounted"
       ? `服务器目录 ${target.rootPath ?? "(挂载目录)"}${target.readonly ? "(只读)" : ""}`
-      : target.storage === "s3"
-        ? "对象存储 (S3)"
+      : target.storage === "webdav"
+        ? `WebDAV ${target.rootPath ?? ""}${target.readonly ? "(只读)" : ""}`
         : `数据目录 albums/${target.code}/`
-    : storage === "s3"
-      ? "对象存储 (S3) · 未归类收件箱"
-      : "数据目录 albums/_inbox/ · 未归类收件箱(仅登录用户可见)";
+    : "数据目录 albums/_inbox/ · 未归类收件箱(仅登录用户可见)";
 
   const urls = urlText
     .split(/\r?\n/)
@@ -831,20 +829,10 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
                 disabled={locked}
               />
             </div>
-            {!album && me?.features.s3 ? (
-              <label className="text-sm">
-                <span className="muted mb-1 block text-xs">存储位置</span>
-                <select className="field" value={storage} onChange={(e) => setStorage(e.target.value)} disabled={locked}>
-                  <option value="local">本地数据目录</option>
-                  <option value="s3">对象存储 S3</option>
-                </select>
-              </label>
-            ) : (
-              <label className="text-sm">
-                <span className="muted mb-1 block text-xs">并发上传数 (1-10)</span>
-                <input className="field" type="number" min={1} max={10} value={conc} onChange={(e) => setConc(Number(e.target.value) || 1)} disabled={locked} />
-              </label>
-            )}
+            <label className="text-sm">
+              <span className="muted mb-1 block text-xs">并发上传数 (1-10)</span>
+              <input className="field" type="number" min={1} max={10} value={conc} onChange={(e) => setConc(Number(e.target.value) || 1)} disabled={locked} />
+            </label>
           </div>
           <p className="muted mt-2 text-xs">📍 文件将保存到:{where}</p>
           {readOnlyTarget && (

@@ -1,7 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** 生图工作台的内置小控件(不使用任何原生下拉 / 数字框)。 */
@@ -73,19 +73,99 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   );
 }
 
-/** 缩略图:新生成的图片派生图可能还没处理完,失败后自动重试几次 */
+/**
+ * 静默刷新的图片:派生图还没生成好时服务端返回「processing…」占位 SVG(状态码 200、头 x-pgs-state: processing),
+ * 普通 <img> 无法察觉,会一直停在占位图。这里先 fetch 判断,处理中就悄悄重试,就绪后无感替换成真实图片。
+ * 进入视口才开始加载(任务里可能有上百张结果)。
+ */
+export function ProcImg({ src, alt, className = "h-full w-full object-cover" }: { src: string; alt: string; className?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === "undefined") return setSeen(true);
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && (setSeen(true), io.disconnect()), { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!seen) return;
+    let dead = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let obj: string | null = null;
+    let tries = 0;
+    const retry = () => {
+      if (!dead && ++tries < 80) timer = setTimeout(load, tries < 6 ? 1000 : 3000);
+    };
+    const load = async () => {
+      try {
+        const r = await fetch(src);
+        if (dead) return;
+        if (!r.ok || r.headers.get("x-pgs-state") === "processing") return retry();
+        const blob = await r.blob();
+        if (dead) return;
+        obj = URL.createObjectURL(blob);
+        setUrl(obj);
+      } catch {
+        retry();
+      }
+    };
+    void load();
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+      if (obj) URL.revokeObjectURL(obj);
+    };
+  }, [src, seen]);
+
+  // eslint-disable-next-line @next/next/no-img-element
+  if (url) return <img src={url} alt={alt} decoding="async" className={className} />;
+  return <div ref={box} role="img" aria-label={alt} className="h-full min-h-8 w-full animate-pulse" style={{ background: "color-mix(in srgb, var(--fg) 10%, transparent)" }} />;
+}
+
+/** 缩略图(静默刷新,见 ProcImg) */
 export function Thumb({ src, alt }: { src: string; alt: string }) {
-  const [attempt, setAttempt] = useState(0);
+  return <ProcImg src={src} alt={alt} />;
+}
+
+/** 内置下拉(不用原生 select):按钮 + 浮层列表,点外部 / Esc 关闭 */
+export function Dropdown({ value, options, onChange, label, placeholder = "请选择" }: { value: string; options: ReadonlyArray<readonly [string, string]>; onChange: (v: string) => void; label: string; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  const cur = options.find(([v]) => v === value);
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={attempt ? `${src}?retry=${attempt}` : src}
-      alt={alt}
-      loading="lazy"
-      decoding="async"
-      className="h-full w-full object-cover"
-      onError={() => { if (attempt < 8) setTimeout(() => setAttempt((a) => a + 1), 1500); }}
-    />
+    <div ref={box} className="relative">
+      <button type="button" className="field flex w-full items-center gap-2 text-left" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onClick={() => setOpen((v) => !v)}>
+        <span className="min-w-0 flex-1 truncate">{cur?.[1] ?? placeholder}</span>
+        <span className="muted text-xs">▾</span>
+      </button>
+      {open && (
+        <ul role="listbox" aria-label={label} className="panel absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-xl p-1" style={{ background: "var(--surface)" }}>
+          {options.map(([v, l]) => (
+            <li key={v} role="option" aria-selected={v === value}>
+              <button type="button" className={`btn w-full !justify-start text-left text-sm ${v === value ? "btn-primary" : ""}`} onClick={() => { setOpen(false); onChange(v); }}>
+                <span className="truncate">{l}</span>
+              </button>
+            </li>
+          ))}
+          {!options.length && <li className="muted px-2 py-3 text-center text-xs">还没有配置,点右侧 ＋ 新增</li>}
+        </ul>
+      )}
+    </div>
   );
 }
 

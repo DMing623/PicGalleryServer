@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 /**
  * MP4(ISOBMFF)顶层 Box 随机读取解析与 HTTP Range 字节范围工具(纯 Node 实现,无项目内依赖,可直接单测)。
  *  - inspectMp4File: 仅在每个顶层 Box 偏移处读取 16 字节头部并跳转,不将视频载入内存(GB 级文件仅读取数十字节)
- *  - parseMp4BoxesFromBuffer: 支持完整 Buffer 或 S3 前缀分片(64KB)快速判断 moov 与 mdat 顺序
+ *  - parseMp4BoxesFromBuffer: 支持完整 Buffer 或 WebDAV 前缀分片(64KB)快速判断 moov 与 mdat 顺序
  *  - parseByteRange / shouldHonorRange: 严格遵循 RFC 9110 §14.1.2 / §13.1.5
  *  - isOpenEndedRange / clampOpenRange: 在线播放时把浏览器 <video> 的开放式 Range(bytes=start-)裁剪成有界窗口
  */
