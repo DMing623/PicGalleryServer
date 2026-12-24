@@ -12,5 +12,6 @@ import "./permissions";
 import "./favorites";
 import "./gate";
 import "./shares";
+import "./imagegen";
 
 export { dispatch } from "../router";

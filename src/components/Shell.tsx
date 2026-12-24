@@ -15,6 +15,7 @@ import NoticeBell from "./NoticeBell";
 import { useInstall } from "./Pwa";
 import ScopeChip from "./ScopeChip";
 import SettingsView from "./settings/SettingsView";
+import ImageStudio from "./studio/ImageStudio";
 import TaskCenter from "./TaskCenter";
 import UploadBall from "./UploadBall";
 import UploadDialog from "./UploadDialog";
@@ -133,6 +134,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   const isHome = pathname === "/";
   const isAlbumsRoot = pathname === "/albums";
   const isSettings = pathname.startsWith("/settings");
+  const isStudio = pathname === "/studio";
   const isGallery = isHome || !!scope;
 
   const [upload, setUpload] = useState(false);
@@ -230,6 +232,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   const showHome = isHome || mounted.home;
   const showAlbums = isAlbumsRoot || mounted.albums;
   const showSettings = isSettings || mounted.settings;
+  // 生图工作台:打开过一次后常驻保活(表单与任务列表切页不丢),不做预挂载
+  const [studioSeen, setStudioSeen] = useState(false);
+  if (isStudio && !studioSeen) setStudioSeen(true);
 
   return (
     <div className="min-h-screen">
@@ -259,6 +264,11 @@ export default function Shell({ children }: { children: ReactNode }) {
         {showSettings && (
           <div hidden={!isSettings}>
             <SettingsView active={isSettings} />
+          </div>
+        )}
+        {(isStudio || studioSeen) && (
+          <div hidden={!isStudio}>
+            <ImageStudio active={isStudio} />
           </div>
         )}
         {children}
@@ -308,7 +318,7 @@ export default function Shell({ children }: { children: ReactNode }) {
       {(scope || isHome) && <ScrollTopButton key={scope ?? "home"} />}
 
       {/* 上传:右下角常驻「+」悬浮球(设置页的吸附保存条在同一位置,故该页不显示) */}
-      {can("upload") && !isSettings && <UploadBall onClick={() => setUpload(true)} />}
+      {can("upload") && !isSettings && !isStudio && <UploadBall onClick={() => setUpload(true)} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
 

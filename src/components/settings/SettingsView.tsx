@@ -8,6 +8,7 @@ import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AppearanceTab from "./AppearanceTab";
 import GateTab from "./GateTab";
 import NoticeTab from "./NoticeTab";
+import OtherTab from "./OtherTab";
 import PermissionsTab from "./PermissionsTab";
 import ShareTab from "./ShareTab";
 import SystemTab from "./SystemTab";
@@ -24,7 +25,7 @@ interface TabDef {
 }
 
 /** 导航分组顺序(桌面端左侧栏按此分组显示小标题) */
-const GROUPS = ["个性化", "内容管理", "访问与安全", "系统"] as const;
+const GROUPS = ["个性化", "内容管理", "访问与安全", "系统", "其他"] as const;
 
 export default function SettingsView({ active: pageActive = true }: { active?: boolean }) {
   const { me, loading, can } = useApp();
@@ -39,6 +40,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     { id: "users", label: "用户管理", icon: "users", title: "用户管理", desc: "添加账户、分配称号、禁用或重置密码。", group: "访问与安全", ok: can("users") },
     { id: "perms", label: "权限管理", icon: "perms", title: "权限管理", desc: "逐项决定每个功能由哪些称号拥有。", group: "访问与安全", ok: can("perms") },
     { id: "system", label: "系统状态", icon: "system", title: "系统状态", desc: "运行指标、队列、缓存与安全事件,以及站点时区。", group: "系统", ok: can("status") },
+    { id: "other", label: "其他", icon: "other", title: "其他", desc: "附加工具:AI 生图等。", group: "其他", ok: can("settings") },
   ];
   const tabs = all.filter((t) => t.ok);
   const [tab, setTab] = useState<string>("");
@@ -169,6 +171,11 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
         {(active === "perms" || visited.perms) && (
           <div hidden={active !== "perms"} className="min-w-0">
             <PermissionsTab />
+          </div>
+        )}
+        {(active === "other" || visited.other) && (
+          <div hidden={active !== "other"} className="min-w-0">
+            <OtherTab />
           </div>
         )}
         {(active === "system" || visited.system) && (
