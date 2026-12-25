@@ -27,10 +27,11 @@ interface Status {
   eventLoop?: { p99Ms: number; maxMs: number; windowSec: number } | null;
   disk: { freeBytes: number; totalBytes: number } | null;
   storage?: {
-    local: { disk: { freeBytes: number; totalBytes: number } | null; managedFiles: number; managedBytes: number; mountedFiles: number; mountedBytes: number; derivedBytes: number; cacheBytes: number };
+    local: { disk: { freeBytes: number; totalBytes: number } | null; managedFiles: number; managedBytes: number; mountedFiles: number; mountedBytes: number; derivedBytes: number | null; cacheBytes: number | null };
     webdav: {
       files: number; bytes: number;
       mounts: Array<{ id: string; url: string; username: string; files: number; bytes: number; derived: "local" | "webdav"; derivedDir: string; quota: { used: number | null; available: number | null } | null }>;
+      quotaPending?: boolean;
     };
   };
   config: Record<string, string | number>;
@@ -160,9 +161,17 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     let alive = true;
+    let inflight = false; // 上一次还没返回就不再发新请求,避免慢响应时请求越堆越多
     const load = deferWhileScrolling(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      api<Status>("/status").then((r) => alive && setS(r)).catch((e) => alive && setMsg(e.message));
+      if (inflight) return;
+      inflight = true;
+      api<Status>("/status")
+        .then((r) => alive && setS(r))
+        .catch((e) => alive && setMsg(e.message))
+        .finally(() => {
+          inflight = false;
+        });
     });
     const loadCorruptVisible = deferWhileScrolling(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -278,8 +287,8 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
                 <li>磁盘剩余:{s.storage.local.disk ? `${bytes(s.storage.local.disk.freeBytes)} / ${bytes(s.storage.local.disk.totalBytes)}` : "N/A"}</li>
                 <li>受管相册原文件:{s.storage.local.managedFiles} 个 · {bytes(s.storage.local.managedBytes)}</li>
                 <li>挂载目录(只索引不占用):{s.storage.local.mountedFiles} 个 · {bytes(s.storage.local.mountedBytes)}</li>
-                <li>缩略图 / 预览图(本机):{bytes(s.storage.local.derivedBytes)}</li>
-                <li>缓存(高清预览 / 视频转码等):{bytes(s.storage.local.cacheBytes)}</li>
+                <li>缩略图 / 预览图(本机):{s.storage.local.derivedBytes == null ? "统计中…" : bytes(s.storage.local.derivedBytes)}</li>
+                <li>缓存(高清预览 / 视频转码等):{s.storage.local.cacheBytes == null ? "统计中…" : bytes(s.storage.local.cacheBytes)}</li>
               </ul>
             </div>
             <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
@@ -291,10 +300,10 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
                   {s.storage.webdav.mounts.map((m) => (
                     <li key={m.id} className="break-all">
                       <div className="font-medium">{m.url}{m.username ? ` · ${m.username}` : ""}</div>
-                      <div>已索引:{m.files} 个 · {bytes(m.bytes)}</div>
+                      <div>已索引:{s.storage?.webdav.quotaPending ? "统计中…" : `${m.files} 个 · ${bytes(m.bytes)}`}</div>
                       <div>
                         服务器容量:
-                        {m.quota ? `已用 ${m.quota.used != null ? bytes(m.quota.used) : "N/A"} / 可用 ${m.quota.available != null ? bytes(m.quota.available) : "N/A"}` : "服务器未提供配额信息"}
+                        {s.storage?.webdav.quotaPending ? "查询中…" : m.quota ? `已用 ${m.quota.used != null ? bytes(m.quota.used) : "N/A"} / 可用 ${m.quota.available != null ? bytes(m.quota.available) : "N/A"}` : "服务器未提供配额信息"}
                       </div>
                       <div>缩略图 / 预览图:{m.derived === "webdav" ? `存放在 WebDAV「${m.derivedDir}」` : "存放在本机"}</div>
                     </li>
