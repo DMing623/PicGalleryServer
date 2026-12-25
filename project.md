@@ -311,7 +311,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
        ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
-       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
+       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例);`code=_unsorted`(未归类)同样渲染完整头部(`相册 / 未归类` 路径栏 + 标题 + 数量)与滚动后的常驻返回栏,数量取自 `GET /albums?parent=root` 的 `unsorted`
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用;`expandMode="path"` 时默认全部收起、只展开已选相册的祖先链并滚动到它(点行只选中,展开/收起靠箭头或双击),供 `AlbumField` 使用;S3 受管相册带 `S3` 标记
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
@@ -1307,6 +1307,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改派生图输入限制 / 质量 / 手动重试放宽规则 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_STREAM_MP`、`MEDIA_MAX_EST_MB`、`media/limits.ts`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
 | 改相册备注(折叠 / 编辑 / 长度上限) | `components/AlbumNote.tsx`(挂在 `AlbumsView.tsx` 完整头部,不要放进 `.albumbar`);上限 `server/albums.ts#ALBUM_NOTE_MAX`(`createManaged` / `updateAlbum`) |
+| 改「未归类」页头 / 返回栏 | `components/AlbumsView.tsx` 里 `code === "_unsorted"` 分支(与普通相册共用 `Crumbs` / `.albumbar` / `useScrolledPast`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |

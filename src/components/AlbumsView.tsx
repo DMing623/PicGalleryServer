@@ -230,7 +230,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const userId = me?.user?.id ?? null;
   const [detail, setDetail] = useState<Detail | null>(() => (code && code !== "_unsorted" ? detailCache.get(code) ?? null : null));
   const [list, setList] = useState<AlbumDto[] | null>(() => (!code && rootCache && rootCache.userId === userId ? rootCache.albums : null));
-  const [unsorted, setUnsorted] = useState<number | null>(() => (!code && rootCache && rootCache.userId === userId ? rootCache.unsorted : null));
+  const [unsorted, setUnsorted] = useState<number | null>(() => ((!code || code === "_unsorted") && rootCache && rootCache.userId === userId ? rootCache.unsorted : null));
   const [err, setErr] = useState("");
   const [viewMode, setViewMode] = useAlbumViewMode();
   const showManage = can("album.manage");
@@ -238,12 +238,17 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
   const [packOpen, setPackOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const headRef = useRef<HTMLDivElement>(null);
-  const pinned = useScrolledPast(headRef, !!code && code !== "_unsorted" && !!detail);
+  const isUnsorted = code === "_unsorted";
+  const pinned = useScrolledPast(headRef, !!code && (isUnsorted || !!detail));
 
   const load = useCallback(async () => {
     try {
-      if (code === "_unsorted") return;
-      if (code) {
+      if (code === "_unsorted") {
+        // 「未归类」也是一个相册属性:只取数量用于头部展示(与根相册列表共用同一接口与缓存)
+        const r = await api<{ albums: AlbumDto[]; unsorted: number | null }>("/albums?parent=root");
+        rootCache = { userId, albums: r.albums, unsorted: r.unsorted };
+        setUnsorted(r.unsorted);
+      } else if (code) {
         const d = await api<Detail>(`/albums/${code}`);
         detailCache.set(code, d);
         for (const c of d.children) {
@@ -302,15 +307,6 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
     document.addEventListener("visibilitychange", h);
     return () => document.removeEventListener("visibilitychange", h);
   }, [active, loading]);
-
-  if (code === "_unsorted") {
-    return (
-      <div>
-        <h1 className="mb-2 px-2 text-lg font-semibold">未归类(收件箱)</h1>
-        <Suspense fallback={null}><Gallery album="_unsorted" active={active} /></Suspense>
-      </div>
-    );
-  }
 
   if (err) {
     return (
@@ -376,6 +372,34 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
             <p className="muted mt-1 text-sm">{me?.user ? "点击「新建相册」或到设置中挂载服务器目录" : "管理员尚未开放任何相册"}</p>
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (code === "_unsorted") {
+    const crumbs = [{ code: "_unsorted", name: "未归类" }];
+    const countText = unsorted === null ? "" : `${unsorted} 项`;
+    return (
+      <div>
+        {pinned && (
+          <div className="albumbar glass">
+            <Crumbs crumbs={crumbs} compact />
+            <div className="flex flex-nowrap items-center gap-x-3">
+              <h1 className="min-w-0 truncate text-base font-semibold">未归类</h1>
+              <span className="muted shrink-0 text-sm">{countText}</span>
+            </div>
+          </div>
+        )}
+        <div ref={headRef} className="panel mx-2 mb-3 overflow-hidden rounded-2xl p-3">
+          <Crumbs crumbs={crumbs} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="min-w-0 break-all text-xl font-semibold">📥 未归类</h1>
+            <span className="chip shrink-0">收件箱</span>
+            <span className="muted shrink-0 text-sm">{countText}</span>
+          </div>
+          <p className="muted mt-1 text-xs">未放入任何相册的文件(上传时未选相册、生图默认保存位置等),仅具备「浏览私有相册」权限的账户可见。</p>
+        </div>
+        <Suspense fallback={null}><Gallery album="_unsorted" active={active} /></Suspense>
       </div>
     );
   }
