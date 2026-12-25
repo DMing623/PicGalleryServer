@@ -132,7 +132,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
-│    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)
+│    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -219,6 +219,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / webdav,materialize()
    │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`
+   │   ├─ storage/derived-remote.ts   WebDAV 媒体的派生图(缩略图 / 预览图)可选存放到同一服务器的某个文件夹:`offloadDerived`(生成后上传并删本地)、`fetchRemoteDerived`(读取时带小型内存 LRU)、`removeRemoteDerived`、`migrateDerivedToRemote`(把已有本地派生图后台迁走)
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
    │   │   ├─ cache.ts                无水印基图 + 游客水印成品磁盘缓存(LRU+TTL+版本号)、失效代数、统计
@@ -311,7 +312,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ PasswordDialog.tsx          压缩包密码输入弹窗(Portal)
        ├─ TaskCenter.tsx              全局横幅(需点确认才消失,存库)+ 后台任务托盘(解压 / 打包 / 直链下载),任务完成后静默刷新相册(直链下载每完成一个文件也静默刷新);托盘里任务的 ✕ 先弹确认框(解压:是否取消解压并删除压缩包,已入库文件保留;直链下载:取消并保留已入库文件;打包:是否取消并清除),确认后才 `DELETE /jobs/:id`
        ├─ DirTree.tsx                 服务器目录文件树(挂载对话框用):根节点来自 `/fs/roots` 自动探测(允许范围根目录 + 系统挂载卷,带文件系统类型/剩余空间),子目录按需 `/fs/browse` 懒加载;已挂载/重叠目录标记且不可选;支持手动输入路径后沿树自动展开定位
-       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例)
+       ├─ AlbumsView.tsx              相册列表/详情页的客户端主体(含会话级相册缓存)、相册卡片/列表行、相册路径(七色荧光下划线)与滚动后的常驻相册条、常驻工具条(左:新建相册,右:卡片/列表显示切换,偏好存 localStorage `pgs-albums-view`,事件 `pgs:albumview` 同步多实例);`code=_unsorted`(未归类)同样渲染完整头部(`相册 / 未归类` 路径栏 + 标题 + 数量)与滚动后的常驻返回栏,数量取自 `GET /albums?parent=root` 的 `unsorted`
        ├─ AlbumPickerDialog.tsx       通用「选择目标相册」对话框(文件树 + 毛玻璃蒙版 + 确定/取消,Portal 到 body;只读相册与当前所在相册不可选,可选「未归类」根项):图库多选「移动」与视频截图「保存到相册」共用;另有浏览模式(`allowReadonly` / `currentCode` / `initialRoot`),供顶栏 `ScopeChip` 跳转相册使用;`expandMode="path"` 时默认全部收起、只展开已选相册的祖先链并滚动到它(点行只选中,展开/收起靠箭头或双击),供 `AlbumField` 使用;S3 受管相册带 `S3` 标记
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
@@ -336,6 +337,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择;「☁ 挂载 WebDAV」见 `WebdavMountDialog.tsx`)/BlocklistTab/KeysTab/UsersTab
+           ├─ WebdavConnections.tsx   「相册管理」里的「WebDAV 连接」卡片:列出已登记连接,切换派生图(缩略图 / 预览图)存放在本地还是 WebDAV 某个文件夹(可选「同时迁移已有」),调用 `/webdav/mounts`
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认(底部吸附条复用 `.set-savebar`)
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
@@ -417,6 +419,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `keys` | 下载密钥管理 | admin | ✗ |
 | `users` | 用户管理(只能创建/改动/禁用/删除/重置**严格低于自己称号**的账户,也只能授予严格低于自己的称号;admin 不受限,env 管理员不可动) | admin | ✗ |
 | `settings` | 站点设置(外观/启动页/图标/时区/游客开关) | admin | ✗ |
+| `imagegen` | AI 生图工作台(配置 / 任务 / 上传参考图按账户隔离;参考图只能取自该称号可见的相册) | admin | ✗ |
 | `perms` | 权限管理(**固定只属于 admin**,不可分配) | admin | ✗ |
 
 **默认矩阵与 v1.5.x 的四角色完全兼容**:原 `manager` 的权限集合(browse.private/upload/media.edit/media.delete/album.manage/original/status/notice.publish)不变,`uploader`、`viewer` 不变;新增的 `editor`、`curator` 位于 uploader 与 manager 之间。
@@ -668,7 +671,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 - `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
-- `tasks.ts`:任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
+- `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
 ## 7. 关键流程
 
@@ -855,6 +858,8 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/albums/mount` | album.mount | `{path(绝对路径), name?, parent?, recursive?=true, visibility?, scan?=true}` | **挂载服务器目录**为相册,默认立即异步扫描,子目录自动生成嵌套子相册;受 `ALLOWED_MOUNT_ROOTS` 约束。201 |
 | POST `/albums/mount-webdav` | album.mount | `{url, username?, password?, path?(远端目录,相对 url,默认根), name?, parent?, visibility?, readonly?=true, scan?=true}` | **挂载 WebDAV 目录**为相册:先 PROPFIND 校验连接/认证/目录,再登记连接(密码加密保存)并建 `storage=webdav` 相册,默认立即异步扫描。重叠/重复挂载 409;认证失败/不可达 400(`webdav_auth`/`webdav_unreachable`) |
 | POST `/webdav/browse` | album.mount | `{url, username?, password?, path?}` | **验证连接并列出子目录**(挂载对话框用):`{path, dirs[], files}`;不保存任何凭据 |
+| GET `/webdav/mounts` | album.mount | — | 已登记的 WebDAV 连接(**不含密码**):`{mounts:[{id,url,username,createdAt,derived(local\|webdav),derivedDir}]}` |
+| PATCH `/webdav/mounts/:id` | album.mount | `{derived?(local\|webdav), derivedDir?, migrate?}` | 修改该连接的派生图存放位置;`migrate=true` 且改为 webdav 时把已有本地派生图后台迁到 WebDAV,返回 `{derived, derivedDir, migrate}` |
 | GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框文件树按需懒加载子目录 |
 | GET `/fs/roots` | album.mount | — | `{roots:[{path,kind(root\|volume),label,fstype?,total?,free?}]}`:**自动探测**可挂载的起点目录(允许范围根目录 + 系统挂载卷),挂载对话框文件树的根节点 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
@@ -1079,7 +1084,9 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/share/:token/m/:id/hd` | public | `t` | 带水印 HD 预览 |
 | GET `/share/:token/m/:id/stream` | public | `t` | 视频播放(沿用播放令牌与 Range) |
 
-### 8.16 生图工作台(定义在 `server/api/imagegen.ts`,全部需要 `settings` 权限)
+### 8.16 生图工作台(定义在 `server/api/imagegen.ts`,全部需要 `imagegen` 权限,默认仅 admin,可在权限管理中授予其他称号)
+
+**多账户隔离(v1.6.19)**:接口配置(含加密 Key)存 `pgs_settings` 的 `imagegen:<用户id>`,任务带 `ownerId`,上传参考图放 `DATA_DIR/imagegen/refs/<账户目录>/`;所有读写按当前账户过滤,别人的任务 / 参考图一律 404。旧版全局配置(key=`imagegen`)与旧任务由第一位读取的管理员认领。创建任务另需 `upload` 权限(结果按上传入库);相册图片参考图每次读取都按**当前账户**重新校验可见性(收回 `browse.private` 后私有相册 / 未归类立即不可用,抽图相册、固定参考图、目标相册同理)。
 
 | 接口 | 说明 |
 |---|---|
@@ -1089,7 +1096,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | DELETE `/imagegen/profiles/:id` | 删除配置 |
 | POST `/imagegen/models/all` | 统一模型列表:返回 `{groups:[{profileId,name,models,source:manual\|remote,error?}]}`;手填了模型名的配置直接列出,没填的并行请求各自的 `/models` |
 | POST `/imagegen/models` | 拉取某配置(`profileId`,缺省=当前)的模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
-| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB) |
+| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB;每账户最多保留 120 张) |
 | GET `/imagegen/refs/:id` | 预览已上传的参考图 |
 | GET `/imagegen/tasks` | 任务列表与进度 |
 | POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote, profileId?, fallbackIds[], batch, targetCount}` |
@@ -1304,6 +1311,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改派生图输入限制 / 质量 / 手动重试放宽规则 | `MEDIA_MAX_INPUT_MP`、`MEDIA_MAX_STREAM_MP`、`MEDIA_MAX_EST_MB`、`media/limits.ts`、`media/derive.ts#makeDerived`;HD 用 `HD_MAX_INPUT_MP`/`HD_QUALITY` |
 | 改 `/status` 指标 | `server/metrics.ts`、`server/cgroup.ts`、`server/api/admin.ts#/status`;前端 `components/settings/SystemTab.tsx` |
 | 改相册备注(折叠 / 编辑 / 长度上限) | `components/AlbumNote.tsx`(挂在 `AlbumsView.tsx` 完整头部,不要放进 `.albumbar`);上限 `server/albums.ts#ALBUM_NOTE_MAX`(`createManaged` / `updateAlbum`) |
+| 改「未归类」页头 / 返回栏 | `components/AlbumsView.tsx` 里 `code === "_unsorted"` 分支(与普通相册共用 `Crumbs` / `.albumbar` / `useScrolledPast`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |

@@ -6,6 +6,7 @@ import { can, verifyStreamToken, type AuthUser } from "./auth";
 import { config } from "./config";
 import { ApiError, E } from "./http";
 import { verifyKey } from "./keys";
+import { fetchRemoteDerived } from "./storage/derived-remote";
 import { derivedPath, type Variant } from "./media/derive";
 import { resolveCompatFile, type CompatKind } from "./media/compat";
 import { invalidateVideoCache, resolveVideoPlaybackSource, videoVersionOf, type ResolvedVideoSource } from "./media/faststart";
@@ -149,6 +150,19 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
   const p = derivedPath(id, variant);
   const st = await fs.stat(p).catch(() => null);
   if (!st) {
+    // 派生图可能放在 WebDAV 上(挂载时选择):本地没有就去云端取
+    const remote = await fetchRemoteDerived(id, variant);
+    if (remote) {
+      const etag = `"${id}-${variant}-r${remote.mtimeMs.toString(36)}-${remote.buf.length}"`;
+      const h: Record<string, string> = {
+        etag, "content-type": "image/webp", "cache-control": publicCache ? "public, max-age=300" : "private, max-age=300",
+        "x-content-type-options": "nosniff", "x-robots-tag": "noindex, noimageindex", "referrer-policy": "no-referrer", "x-pgs-derived": "webdav",
+      };
+      if (inlineName) h["content-disposition"] = cd(inlineName, false);
+      if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: h });
+      h["content-length"] = String(remote.buf.length);
+      return new Response(req.method === "HEAD" ? null : new Uint8Array(remote.buf), { headers: h });
+    }
     return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), {
       headers: { "content-type": "image/svg+xml", "cache-control": "no-store", "x-pgs-state": "processing" },
     });

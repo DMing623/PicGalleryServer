@@ -174,6 +174,71 @@ try {
 
   r = await admin.put("/imagegen/config", { baseUrl: "http://127.0.0.2:9/v1" });
   s.eq(r.data?.hasKey, false, "更换服务器地址后旧 Key 被清除");
+
+  /* ---------- 多账户隔离 / 权限收回 / 上传目录清理回归 ---------- */
+  s.section("多账户隔离");
+  const sfx = Date.now().toString(36);
+  const ALL = ["viewer", "uploader", "editor", "curator", "manager", "admin"];
+  const mkUser = async (name) => {
+    const r = await admin.post("/users", { username: name, password: "password-" + name, role: "manager" });
+    s.eq(r.status, 201, `创建账户 ${name}`);
+    return admin.login(name, "password-" + name);
+  };
+  const ua = await mkUser("iga_" + sfx);
+  const ub = await mkUser("igb_" + sfx);
+  s.eq((await ua.get("/imagegen/config")).status, 403, "默认无 imagegen 权限的称号 → 403");
+  const origMatrix = (await admin.get("/permissions")).data.matrix;
+  s.eq((await admin.put("/permissions", { matrix: { imagegen: ["manager", "admin"] } })).status, 200, "管理员把生图授予 manager");
+  s.eq((await ua.get("/imagegen/config")).status, 200, "授权后账户 A 可用");
+  await ua.put("/imagegen/config", { baseUrl: mockBase, apiKey: "sk-user-a-1111" });
+  s.eq((await ub.get("/imagegen/config")).data?.hasKey, false, "账户 B 看不到账户 A 的接口配置/Key");
+  s.eq((await ub.get("/imagegen/config")).data?.baseUrl ?? "", "", "账户 B 看不到账户 A 的接口地址");
+  await ub.put("/imagegen/config", { baseUrl: mockBase, apiKey: "sk-user-b-2222" });
+
+  // 上传目录回归:新账户首次上传不能因清理而失败;并发上传都成功
+  const upl = async (c, i) => {
+    const f = new FormData();
+    f.append("file", new Blob([await png(i)]), `a${i}.png`);
+    return c.req("POST", "/imagegen/refs", { form: f });
+  };
+  const ups = await Promise.all([1, 2, 3].map((i) => upl(ua, 40 + i)));
+  s.ok(ups.every((r) => r.status === 200 && r.data?.refs?.[0]?.ref), "新账户并发上传参考图均成功(清理不会删掉刚建的上传目录)", ups.map((r) => r.status).join());
+  const aRef = ups[0].data.refs[0];
+  s.eq((await ua.get(`/imagegen/refs/${aRef.ref.slice(2)}`)).status, 200, "A 可预览自己的上传参考图");
+  s.eq((await ub.get(`/imagegen/refs/${aRef.ref.slice(2)}`)).status, 404, "B 读不到 A 的上传参考图");
+  s.ok((await ub.post("/imagegen/tasks", { prompt: "steal", model: "gpt-image-mock", fixedRefs: [aRef], targetAlbum: dst })).status >= 400, "B 不能引用 A 的上传参考图");
+
+  const ta = await ua.post("/imagegen/tasks", { prompt: "from A", model: "gpt-image-mock", fixedRefs: [aRef], targetAlbum: dst });
+  s.eq(ta.status, 200, "A 创建图生图任务");
+  const tidA = ta.data.id;
+  await waitFor(async () => (await ua.get("/imagegen/tasks")).data.tasks.find((t) => t.id === tidA && t.status !== "running"), { what: "A 的任务结束", interval: 200 });
+  s.ok(!(await ub.get("/imagegen/tasks")).data.tasks.some((t) => t.id === tidA), "B 的任务列表里没有 A 的任务");
+  s.eq((await ub.post(`/imagegen/tasks/${tidA}/cancel`)).status, 404, "B 操作 A 的任务 → 404");
+  s.eq((await ub.del(`/imagegen/tasks/${tidA}`)).status, 404, "B 删除 A 的任务 → 404");
+  s.ok(!(await admin.get("/imagegen/tasks")).data.tasks.some((t) => t.id === tidA), "管理员的列表也只含自己的任务");
+  s.eq((await ua.del(`/imagegen/tasks/${tidA}`)).status, 200, "A 删除自己的任务");
+  s.eq((await ua.get(`/imagegen/refs/${aRef.ref.slice(2)}`)).status, 404, "任务删除后其独占的上传参考图立即清除");
+  s.eq((await ua.get(`/imagegen/refs/${ups[1].data.refs[0].ref.slice(2)}`)).status, 200, "未被引用的其它上传图暂时保留(定时清理)");
+
+  s.section("权限收回:参考图目录随之不可见");
+  const pubDst = (await admin.post("/albums", { name: "ig-pubdst-" + sfx, visibility: "public" })).data.code;
+  const priv = (await admin.post("/albums", { name: "ig-private-" + sfx, visibility: "private" })).data.code;
+  await admin.upload({ album: priv }, [{ name: "secret.png", data: await png(77) }]);
+  const privItem = (await mediaOf(priv))[0];
+  s.ok(privItem, "私有相册里有一张图");
+  let r2 = await ua.post("/imagegen/tasks", { prompt: "pool", model: "gpt-image-mock", poolAlbum: priv, targetAlbum: pubDst });
+  s.eq(r2.status, 200, "有「浏览私有相册」时可抽取私有相册");
+  await waitFor(async () => (await ua.get("/imagegen/tasks")).data.tasks.find((t) => t.id === r2.data.id && t.status !== "running"), { what: "任务结束", interval: 200 });
+  s.eq((await admin.put("/permissions", { matrix: { imagegen: ["manager", "admin"], "browse.private": ALL.filter((x) => x !== "manager") } })).status, 200, "管理员收回 manager 的「浏览私有相册」");
+  r2 = await ua.post("/imagegen/tasks", { prompt: "pool", model: "gpt-image-mock", poolAlbum: priv, targetAlbum: pubDst });
+  s.ok(r2.status >= 400 && !/imagegen|保存|目标/.test(r2.buf.toString()), "收回后:私有相册不能再作抽图目录", r2.buf.toString().slice(0, 120));
+  r2 = await ua.post("/imagegen/tasks", { prompt: "pool", model: "gpt-image-mock", poolAlbum: "_unsorted", targetAlbum: pubDst });
+  s.ok(r2.status === 403 && /未归类/.test(r2.buf.toString()), "收回后:未归类不能作抽图目录");
+  r2 = await ua.post("/imagegen/tasks", { prompt: "fixed", model: "gpt-image-mock", fixedRefs: [{ ref: `m:${privItem.id}`, name: "x" }], targetAlbum: pubDst });
+  s.ok(r2.status >= 400 && /参考图|相册/.test(r2.buf.toString()) && !/imagegen/.test(r2.buf.toString()), "收回后:私有相册里的图不能作固定参考图", r2.buf.toString().slice(0, 120));
+  const tree = (await ua.get("/albums")).data;
+  s.ok(!JSON.stringify(tree).includes(priv), "收回后相册树里也看不到私有相册(参考图目录同步不可见)");
+  await admin.put("/permissions", { matrix: { "browse.private": origMatrix["browse.private"], imagegen: origMatrix.imagegen } });
 } catch (e) {
   s.ok(false, "测试异常", e.stack);
 } finally {

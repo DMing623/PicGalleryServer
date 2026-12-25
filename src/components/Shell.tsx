@@ -149,7 +149,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     settings: false,
   });
 
-  const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share"].some((p) => can(p));
+  const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share", "imagegen"].some((p) => can(p));
 
   useEffect(() => {
     setMounted((prev) => {

@@ -19,6 +19,8 @@ export interface AlbumDto {
   rootPath: string | null;
   /** 挂载目录下的子文件夹相册(删除时整个文件夹进入删除黑名单) */
   mountSub?: boolean;
+  /** WebDAV 相册下的子文件夹相册(删除时可选同时删云端,不勾选则整个文件夹拉黑) */
+  davSub?: boolean;
   visibility: "public" | "private";
   effectivePublic: boolean;
   readonly?: boolean;
@@ -545,6 +547,24 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
                     ? `删除挂载文件夹相册「${album.name}」?该文件夹会作为一条记录加入「设置 → 删除黑名单」,之后扫描不再收录它(含其中所有文件和子文件夹);服务器上的原文件不会被删除,在黑名单里解除即可恢复到原来的层级。`
                     : `移除挂载相册「${album.name}」?只会删除登记信息,服务器上的原文件不会被删除。`, confirmText: album.mountSub ? "删除" : "移除", danger: true }))) return;
                 void run(() => api(`/albums/${album.code}`, { method: "DELETE" }), onDeleted ?? onChanged);
+              } else if (album.storage === "webdav") {
+                if (!album.davSub) {
+                  if (!(await dlg.confirm({ title: "移除 WebDAV 挂载", message: `移除 WebDAV 挂载「${album.name}」?只会删除本项目里的索引与登记信息(含其下子相册),云端 WebDAV 上的文件不会被删除。`, confirmText: "移除", danger: true }))) return;
+                  void run(() => api(`/albums/${album.code}`, { method: "DELETE" }), onDeleted ?? onChanged);
+                  return;
+                }
+                const canCloud = can("media.purge") && !album.readonly;
+                const pick = await dlg.confirmCheck({
+                  title: `删除相册「${album.name}」`,
+                  message: `这是 WebDAV 上的文件夹(含 ${album.counts.mediaTotal} 个文件及其子文件夹)。`,
+                  checkLabel: canCloud ? "同时删除云端 WebDAV 上的该文件夹(含全部文件,不可恢复)" : album.readonly ? "同时删除云端文件夹(该相册为只读,需先改为可写)" : "同时删除云端文件夹(需要管理员权限)",
+                  checkHint: "不勾选 = 拉黑:整个文件夹加入「删除黑名单」,本项目不再显示、扫描也不再收录,云端文件保持原样;之后可在 设置 → 删除黑名单 解除并恢复到原来的层级。",
+                  confirmText: "删除",
+                  danger: true,
+                });
+                if (!pick) return;
+                if (pick.checked && !canCloud) void dlg.alert("无法删除云端文件夹(只读或权限不足);已按「拉黑」处理。");
+                void run(() => api(`/albums/${album.code}${pick.checked && canCloud ? "?purge=1" : ""}`, { method: "DELETE" }), onDeleted ?? onChanged);
               } else {
                 const pick = await dlg.choose({
                   title: `删除相册「${album.name}」`,

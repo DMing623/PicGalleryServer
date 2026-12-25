@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { settings } from "@/db/schema";
 import type { ImageGenConfigDto } from "@/lib/imagegen";
 import { openSecret, sealSecret } from "../archive/jobs";
+import type { AuthUser } from "../auth";
 import { E } from "../http";
 
 /** 生图接口配置,存 pgs_settings 的 key="imagegen";API Key 以 AES-GCM 加密保存,任何接口都不回传明文。 */
@@ -45,7 +46,9 @@ export interface ProfileFull {
   models: string[];
 }
 
-const KEY = "imagegen";
+/** 旧版全局配置的 key;v1.6.19 起每个账户使用 `imagegen:<用户 id>`,旧配置由第一位读取它的管理员认领 */
+const LEGACY_KEY = "imagegen";
+const keyOf = (u: AuthUser) => `${LEGACY_KEY}:${u.id}`;
 const MAX_PROFILES = 20;
 
 /** 只接受 http/https;没有路径时补 /v1;容忍用户把完整接口地址粘进来 */
@@ -65,8 +68,20 @@ export function normalizeBaseUrl(raw: string): string {
   return `${u.origin}${p}`;
 }
 
-async function stored(): Promise<Stored> {
-  const [row] = await db.select().from(settings).where(eq(settings.key, KEY)).limit(1);
+async function stored(user: AuthUser): Promise<Stored> {
+  let [row] = await db.select().from(settings).where(eq(settings.key, keyOf(user))).limit(1);
+  if (!row && user.role === "admin") {
+    // 旧版全局配置:第一位管理员读取时认领(复制到自己名下并在旧行上打标记),其他账户永远看不到
+    const [old] = await db.select().from(settings).where(eq(settings.key, LEGACY_KEY)).limit(1);
+    const ov = old?.value as (Stored & { claimedBy?: string }) | undefined;
+    if (old && ov && (!ov.claimedBy || ov.claimedBy === user.id)) {
+      const { claimedBy: _c, ...copy } = ov;
+      void _c;
+      await db.insert(settings).values({ key: keyOf(user), value: copy, updatedAt: new Date() }).onConflictDoNothing();
+      await db.update(settings).set({ value: { ...ov, claimedBy: user.id } }).where(eq(settings.key, LEGACY_KEY));
+      [row] = await db.select().from(settings).where(eq(settings.key, keyOf(user))).limit(1);
+    }
+  }
   const s = { ...((row?.value as Stored | undefined) ?? {}) };
   if (!s.profiles) {
     s.profiles = s.baseUrl ? [{ id: "default", name: "默认", baseUrl: s.baseUrl, apiKey: s.apiKey, models: [] }] : [];
@@ -77,35 +92,35 @@ async function stored(): Promise<Stored> {
   return s;
 }
 
-async function persist(next: Stored): Promise<void> {
+async function persist(user: AuthUser, next: Stored): Promise<void> {
   await db
     .insert(settings)
-    .values({ key: KEY, value: next, updatedAt: new Date() })
+    .values({ key: keyOf(user), value: next, updatedAt: new Date() })
     .onConflictDoUpdate({ target: settings.key, set: { value: next, updatedAt: new Date() } });
 }
 
 const full = (p: StoredProfile): ProfileFull => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: openSecret(p.apiKey) ?? "", models: p.models ?? [] });
 
-export async function listProfiles(): Promise<{ profiles: ProfileFull[]; activeId: string; model: string; timeoutSec: number }> {
-  const s = await stored();
+export async function listProfiles(user: AuthUser): Promise<{ profiles: ProfileFull[]; activeId: string; model: string; timeoutSec: number }> {
+  const s = await stored(user);
   const profiles = (s.profiles ?? []).map(full);
   const activeId = profiles.find((p) => p.id === s.activeId)?.id ?? profiles[0]?.id ?? "";
   return { profiles, activeId, model: s.model ?? "", timeoutSec: s.timeoutSec ?? 600 };
 }
 
 /** 取某个配置(缺省 = 当前选中的配置)的请求参数;配置不存在时 baseUrl 为空串 */
-export async function getConfig(profileId?: string): Promise<ImageGenConfig> {
-  const l = await listProfiles();
+export async function getConfig(user: AuthUser, profileId?: string): Promise<ImageGenConfig> {
+  const l = await listProfiles(user);
   const p = l.profiles.find((x) => x.id === (profileId || l.activeId));
   return { baseUrl: p?.baseUrl ?? "", apiKey: p?.apiKey ?? "", model: l.model, timeoutSec: l.timeoutSec };
 }
 
-export async function getProfile(id: string): Promise<ProfileFull | null> {
-  return (await listProfiles()).profiles.find((p) => p.id === id) ?? null;
+export async function getProfile(user: AuthUser, id: string): Promise<ProfileFull | null> {
+  return (await listProfiles(user)).profiles.find((p) => p.id === id) ?? null;
 }
 
-export async function publicConfig(): Promise<ImageGenConfigDto> {
-  const l = await listProfiles();
+export async function publicConfig(user: AuthUser): Promise<ImageGenConfigDto> {
+  const l = await listProfiles(user);
   const act = l.profiles.find((p) => p.id === l.activeId);
   const hint = (k: string) => (k ? `••••${k.slice(-4)}` : "");
   return {
@@ -131,8 +146,8 @@ function checkKey(raw: string): string {
 }
 
 /** 新增或更新一个配置(body.id 存在且已有 → 更新,否则新增) */
-export async function saveProfile(body: Record<string, unknown>): Promise<ImageGenConfigDto> {
-  const next = await stored();
+export async function saveProfile(user: AuthUser, body: Record<string, unknown>): Promise<ImageGenConfigDto> {
+  const next = await stored(user);
   const list = (next.profiles ??= []);
   const id = typeof body.id === "string" ? body.id : "";
   let p = list.find((x) => x.id === id);
@@ -154,33 +169,33 @@ export async function saveProfile(body: Record<string, unknown>): Promise<ImageG
   if (typeof body.name === "string") p.name = body.name.trim().slice(0, 40);
   if (!p.name) p.name = `配置${list.length}`;
   if (!next.activeId || !list.some((x) => x.id === next.activeId) || body.activate === true) next.activeId = p.id;
-  await persist(next);
-  return publicConfig();
+  await persist(user, next);
+  return publicConfig(user);
 }
 
-export async function deleteProfile(id: string): Promise<ImageGenConfigDto> {
-  const next = await stored();
+export async function deleteProfile(user: AuthUser, id: string): Promise<ImageGenConfigDto> {
+  const next = await stored(user);
   const list = next.profiles ?? [];
   const at = list.findIndex((x) => x.id === id);
   if (at < 0) throw E.notFound("配置不存在");
   list.splice(at, 1);
   if (next.activeId === id) next.activeId = list[0]?.id;
-  await persist(next);
-  return publicConfig();
+  await persist(user, next);
+  return publicConfig(user);
 }
 
 /** 兼容旧接口:baseUrl / apiKey / clearKey 作用于当前配置(没有则新建「默认」),model / timeoutSec / activeId 为全局项 */
-export async function saveConfig(patch: Record<string, unknown>): Promise<ImageGenConfigDto> {
+export async function saveConfig(user: AuthUser, patch: Record<string, unknown>): Promise<ImageGenConfigDto> {
   const hasConn = typeof patch.baseUrl === "string" || (typeof patch.apiKey === "string" && patch.apiKey.trim()) || patch.clearKey === true;
   if (hasConn) {
-    const cur = await stored();
+    const cur = await stored(user);
     const active = (cur.profiles ?? []).find((p) => p.id === cur.activeId) ?? cur.profiles?.[0];
-    await saveProfile({ id: active?.id, name: active ? undefined : "默认", baseUrl: typeof patch.baseUrl === "string" ? patch.baseUrl : active?.baseUrl, apiKey: patch.apiKey, clearKey: patch.clearKey });
+    await saveProfile(user, { id: active?.id, name: active ? undefined : "默认", baseUrl: typeof patch.baseUrl === "string" ? patch.baseUrl : active?.baseUrl, apiKey: patch.apiKey, clearKey: patch.clearKey });
   }
-  const next = await stored();
+  const next = await stored(user);
   if (typeof patch.activeId === "string" && (next.profiles ?? []).some((p) => p.id === patch.activeId)) next.activeId = patch.activeId;
   if (typeof patch.model === "string") next.model = patch.model.trim().slice(0, 200);
   if (patch.timeoutSec !== undefined) next.timeoutSec = Math.min(1800, Math.max(30, Math.floor(Number(patch.timeoutSec)) || 600));
-  await persist(next);
-  return publicConfig();
+  await persist(user, next);
+  return publicConfig(user);
 }

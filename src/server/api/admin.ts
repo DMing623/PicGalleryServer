@@ -10,7 +10,8 @@ import { eq, sql } from "drizzle-orm";
 import { db, dbKind, pingDb, rawQuery } from "@/db";
 import { users } from "@/db/schema";
 import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
-import { config } from "../config";
+import { config, dirs } from "../config";
+import { getMount, listMounts, quotaOf } from "../storage/webdav";
 import { E, json, readJson, str, intParam } from "../http";
 import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
@@ -194,6 +195,61 @@ route("GET", "/health/ready", "public", async () => {
   return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks } }, { status: ok ? 200 : 503 });
 });
 
+/** 存储用量拆分:本地(DATA_DIR + 挂载目录)与 WebDAV(按连接:文件数 / 体积 / 服务器配额)分别统计 */
+let quotaCache: { at: number; map: Map<string, { used: number | null; available: number | null } | null> } | null = null;
+
+const dirSizeCache = new Map<string, { at: number; n: number }>();
+
+async function storageSplit(disk: Awaited<ReturnType<typeof fs.statfs>> | null) {
+  const rows = (
+    await rawQuery(sql`SELECT storage, CAST(count(*) AS INTEGER) AS files, CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes,
+      CAST(count(*) FILTER (WHERE kind='video') AS INTEGER) AS videos FROM pgs_media WHERE missing_at IS NULL GROUP BY storage`)
+  ).rows as Array<{ storage: string; files: number; bytes: number; videos: number }>;
+  const by = (k: string) => rows.find((r) => r.storage === k) ?? { storage: k, files: 0, bytes: 0, videos: 0 };
+  const dirBytes = async (d: string) => {
+    const hit = dirSizeCache.get(d);
+    if (hit && Date.now() - hit.at < 300_000) return hit.n; // 目录遍历较贵:缓存 5 分钟
+    let n = 0;
+    const walk = async (p: string, depth: number): Promise<void> => {
+      for (const e of await fs.readdir(p, { withFileTypes: true }).catch(() => [])) {
+        const f = `${p}/${e.name}`;
+        if (e.isDirectory()) {
+          if (depth < 6) await walk(f, depth + 1);
+        } else n += (await fs.stat(f).catch(() => null))?.size ?? 0;
+      }
+    };
+    await walk(d, 0);
+    dirSizeCache.set(d, { at: Date.now(), n });
+    return n;
+  };
+  const local = by("local");
+  const ext = by("ext");
+  const mounts = await listMounts();
+  if (!quotaCache || Date.now() - quotaCache.at > 60_000) {
+    const map = new Map<string, { used: number | null; available: number | null } | null>();
+    await Promise.all(mounts.map(async (m) => {
+      const c = await getMount(m.id);
+      map.set(m.id, c ? await quotaOf(c) : null);
+    }));
+    quotaCache = { at: Date.now(), map };
+  }
+  const dav = await Promise.all(
+    mounts.map(async (m) => {
+      const r = (await rawQuery(sql`SELECT CAST(count(*) AS INTEGER) AS files, CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes
+        FROM pgs_media WHERE storage='webdav' AND missing_at IS NULL AND storage_key LIKE ${`${m.id}/%`}`)).rows[0] as { files: number; bytes: number };
+      return { id: m.id, url: m.url, username: m.username, files: r.files, bytes: r.bytes, derived: m.derived, derivedDir: m.derivedDir, quota: quotaCache?.map.get(m.id) ?? null };
+    }),
+  );
+  return {
+    local: {
+      disk: disk ? { freeBytes: Number(disk.bavail) * Number(disk.bsize), totalBytes: Number(disk.blocks) * Number(disk.bsize) } : null,
+      managedFiles: local.files, managedBytes: local.bytes, mountedFiles: ext.files, mountedBytes: ext.bytes,
+      derivedBytes: await dirBytes(dirs.derived), cacheBytes: await dirBytes(`${config.dataDir}/cache`),
+    },
+    webdav: { files: by("webdav").files, bytes: by("webdav").bytes, mounts: dav },
+  };
+}
+
 let statusCache: { at: number; value: Record<string, unknown> } | null = null;
 
 route("GET", "/status", "status", async () => {
@@ -212,7 +268,9 @@ route("GET", "/status", "status", async () => {
     FROM pgs_media WHERE missing_at IS NULL`);
   const disk = await fs.statfs(config.dataDir).catch(() => null);
   const rt = runtimeSnapshot();
+  const storage = await storageSplit(disk);
   const value = {
+    storage,
     app: config.appName,
     version: config.version,
     uptimeSec: Math.round(process.uptime()),

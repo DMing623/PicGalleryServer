@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { offloadDerived } from "../storage/derived-remote";
 import { execFile } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
@@ -301,6 +302,8 @@ export async function processMedia(id: string): Promise<void> {
       .set({ ...patch, meta, status: "ready", error: null, attempts: 0, processingStartedMs: null, searchText: buildSearchText(row.filename, meta) })
       .where(eq(media.id, id));
     clearForce(id); // 成功:这次手动重试的放宽标记用完即弃
+    // WebDAV 媒体:连接配置了「派生文件放 WebDAV」时,上传缩略图/预览图并删除本地副本(失败保留本地)
+    if (row.storage === "webdav") await offloadDerived(id, row.storage, row.storageKey, (v) => derivedPath(id, v)).catch(() => undefined);
   } catch (e) {
     const msg = String((e as Error)?.message ?? e);
     // 触发输入像素上限(例如探测阶段读不到尺寸的格式):属于「超限」而非「损坏」,

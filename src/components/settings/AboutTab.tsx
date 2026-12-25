@@ -96,6 +96,7 @@ export default function AboutTab() {
             </SetRow>
             <SaveBar
               label="保存水印内容"
+              inline
               busy={busy}
               msg={msg}
               err={err}

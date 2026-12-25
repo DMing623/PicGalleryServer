@@ -400,6 +400,23 @@ export async function versionOf(row: Row): Promise<string | null> {
   return createHash("sha1").update(`${row.hash ?? ""}|${row.size}|${info.size}|${Math.round(info.mtimeMs)}${tag}`).digest("hex").slice(0, 12);
 }
 
+/**
+ * 生图参考图专用:返回「无水印的高清预览基图」(最长边 ≤ 2048 档位,WebP),绝不返回原文件字节。
+ * 复用 HD 基图缓存(与查看器同一份),未命中时走 convert 并写缓存。调用方负责先校验可见性(loadVisibleImage)。
+ */
+export async function hdBaseForRef(row: Row): Promise<Buffer | null> {
+  const ver = await versionOf(row);
+  if (!ver) return null;
+  const widths = hdWidths();
+  const width = widths.filter((w) => w >= 1920)[0] ?? widths[widths.length - 1];
+  const hit = await getCached(row.id, ver, width);
+  if (hit && parseWebpBuffer(hit).valid) return hit;
+  const gen0 = genOf(row.id);
+  const r = await gate(() => convert(row, width));
+  await putCached(row.id, ver, width, r.buf, gen0).catch(() => undefined);
+  return r.buf;
+}
+
 /* ---------- 对外入口 ---------- */
 
 export async function requestHdToken(req: Request, id: string, user: AuthUser | null, ip: string, widthRaw: string | null, bypassVisibility = false) {

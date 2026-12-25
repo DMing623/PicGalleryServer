@@ -510,6 +510,13 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .set-savebar { position: sticky; z-index: 20; bottom: calc(env(safe-area-inset-bottom, 0px) + 14px + 40px + 12px); display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 16px;
   background: color-mix(in srgb, var(--surface) 94%, transparent); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent); box-shadow: 0 10px 26px -14px color-mix(in srgb, var(--fg) 55%, transparent); }
 
+/* 内联保存栏:不吸底浮动(短内容卡片里吸底会在手机上盖住输入框);窄屏允许换行 */
+.set-savebar-inline { position: static; margin-top: 12px; flex-wrap: wrap; box-shadow: none; }
+.set-savebar-inline > span:first-child { flex: 1 1 100%; white-space: normal; }
+@media (min-width: 640px) { .set-savebar-inline > span:first-child { flex: 1 1 0; } }
+.set-savebar-inline > span:last-child { margin-left: auto; }
+@media (max-width: 639px) { .set-savebar { flex-wrap: wrap; } }
+
 /* 作用域美化:其余标签页沿用 <section class="panel"> 分区,统一圆角 / 标题 / 表单控件的观感 */
 .set-main section.panel { border-radius: 18px; padding: 18px 20px; }
 .set-main section.panel > h2:first-child, .set-main section.panel > h3:first-child { font-size: .98rem; font-weight: 650; line-height: 1.4; }

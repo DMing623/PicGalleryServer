@@ -26,6 +26,13 @@ interface Status {
   };
   eventLoop?: { p99Ms: number; maxMs: number; windowSec: number } | null;
   disk: { freeBytes: number; totalBytes: number } | null;
+  storage?: {
+    local: { disk: { freeBytes: number; totalBytes: number } | null; managedFiles: number; managedBytes: number; mountedFiles: number; mountedBytes: number; derivedBytes: number; cacheBytes: number };
+    webdav: {
+      files: number; bytes: number;
+      mounts: Array<{ id: string; url: string; username: string; files: number; bytes: number; derived: "local" | "webdav"; derivedDir: string; quota: { used: number | null; available: number | null } | null }>;
+    };
+  };
   config: Record<string, string | number>;
   hd?: { files: number; bytes: number; maxBytes: number; ttlDays: number; hits: number; misses: number; evicted: number; expired: number; invalidated: number; conversions: number; coalesced: number };
 }
@@ -250,7 +257,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
         <Stat label="处理队列" value={`${s.queue.running} 运行 · ${s.queue.waiting} 等待`} />
         <Stat label="待处理 / 失败" value={`${c.pending} / ${c.failed}`} />
         <Stat label="未归类" value={c.unsorted} />
-        <Stat label="磁盘剩余" value={s.disk ? `${bytes(s.disk.freeBytes)} / ${bytes(s.disk.totalBytes)}` : "N/A"} />
+        <Stat label="本地磁盘剩余" value={s.disk ? `${bytes(s.disk.freeBytes)} / ${bytes(s.disk.totalBytes)}` : "N/A"} />
         {corrupt && (
           <CorruptCard
             data={corrupt}
@@ -261,6 +268,43 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           />
         )}
       </div>
+      {s.storage && (
+        <section className="panel rounded-2xl p-5 text-sm">
+          <h3 className="mb-3 font-semibold">存储</h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
+              <div className="mb-1 font-medium">💾 本地存储</div>
+              <ul className="space-y-1 text-xs">
+                <li>磁盘剩余:{s.storage.local.disk ? `${bytes(s.storage.local.disk.freeBytes)} / ${bytes(s.storage.local.disk.totalBytes)}` : "N/A"}</li>
+                <li>受管相册原文件:{s.storage.local.managedFiles} 个 · {bytes(s.storage.local.managedBytes)}</li>
+                <li>挂载目录(只索引不占用):{s.storage.local.mountedFiles} 个 · {bytes(s.storage.local.mountedBytes)}</li>
+                <li>缩略图 / 预览图(本机):{bytes(s.storage.local.derivedBytes)}</li>
+                <li>缓存(高清预览 / 视频转码等):{bytes(s.storage.local.cacheBytes)}</li>
+              </ul>
+            </div>
+            <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
+              <div className="mb-1 font-medium">☁ WebDAV 容量</div>
+              {s.storage.webdav.mounts.length === 0 ? (
+                <p className="muted text-xs">还没有挂载 WebDAV。</p>
+              ) : (
+                <ul className="space-y-2 text-xs">
+                  {s.storage.webdav.mounts.map((m) => (
+                    <li key={m.id} className="break-all">
+                      <div className="font-medium">{m.url}{m.username ? ` · ${m.username}` : ""}</div>
+                      <div>已索引:{m.files} 个 · {bytes(m.bytes)}</div>
+                      <div>
+                        服务器容量:
+                        {m.quota ? `已用 ${m.quota.used != null ? bytes(m.quota.used) : "N/A"} / 可用 ${m.quota.available != null ? bytes(m.quota.available) : "N/A"}` : "服务器未提供配额信息"}
+                      </div>
+                      <div>缩略图 / 预览图:{m.derived === "webdav" ? `存放在 WebDAV「${m.derivedDir}」` : "存放在本机"}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
       <section className="panel rounded-2xl p-5 text-sm">
         <h3 className="mb-2 font-semibold">运行环境</h3>
         <ul className="grid gap-1 sm:grid-cols-2">

@@ -67,12 +67,12 @@ export async function blockedFolderRoots(): Promise<string[]> {
 }
 
 /** 找出黑名单中位于 dir 之内(不含 dir 本身)的全部条目 id(文件与更深层文件夹),供「文件夹优先级更高」时清理 */
-export async function nestedBlockIds(dir: string): Promise<string[]> {
+export async function nestedBlockIds(dir: string, storage: "ext" | "webdav" = "ext"): Promise<string[]> {
   const rows = await db
     .select({ id: blocklist.id, k: blocklist.storageKey })
     .from(blocklist)
-    .where(eq(blocklist.storage, "ext"));
-  return rows.filter((r) => r.k !== dir && isInside(r.k, dir)).map((r) => r.id);
+    .where(eq(blocklist.storage, storage));
+  return rows.filter((r) => r.k !== dir && (storage === "webdav" ? r.k.startsWith(`${dir}/`) : isInside(r.k, dir))).map((r) => r.id);
 }
 
 /** 扫描时用于快速跳过的 ext 路径集合(5 秒内存缓存) */
@@ -213,7 +213,50 @@ export async function unblock(id: string) {
  * 解除文件夹黑名单:把相册恢复到原来的层级,并重新扫描该文件夹(其中所有内容、含曾单独被排除的文件都恢复)。
  * 原相册代码尽量沿用(外链/书签不失效);原父相册已不存在时回落到物理上级目录对应的挂载相册。
  */
+async function unblockDavFolder(b: BlockRow) {
+  const { splitKey, davRootPath, getMount, statRemote } = await import("./storage/webdav");
+  const { mountId, rel } = splitKey(b.storageKey);
+  const m = await getMount(mountId);
+  if (!m) throw E.badRequest("该文件夹所属的 WebDAV 连接已不存在,无法恢复(请重新挂载其上级目录,或直接删除该记录)", "mount_missing");
+  const st = await statRemote(m, rel);
+  if (!st?.isDir) throw E.badRequest("云端文件夹已不存在,无法恢复(可直接彻底删除该记录)", "source_missing");
+  const info = folderInfoOf(b);
+  const rootPath = davRootPath(mountId, rel);
+  const all = await db.select({ id: albums.id, code: albums.code, rootPath: albums.rootPath, visibility: albums.visibility, readonly: albums.readonly }).from(albums);
+  const existing = all.find((a) => a.rootPath === rootPath);
+  const parentRel = rel.split("/").slice(0, -1).join("/");
+  const parent =
+    (info?.parentId ? all.find((a) => a.id === info.parentId) : undefined) ??
+    all.find((a) => a.rootPath === davRootPath(mountId, parentRel)) ??
+    null;
+  if (!existing && !parent) throw E.badRequest("该文件夹的上级 WebDAV 相册已不在登记中,无法恢复(请先重新挂载其上级目录,或直接删除该记录)", "mount_missing");
+  const nested = await nestedBlockIds(b.storageKey, "webdav");
+  let albumId = existing?.id ?? null;
+  let albumCode = existing?.code ?? null;
+  await db.transaction(async (tx) => {
+    await tx.delete(blocklist).where(eq(blocklist.id, b.id));
+    if (nested.length) await tx.delete(blocklist).where(inArray(blocklist.id, nested));
+    if (existing) return;
+    let code = info?.code && /^alb_[A-Za-z0-9]+$/.test(info.code) ? info.code : `alb_${randomId(8)}`;
+    if (all.some((a) => a.code === code)) code = `alb_${randomId(8)}`;
+    albumId = randomId(14);
+    albumCode = code;
+    await tx.insert(albums).values({
+      id: albumId, code, name: info?.name || rel.split("/").pop() || rel, description: info?.description ?? "",
+      parentId: parent?.id ?? null, kind: "managed", storage: "webdav", rootPath,
+      visibility: info?.visibility ?? (parent?.visibility as "public" | "private" | undefined) ?? "private",
+      readonly: info?.readonly ?? parent?.readonly ?? true, sortOrder: info?.sortOrder ?? 0,
+    });
+  });
+  invalidateBlocklist();
+  const alb = await import("./albums");
+  alb.invalidateAlbums();
+  if (albumCode) void alb.scanAlbum(albumCode, true).catch((e) => console.warn("[blocklist] 恢复 WebDAV 文件夹后扫描未执行,将由定时扫描补齐:", (e as Error)?.message ?? e));
+  return { id: albumId, albumId, albumCode, folder: true };
+}
+
 async function unblockFolder(b: BlockRow) {
+  if (b.storage === "webdav") return unblockDavFolder(b);
   const dir = b.storageKey;
   const st = await fs.stat(dir).catch(() => null);
   if (!st?.isDirectory()) throw E.badRequest("文件夹已不存在,无法恢复(可直接彻底删除该记录)", "source_missing");
@@ -291,8 +334,29 @@ export async function purgeBlocked(id: string) {
     // 文件夹条目:绝不允许删除挂载根目录本身
     if (b.kind === FOLDER_KIND && best.root === b.storageKey) throw E.forbidden("不能物理删除挂载根目录");
   }
+  if (b.storage === "webdav") {
+    // 云端文件:找覆盖它的 WebDAV 相册,只读 / 找不到登记都拒绝物理删除
+    const { splitKey } = await import("./storage/webdav");
+    const { mountId, rel } = splitKey(b.storageKey);
+    const dav = await db.select({ rootPath: albums.rootPath, readonly: albums.readonly }).from(albums).where(eq(albums.storage, "webdav"));
+    let best: { len: number; readonly: boolean } | null = null;
+    for (const a of dav) {
+      const m = a.rootPath ? /^dav:\/\/([^/]+)\/?(.*)$/.exec(a.rootPath) : null;
+      if (!m || m[1] !== mountId) continue;
+      const root = m[2];
+      if ((rel === root || !root || rel.startsWith(`${root}/`)) && (!best || root.length > best.len)) best = { len: root.length, readonly: !!a.readonly };
+    }
+    if (!best) throw E.forbidden("该文件所在的 WebDAV 相册已不在登记中,无法确认是否可写,不能物理删除");
+    if (best.readonly) throw E.forbidden("该文件位于只读 WebDAV 相册,不能删除云端文件;请先把相册改为可写");
+  }
   try {
-    if (b.kind === FOLDER_KIND) {
+    if (b.kind === FOLDER_KIND && b.storage === "webdav") {
+      const { splitKey, removeDavDir } = await import("./storage/webdav");
+      const { mountId, rel } = splitKey(b.storageKey);
+      await removeDavDir(mountId, rel);
+      const nested = await nestedBlockIds(b.storageKey, "webdav");
+      if (nested.length) await db.delete(blocklist).where(inArray(blocklist.id, nested));
+    } else if (b.kind === FOLDER_KIND) {
       if (b.storage !== "ext" || !path.isAbsolute(b.storageKey) || b.storageKey === path.parse(b.storageKey).root) throw new Error("非法的文件夹路径");
       await fs.rm(b.storageKey, { recursive: true, force: true });
       // 文件夹内部残留的黑名单条目一并清理

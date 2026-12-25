@@ -439,12 +439,14 @@ export default function Viewer({
       });
       if (!okDel) return;
     } else {
+      const dav = d.storage === "webdav";
       const pick = await dlg.confirmCheck({
         title: "删除文件",
         message: `即将删除「${d.filename}」。`,
-        checkLabel: canPurge ? "同时删除服务器上的原文件(彻底删除,不可恢复)" : "同时删除服务器上的原文件(需要管理员权限)",
-        checkHint:
-          "不勾选时:仅把该文件从本项目排除(加入删除黑名单),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中解除并恢复。",
+        checkLabel: dav ? (canPurge ? "同时删除云端 WebDAV 上的原文件(不可恢复)" : "同时删除云端原文件(需要管理员权限,且相册需可写)") : canPurge ? "同时删除服务器上的原文件(彻底删除,不可恢复)" : "同时删除服务器上的原文件(需要管理员权限)",
+        checkHint: dav
+          ? "不勾选 = 拉黑:该文件仅从本项目排除(加入删除黑名单,扫描不再收录),云端原文件保持不变;之后可在 设置 → 删除黑名单 解除。"
+          : "不勾选时:仅把该文件从本项目排除(加入删除黑名单),服务器上的源文件保持原样;之后可在 设置 → 删除黑名单 中解除并恢复。",
         confirmText: "删除",
         danger: true,
       });

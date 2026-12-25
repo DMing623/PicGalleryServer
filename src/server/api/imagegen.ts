@@ -8,21 +8,21 @@ import { cancelTask, createTask, deleteTask, listTasks, retryTask, storeUpload, 
 import { parseUpload } from "../media/upload";
 import { route } from "../router";
 
-/** 生图工作台接口。全部需要 settings 权限(默认仅管理员):会用服务端保存的 API Key 访问外部接口。 */
+/** 生图工作台接口。全部需要 imagegen 权限(默认仅管理员):按账户隔离配置 / 任务 / 上传参考图,会用该账户自己保存的 API Key 访问外部接口。 */
 
-route("GET", "/imagegen/config", "settings", async () => publicConfig());
+route("GET", "/imagegen/config", "imagegen", async (ctx) => publicConfig(ctx.user!));
 
-route("PUT", "/imagegen/config", "settings", async (ctx) => saveConfig(await readJson(ctx.req)));
+route("PUT", "/imagegen/config", "imagegen", async (ctx) => saveConfig(ctx.user!, await readJson(ctx.req)));
 
 /** 新增 / 更新一个接口配置:{id?, name, baseUrl, apiKey?, clearKey?, models?, activate?} */
-route("POST", "/imagegen/profiles", "settings", async (ctx) => saveProfile(await readJson(ctx.req)));
+route("POST", "/imagegen/profiles", "imagegen", async (ctx) => saveProfile(ctx.user!, await readJson(ctx.req)));
 
-route("DELETE", "/imagegen/profiles/:id", "settings", async (ctx) => deleteProfile(ctx.params.id));
+route("DELETE", "/imagegen/profiles/:id", "imagegen", async (ctx) => deleteProfile(ctx.user!, ctx.params.id));
 
 /** 获取模型列表;body 可带 profileId(缺省=当前配置)与尚未保存的 {baseUrl, apiKey} 用于测试连通性 */
-route("POST", "/imagegen/models", "settings", async (ctx) => {
+route("POST", "/imagegen/models", "imagegen", async (ctx) => {
   const b = await readJson(ctx.req);
-  const cfg = await getConfig(typeof b.profileId === "string" ? b.profileId : undefined);
+  const cfg = await getConfig(ctx.user!, typeof b.profileId === "string" ? b.profileId : undefined);
   if (typeof b.baseUrl === "string" && b.baseUrl.trim()) {
     const url = normalizeBaseUrl(b.baseUrl);
     // 已保存的 Key 只发给已保存的那台服务器
@@ -43,8 +43,8 @@ route("POST", "/imagegen/models", "settings", async (ctx) => {
  * 统一模型列表:每个配置一组。配置里手动填了模型名的直接列出;没填的并行向各自接口请求 /models
  * (单个配置失败只在该组报 error,不影响其他组)。
  */
-route("POST", "/imagegen/models/all", "settings", async () => {
-  const l = await listProfiles();
+route("POST", "/imagegen/models/all", "imagegen", async (ctx) => {
+  const l = await listProfiles(ctx.user!);
   const groups: ModelGroup[] = await Promise.all(
     l.profiles.map(async (p): Promise<ModelGroup> => {
       if (p.models.length) return { profileId: p.id, name: p.name, models: p.models, source: "manual" };
@@ -59,13 +59,13 @@ route("POST", "/imagegen/models/all", "settings", async () => {
 });
 
 /** 本地上传参考图(multipart),返回 {refs:[{ref,name}]} */
-route("POST", "/imagegen/refs", "settings", async (ctx) => {
+route("POST", "/imagegen/refs", "imagegen", async (ctx) => {
   const { files } = await parseUpload(ctx.req, 30 * 1024 * 1024);
   try {
     const refs: Array<{ ref: string; name: string }> = [];
     for (const f of files.slice(0, 16)) {
       if (f.truncated) throw E.payloadTooLarge("单张参考图不能超过 30MB");
-      refs.push({ ref: `u:${await storeUpload(f.tmp)}`, name: f.name });
+      refs.push({ ref: `u:${await storeUpload(f.tmp, ctx.user!)}`, name: f.name });
     }
     if (!refs.length) throw E.badRequest("没有收到图片");
     return { refs };
@@ -74,21 +74,21 @@ route("POST", "/imagegen/refs", "settings", async (ctx) => {
   }
 });
 
-route("GET", "/imagegen/refs/:id", "settings", async (ctx) => {
-  const data = await fs.readFile(uploadPath(ctx.params.id)).catch(() => null);
+route("GET", "/imagegen/refs/:id", "imagegen", async (ctx) => {
+  const data = await fs.readFile(uploadPath(ctx.params.id, ctx.user!)).catch(() => null);
   if (!data) throw E.notFound("参考图已过期");
   return new Response(new Uint8Array(data), { headers: { "content-type": "image/png", "cache-control": "private, max-age=3600" } });
 });
 
-route("GET", "/imagegen/tasks", "settings", async () => ({ tasks: await listTasks() }));
+route("GET", "/imagegen/tasks", "imagegen", async (ctx) => ({ tasks: await listTasks(ctx.user!) }));
 
-route("POST", "/imagegen/tasks", "settings", async (ctx) => createTask(await readJson(ctx.req), ctx.user!));
+route("POST", "/imagegen/tasks", "imagegen", async (ctx) => createTask(await readJson(ctx.req), ctx.user!));
 
-route("POST", "/imagegen/tasks/:id/cancel", "settings", async (ctx) => cancelTask(ctx.params.id));
+route("POST", "/imagegen/tasks/:id/cancel", "imagegen", async (ctx) => cancelTask(ctx.params.id, ctx.user!));
 
-route("POST", "/imagegen/tasks/:id/retry", "settings", async (ctx) => retryTask(ctx.params.id, ctx.user!));
+route("POST", "/imagegen/tasks/:id/retry", "imagegen", async (ctx) => retryTask(ctx.params.id, ctx.user!));
 
-route("DELETE", "/imagegen/tasks/:id", "settings", async (ctx) => {
-  await deleteTask(ctx.params.id);
+route("DELETE", "/imagegen/tasks/:id", "imagegen", async (ctx) => {
+  await deleteTask(ctx.params.id, ctx.user!);
   return { deleted: true };
 });

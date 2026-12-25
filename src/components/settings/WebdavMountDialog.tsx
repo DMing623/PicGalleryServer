@@ -23,6 +23,9 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
   const [parentAlbum, setParentAlbum] = useState("");
   const [visibility, setVisibility] = useState("private");
   const [readonly, setReadonly] = useState(true);
+  const [derived, setDerived] = useState<"local" | "webdav">("local");
+  const [derivedDir, setDerivedDir] = useState(".pgs-cache");
+  const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState(false);
@@ -50,7 +53,10 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
     setErr("");
     first ? setVerifying(true) : setLoadingDir(true);
     try {
-      const r = await api<{ path: string; dirs: string[]; files: number }>("/webdav/browse", { method: "POST", json: { ...creds, path } });
+      const r = await api<{ path: string; dirs: string[]; files: number; url: string; note: string }>("/webdav/browse", { method: "POST", json: { ...creds, path } });
+      // 服务器把 http 跳转到 https(或反之)时,自动采用最终可用的地址
+      if (r.url && r.url !== url.trim().replace(/\/+$/, "")) setUrl(r.url);
+      setNote(r.note || "");
       setCwd(r.path);
       setDirs(r.dirs);
       setFiles(r.files);
@@ -80,7 +86,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
     setBusy(true);
     setErr("");
     try {
-      await api("/albums/mount-webdav", { method: "POST", json: { ...creds, path: cwd, name: name || undefined, parent: parentAlbum || null, visibility, readonly } });
+      await api("/albums/mount-webdav", { method: "POST", json: { ...creds, path: cwd, name: name || undefined, parent: parentAlbum || null, visibility, readonly, derived, derivedDir } });
       onDone();
       window.dispatchEvent(new Event("pgs:albums"));
       window.dispatchEvent(new Event("pgs:changed"));
@@ -146,6 +152,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
             </button>
             {verified && <span className="text-sm" style={{ color: "#1e8e3e" }}>✓ 连接成功</span>}
           </div>
+          {note && <p className="mt-2 break-all text-xs" style={{ color: "var(--accent)" }}>{note}</p>}
           {err && <p className="mt-2 break-all text-sm text-red-600">{err}</p>}
 
           {verified && (
@@ -196,6 +203,23 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
                 <label className="flex items-center gap-2 pt-1 text-sm sm:pt-5" title="只读时本系统不会向 WebDAV 写入、移动或删除任何文件">
                   <input type="checkbox" checked={readonly} onChange={(e) => setReadonly(e.target.checked)} /> 只读挂载(推荐)
                 </label>
+                <div className="text-sm sm:col-span-2">
+                  <span className="muted mb-1 block text-xs">缩略图 / 预览图存放位置</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select className="field !w-auto" value={derived} onChange={(e) => setDerived(e.target.value as "local" | "webdav")}>
+                      <option value="local">本机(默认,浏览最快)</option>
+                      <option value="webdav">WebDAV 服务器上的文件夹(节省本机空间)</option>
+                    </select>
+                    {derived === "webdav" && (
+                      <input className="field min-w-0 flex-1" value={derivedDir} onChange={(e) => setDerivedDir(e.target.value)} placeholder=".pgs-cache" autoCapitalize="off" spellCheck={false} />
+                    )}
+                  </div>
+                  <p className="muted mt-1 text-xs">
+                    {derived === "webdav"
+                      ? "生成后上传到该文件夹(相对 WebDAV 地址根目录),本机不保留副本;需要账号有写权限,与「只读挂载」无关。文件夹名以 . 开头时扫描会自动忽略。视频转码 / 高清预览缓存有容量上限,始终放本机。之后可在「相册管理」里修改。"
+                      : "缩略图与预览图保存在本机 DATA_DIR/derived。WebDAV 占大头、本机空间紧张时可改放 WebDAV。"}
+                  </p>
+                </div>
               </div>
             </div>
           )}
