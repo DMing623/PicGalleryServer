@@ -199,6 +199,68 @@ try {
     s.ok(!fs.existsSync(path.join(root, subRel, victim.filename)), "远端文件已被物理删除");
   }
 
+
+  if (!external) {
+    s.section("派生图放 WebDAV / 容量拆分 / 删除拉黑 vs 云端删除 / 黑名单解除");
+    fs.mkdirSync(path.join(root, "lib2", "sub"), { recursive: true });
+    for (const [i, rel] of [[11, "lib2/x1.png"], [12, "lib2/x2.png"], [13, "lib2/sub/y1.png"], [14, "lib2/sub/y2.png"]]) fs.writeFileSync(path.join(root, rel), await png(i));
+    r = await admin.post("/albums/mount-webdav", { ...creds, path: "lib2", name: "DAV 派生", readonly: false, derived: "webdav", derivedDir: ".pgs-cache" });
+    s.eq(r.status, 201, "挂载时选择「派生图放 WebDAV」");
+    const code2 = r.data?.code;
+    await waitFor(async () => (await mediaOf(code2)).length >= 2, { what: "入库", timeout: 60_000 });
+    const mt = (await admin.get("/webdav/mounts")).data?.mounts ?? [];
+    s.ok(mt.some((m) => m.derived === "webdav" && m.derivedDir === ".pgs-cache") && !JSON.stringify(mt).includes(PASS), "连接列表返回派生位置且不含密码");
+    const its = await mediaOf(code2);
+    await waitFor(async () => (await Promise.all(its.map((m) => admin.get(`/media/${m.id}`)))).every((x) => x.data?.status === "ready"), { what: "派生图完成", timeout: 90_000 });
+    await sleep(1500);
+    const cacheDir = path.join(root, "lib2", ".pgs-cache");
+    const cacheDir2 = path.join(root, ".pgs-cache");
+    const found = [cacheDir, cacheDir2].some((d) => fs.existsSync(d) && JSON.stringify(fs.readdirSync(d, { recursive: true })).includes(".thumb.webp"));
+    s.ok(found, "缩略图 / 预览图已写到 WebDAV 的派生目录");
+    s.eq((await admin.get(`/media/${its[0].id}/thumb`, { redirect: "follow" })).status, 200, "缩略图仍可读取(从 WebDAV 派生目录回取)");
+    r = await admin.get("/status");
+    s.ok(r.data?.storage?.local && r.data?.storage?.webdav, "系统状态把存储拆成 local / webdav 两项", JSON.stringify(r.data?.storage ?? {}).slice(0, 200));
+
+    // 不勾选「同时删云端」→ 拉黑,云端文件保留,重扫不再收录
+    const f1 = its.find((m) => m.filename === "x1.png");
+    r = await admin.del(`/media/${f1.id}`);
+    s.ok(r.status === 200 && r.data?.blocked === true, "删除文件(不勾选)→ 拉黑", JSON.stringify(r.data));
+    s.eq((await remote("lib2/x1.png", { method: "HEAD" })).status, 200, "拉黑不删云端文件");
+    await admin.post(`/albums/${code2}/scan?wait=1`, {});
+    s.ok(!(await mediaOf(code2)).some((m) => m.filename === "x1.png"), "重扫后不再收录被拉黑的文件");
+    let bl = (await admin.get("/blocklist")).data?.items ?? [];
+    const be = bl.find((b) => b.filename === "x1.png");
+    s.ok(be, "黑名单里能看到该文件");
+    r = await admin.post(`/blocklist/${be?.id}/restore`, {});
+    s.ok(r.status === 200, "黑名单解除", String(r.status));
+    await admin.post(`/albums/${code2}/scan?wait=1`, {});
+    await waitFor(async () => (await mediaOf(code2)).some((m) => m.filename === "x1.png"), { what: "解除后重新收录", timeout: 30_000 });
+
+    // 勾选「同时删云端」(purge)→ 远端文件被删
+    const f2 = (await mediaOf(code2)).find((m) => m.filename === "x2.png");
+    r = await admin.del(`/media/${f2.id}?purge=1`);
+    s.ok(r.status === 200, "删除文件(勾选同时删云端)", String(r.status));
+    await sleep(300);
+    s.eq((await remote("lib2/x2.png", { method: "HEAD" })).status, 404, "云端文件已删除");
+
+    // 文件夹同理:不勾选 → 文件夹进黑名单,云端目录保留
+    const sub = (await albumsFlat()).find((a) => a.parent === code2 && a.name === "sub");
+    s.ok(sub, "子目录映射为子相册 sub");
+    r = await admin.del(`/albums/${sub.code}?media=move`);
+    s.ok([200, 204].includes(r.status), "删除文件夹相册(不勾选)", String(r.status));
+    s.ok(fs.existsSync(path.join(root, "lib2", "sub", "y1.png")), "云端文件夹保留");
+    await admin.post(`/albums/${code2}/scan?wait=1`, {});
+    s.ok(!(await albumsFlat()).some((a) => a.parent === code2 && a.name === "sub"), "重扫不再重建被拉黑的文件夹");
+    bl = (await admin.get("/blocklist")).data?.items ?? [];
+    const fe = bl.find((b) => b.kind === "folder");
+    s.ok(fe, "黑名单里有文件夹条目");
+    r = await admin.post(`/blocklist/${fe?.id}/restore`, {});
+    s.ok(r.status === 200, "解除文件夹拉黑", String(r.status));
+    await admin.post(`/albums/${code2}/scan?wait=1`, {});
+    await waitFor(async () => (await albumsFlat()).some((a) => a.parent === code2 && a.name === "sub"), { what: "文件夹恢复", timeout: 30_000 });
+    await admin.del(`/albums/${code2}?media=move`).catch(() => undefined);
+  }
+
   s.section("删除相册");
   r = await admin.del(`/albums/${childCode}?media=move`);
   s.ok([200, 204].includes(r.status), "删除子相册", String(r.status));
