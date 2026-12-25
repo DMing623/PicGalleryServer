@@ -99,7 +99,12 @@ function subscribeLoc(fn: () => void) {
   locListeners.add(fn);
   return () => {
     locListeners.delete(fn);
-    if (!locListeners.size) window.removeEventListener("popstate", onPopState);
+    if (locListeners.size) return;
+    window.removeEventListener("popstate", onPopState);
+    // 外壳卸载(登录页等):丢弃缓存,重新挂载时以地址栏为准
+    clientLoc = null;
+    pendingEchoes = [];
+    lastNextKey = "";
   };
 }
 
@@ -108,7 +113,8 @@ function syncFromNext(pathname: string, search: string) {
   const key = locKey(pathname, search);
   if (key === lastNextKey && clientLoc) return;
   lastNextKey = key;
-  const i = pendingEchoes.indexOf(key);
+  // 与地址栏一致的一定是最新状态(含回声合并后又真正导航到同一页),直接采纳
+  const i = key === locKey(window.location.pathname, window.location.search) ? -1 : pendingEchoes.indexOf(key);
   if (i >= 0) {
     pendingEchoes.splice(0, i + 1);
     return;
