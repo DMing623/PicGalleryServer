@@ -101,6 +101,15 @@ async function sHealth() {
   ok(r.status === 200 && typeof r.data.concurrency === "number", "GET /status/queue");
   st.status0 = (await admin.get("/status")).data;
   ok(st.version === st.status0.version, "health 与 status 版本一致", `${st.version} vs ${st.status0.version}`);
+  {
+    // v1.6.20:慢统计(目录体积 / WebDAV 配额)改后台刷新,/status 不得被目录遍历拖慢(系统页每 3 秒轮询,堆积会被反代判 524)
+    const loc = st.status0.storage?.local;
+    ok(loc && (loc.derivedBytes === null || typeof loc.derivedBytes === "number") && (loc.cacheBytes === null || typeof loc.cacheBytes === "number"), "storage.local 目录体积为数字或 null(统计中)");
+    const t0 = Date.now();
+    const rs = await Promise.all(Array.from({ length: 8 }, () => admin.get("/status")));
+    const dt = Date.now() - t0;
+    ok(rs.every((x) => x.status === 200) && dt < 5000, "8 个并发 /status 都在 5 秒内返回(慢统计不阻塞请求)", `${dt}ms`);
+  }
 
   // Cookie 登录
   const lr = await guest.req("POST", "/auth/login", { json: { username: ADMIN, password: PASS }, auth: "none" });

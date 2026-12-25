@@ -67,7 +67,9 @@ try {
   }
 
   s.section("系统状态拆分 / 派生图位置");
+  const t0 = Date.now();
   r = await admin.get("/status");
+  s.ok(Date.now() - t0 < 4000, "挂载 WebDAV 后 /status 仍快速返回(配额与聚合在后台刷新)", `${Date.now() - t0}ms`);
   s.ok(r.data?.storage?.local && r.data?.storage?.webdav, "storage.local / storage.webdav 同时存在", JSON.stringify(r.data?.storage ?? {}).slice(0, 300));
   const cache = await fetch(`${HTTPS}/.pgs-cache/`, { method: "PROPFIND", headers: { depth: "1", authorization: basic } });
   s.eq(cache.status, 207, "WebDAV 上已生成派生目录 .pgs-cache");
