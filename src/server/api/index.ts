@@ -13,5 +13,6 @@ import "./favorites";
 import "./gate";
 import "./shares";
 import "./imagegen";
+import "./prompts";
 
 export { dispatch } from "../router";

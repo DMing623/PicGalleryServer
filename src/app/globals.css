@@ -117,9 +117,18 @@ select.field { appearance: auto; }
 /* 开发模式下左下角有 Next 悬浮球,工具栏紧贴在它右侧、高度与之近似 */
 .dock.dev { left: 64px; }
 .dbtn { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 28px; min-width: 28px; padding: 0 9px; border-radius: 14px; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .07s ease-out, background .05s ease-out, color .05s ease-out; flex: none; }
-.dbtn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); }
-.dbtn:active, .dbtn.pressing { transform: scale(.94); }
+/* 悬停仅限鼠标设备:触屏上 :hover 会粘在上一次点过的按钮上,看起来像两个按钮同时高亮 */
+@media (hover: hover) and (pointer: fine) { .dbtn:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); } }
+.dbtn:active { transform: scale(.94); }
 .dbtn.on { background: var(--accent); color: var(--accent-fg); }
+/* 底栏主导航:等宽分段 + 单个滑块指示器,切换只做 transform(合成器动画,不受主线程渲染影响) */
+.dtabs { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(58px, 1fr); flex: none; height: 28px; }
+.dtabs-pill { position: absolute; top: 0; bottom: 0; left: 0; width: calc(100% / var(--n)); border-radius: 14px; background: var(--accent); transition: transform .24s cubic-bezier(.32, .72, .24, 1); will-change: transform; }
+.dtab { position: relative; display: flex; align-items: center; justify-content: center; gap: 3px; padding: 0 9px; font-size: 12px; line-height: 1; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; transition: color .2s; }
+.dtab[aria-current="page"] { color: var(--accent-fg); }
+.dtab > span { transition: transform .1s ease-out; }
+.dtab:active > span { transform: scale(.92); }
+@media (prefers-reduced-motion: reduce) { .dtabs-pill { transition: none; } }
 .dsep { width: 1px; height: 18px; margin: 0 4px; background: color-mix(in srgb, var(--fg) 18%, transparent); flex: none; }
 /* 页面级常驻工具条(相册页的新建/显示方式、设置页的标签按钮):吸附在顶部搜索栏正下方,
    top 与 <main> 的 padding-top 相同,首屏位置不跳动、滚动时不遮盖搜索栏 */
@@ -533,3 +542,20 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .set-main input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .set-main input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) { .set-switch, .set-switch-knob, .set-nav-item, .set-tab, .set-seg button { transition: none; } }
+
+/* ===== Prompt 记录 ===== */
+.ptag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 12px; line-height: 1.4; cursor: pointer; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); background: color-mix(in srgb, var(--surface) 60%, transparent); -webkit-tap-highlight-color: transparent; }
+.ptag[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+/* 展开 / 收起:grid 行高过渡,无需测量内容高度 */
+.pfold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s ease; }
+.pfold[data-open="1"] { grid-template-rows: 1fr; }
+.pfold > div { min-height: 0; overflow: hidden; }
+.pbody { margin-top: 8px; max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.6; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.pcopied, .pcopied:hover { background: #2e8b57; color: #fff; border-color: transparent; }
+/* 分支树连线 */
+.ptree { margin: 4px 0 0 10px; }
+.ptree > li { position: relative; padding: 4px 0 0 14px; }
+.ptree > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.ptree > li::after { content: ""; position: absolute; left: 0; top: 26px; width: 12px; border-top: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.ptree > li:last-child::before { bottom: auto; height: 28px; }
+@media (prefers-reduced-motion: reduce) { .pfold { transition: none; } }

@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
@@ -12,6 +12,7 @@ import { KindMenu, SortMenu, type SortState } from "./DockMenus";
 import { FavPickerHost } from "./Favorites";
 import GalleryHome from "./GalleryHome";
 import NoticeBell from "./NoticeBell";
+import PromptLibrary from "./prompts/PromptLibrary";
 import { useInstall } from "./Pwa";
 import ScopeChip from "./ScopeChip";
 import SettingsView from "./settings/SettingsView";
@@ -135,13 +136,12 @@ export default function Shell({ children }: { children: ReactNode }) {
   const isAlbumsRoot = pathname === "/albums";
   const isSettings = pathname.startsWith("/settings");
   const isStudio = pathname === "/studio";
+  const isPrompts = pathname === "/prompts";
   const isGallery = isHome || !!scope;
 
   const [upload, setUpload] = useState(false);
   // 滚动期间暂停无限动画、推迟后台轮询的 setState,让滚动只剩合成器工作(见 lib/perf.ts 与 globals.css)
   useEffect(() => installScrollWatcher(), []);
-  /** 按下瞬间(pointerdown)即切换按钮高亮,消除等待松手/路由提交的视觉延迟 */
-  const [pressingHref, setPressingHref] = useState<string | null>(null);
   /** 已挂载的主标签页:SSR 与首屏水合仅挂载当前页,水合完成后空闲预热其余标签页并常驻保活 */
   const [mounted, setMounted] = useState<{ home: boolean; albums: boolean; settings: boolean }>({
     home: false,
@@ -210,7 +210,6 @@ export default function Shell({ children }: { children: ReactNode }) {
   function onNavClick(e: React.MouseEvent<HTMLAnchorElement>, href: string) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    setPressingHref(null);
     if (pathname === href) {
       if (href === "/" && (urlQuery || kind || order !== "desc" || sort !== "time")) {
         navigateApp("/");
@@ -227,7 +226,8 @@ export default function Shell({ children }: { children: ReactNode }) {
     { href: "/albums", label: "相册", icon: "📁" },
     ...(canSettings ? [{ href: "/settings", label: "设置", icon: "⚙" }] : []),
   ];
-  const visualPath = pressingHref ?? pathname;
+  // 生图工作台 / Prompt 记录是从「设置 → 其他」进入的子页,底栏仍高亮「设置」
+  const activeIndex = nav.findIndex((n) => (n.href === "/" ? pathname === "/" : pathname.startsWith(n.href) || (n.href === "/settings" && (isStudio || isPrompts))));
 
   const showHome = isHome || mounted.home;
   const showAlbums = isAlbumsRoot || mounted.albums;
@@ -235,6 +235,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   // 生图工作台:打开过一次后常驻保活(表单与任务列表切页不丢),不做预挂载
   const [studioSeen, setStudioSeen] = useState(false);
   if (isStudio && !studioSeen) setStudioSeen(true);
+  // Prompt 记录同样:打开过一次后保活(展开状态与筛选条件切页不丢)
+  const [promptsSeen, setPromptsSeen] = useState(false);
+  if (isPrompts && !promptsSeen) setPromptsSeen(true);
 
   return (
     <div className="min-h-screen">
@@ -271,31 +274,24 @@ export default function Shell({ children }: { children: ReactNode }) {
             <ImageStudio active={isStudio} />
           </div>
         )}
+        {(isPrompts || promptsSeen) && (
+          <div hidden={!isPrompts}>
+            <PromptLibrary active={isPrompts} />
+          </div>
+        )}
         {children}
       </main>
 
       <nav className={`dock glass ${IS_DEV ? "dev" : ""}`} aria-label="底部工具栏">
-        {nav.map((n) => {
-          const active = n.href === "/" ? visualPath === "/" : visualPath.startsWith(n.href);
-          return (
-            <Link
-              key={n.href}
-              href={n.href}
-              prefetch
-              onPointerDown={(e) => {
-                if (e.button === 0) setPressingHref(n.href);
-              }}
-              onPointerUp={() => setPressingHref(null)}
-              onPointerCancel={() => setPressingHref(null)}
-              onPointerLeave={() => setPressingHref(null)}
-              onClick={(e) => onNavClick(e, n.href)}
-              className={`dbtn ${active ? "on" : ""} ${pressingHref === n.href ? "pressing" : ""}`}
-            >
+        <div className="dtabs" style={{ "--n": nav.length } as CSSProperties}>
+          <span className="dtabs-pill" aria-hidden style={{ transform: `translateX(${Math.max(0, activeIndex) * 100}%)`, opacity: activeIndex < 0 ? 0 : 1 }} />
+          {nav.map((n, i) => (
+            <Link key={n.href} href={n.href} prefetch draggable={false} aria-current={i === activeIndex ? "page" : undefined} onClick={(e) => onNavClick(e, n.href)} className="dtab">
               <span aria-hidden>{n.icon}</span>
               <span>{n.label}</span>
             </Link>
-          );
-        })}
+          ))}
+        </div>
         {isGallery && (
           <>
             <span className="dsep" />
@@ -318,7 +314,7 @@ export default function Shell({ children }: { children: ReactNode }) {
       {(scope || isHome) && <ScrollTopButton key={scope ?? "home"} />}
 
       {/* 上传:右下角常驻「+」悬浮球(设置页的吸附保存条在同一位置,故该页不显示) */}
-      {can("upload") && !isSettings && !isStudio && <UploadBall onClick={() => setUpload(true)} />}
+      {can("upload") && !isSettings && !isStudio && !isPrompts && <UploadBall onClick={() => setUpload(true)} />}
 
       {upload && <UploadDialog defaultAlbum={scope} onClose={() => setUpload(false)} />}
 

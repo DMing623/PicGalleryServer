@@ -41,6 +41,7 @@
 | **API 与命令行** | 所有操作都能通过 REST API 或零依赖命令行 `pgs` 完成。 |
 
 - **AI 生图工作台**(设置 → 其他 → 生图,默认仅管理员):对接任意 OpenAI 兼容接口(http/https + API Key,服务端请求,Key 加密保存),**支持多个接口配置**(＋ 新增 / 🗑 删除,可命名、各自填多个模型名;不填模型名则点「模型列表」时统一请求,按配置分组折叠展示);尺寸比例 / 分辨率 / 质量等参数;图生图支持本地上传或从相册点选多张;**批量任务**(开关打开才显示任务批次、并发数、每次抽取张数)可设**目标张数**(达到即停止)和**备选配置**(主配置额度不足时按顺序改用下一个),可选从相册随机抽参考图;历史只保留最近一次 + 之前 5 次(折叠显示,更早的自动删除),批量任务不写历史;结果默认进「未归类」,也可指定相册,文件名为 `模型名_时间戳_随机串.扩展名`。
+- **Prompt 记录**(设置 → 其他 → Prompt 记录):手动整理生图提示词,每条以 Markdown 文件保存;支持多标签筛选、按创建时间筛选、分支树、一键复制、带到生图工作台,以及 ZIP 导出 / 导入(覆盖或智能合并)。生图页可直接从记录导入提示词,改完再存回(覆盖或另建分支)。按账户隔离。
 
 ### 三、细节与体验
 
@@ -302,7 +303,7 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 3. 反代用 `X-Real-IP $remote_addr` 覆盖真实 IP;`TRUST_PROXY` 保持 0,除非你确实有多层代理。
 4. 用 `ALLOWED_MOUNT_ROOTS` 收窄可挂载目录;照片目录以 `:ro` 挂进容器,挂载相册保持只读。
 5. 数据库端口不要对外;`docker compose` 里 app 默认只监听 `127.0.0.1`。
-6. 定期备份:`pg_dump` 数据库 + `DATA_DIR/{albums,branding}`;`derived/`、`cache/` 可重建,不必备份。
+6. 定期备份:`pg_dump` 数据库 + `DATA_DIR/{albums,branding,prompts}`;`derived/`、`cache/` 可重建,不必备份。
 7. 需要时用 `GUEST_META=none` 彻底不给游客元数据。若不想让游客看到某些备注,把相册设为私有即可。
 
 ### 资源建议
@@ -392,7 +393,7 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 - **原图不重复存储**:上传后按 `SHA-256` 去重,同一相册内重复文件直接返回已有记录;磁盘原图总字节与源文件一致,不会因入库而膨胀。
 - **派生图很小**:缩略图(宽 ≤720)平均约 50KB,预览图(宽 ≤1600)平均约 176KB;全部派生图的体积通常只有原图的几个百分点。
 - **元数据提取**:JPEG 的 EXIF/IPTC/XMP/ICC 提取率与数值正确率均为 100%;TIFF 在 v1.3.5 起改为整文件解析(受 `EXIF_MAX_BYTES` 约束),不再因截断丢字段;仅含 XMP 的文件也能取到标题、关键词与创建时间。
-- **可安全删除的目录**:`DATA_DIR/derived`(派生图)、`DATA_DIR/cache`、`DATA_DIR/tmp`、`DATA_DIR/hdCache` 均可删除并重建;备份只需 `pg_dump` + `DATA_DIR/{albums,branding}`。
+- **可安全删除的目录**:`DATA_DIR/derived`(派生图)、`DATA_DIR/cache`、`DATA_DIR/tmp`、`DATA_DIR/hdCache` 均可删除并重建;备份只需 `pg_dump` + `DATA_DIR/{albums,branding,prompts}`。
 - **磁盘保护**:剩余空间低于 `MIN_FREE_DISK_MB` 时上传返回 `507 insufficient_storage`,`/api/v1/health/ready` 同步降级为 503,便于编排系统感知。
 
 ### 单实例说明

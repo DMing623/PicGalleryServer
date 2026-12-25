@@ -55,6 +55,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 备注(只存数据库,不写入原文件)。**备注是公开属性**:能看到该文件的人(相册公开时包括游客)都能读,只有具备 `media.edit` 的账户能改。
 - 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
+- **Prompt 记录**(设置 → 其他):手动记录生图提示词,一条一个 `.md`,支持标签 / 分支树 / 按标签与创建时间筛选 / 一键复制 / 带到生图工作台 / ZIP 导入导出;按账户隔离。
 
 ## 2. 技术栈与运行形态
 
@@ -132,6 +133,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
+│    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
@@ -147,6 +149,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │   ├─ cache/video/<id前2位>/<id>.<ver12>.compat-remux|h264.mp4   兼容播放派生缓存(无损转封装 / H.264 转码;与 Fast Start 缓存各自计容,按最近访问 LRU+TTL)
 │   ├─ cache/fontconfig/              Fontconfig 字体索引缓存(供 Pango/librsvg 水印与图标渲染使用,避免非 root 容器无缓存写权限)
 │   ├─ branding/icon                  自定义站点图标
+│   ├─ prompts/<用户id>/<提示词id>.md                      Prompt 记录(用户数据,备份时要一并带上)
 │   ├─ logs/security.log(.1)          HD 安全事件(JSON Lines,>5MB 轮转一次)
 │   ├─ tmp/                           上传/导入/私有副本/BMP 转换/视频抽帧临时文件(启动时全清,之后每小时清 6h 前遗留)
 │   ├─ jobs/<jobId>/                  压缩包上传会话:data.part(预分配稀疏文件,分片按偏移写入)+ ok/<序号> 完成标记 → 到齐后改名 archive.zip;**启动时不清理**,24 小时未续传由清扫器删除;解压全部成功后删除
@@ -172,6 +175,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
    │   ├─ playback-plan.ts            视频播放方案规划(纯函数,前后端共用):容器/编码/像素格式/音频 → 降级阶梯 direct→remux→h264 + canPlayType 探测串;chooseStartVariant / nextVariant / videoTrackUndecodable
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
+   │   ├─ prompts.ts                  Prompt 记录纯逻辑(前后端共用):上限、标签清洗、筛选与分支树、.md / XML 格式、导入合并计划 `planImport`
    │   ├─ perms.ts                    称号 `Actor/Role`、功能 `Perm` 的静态定义:`ACTOR_DEFS`(称号简介)、`PERM_DEFS`(功能简介/详情/默认最低称号/是否允许游客/是否仅管理员)、`GROUP_DEFS`、`lockReason`、`defaultMatrix`;服务端与「权限管理」页共用
    │   └─ meta-labels.ts              元数据字段中文标签表(决定 UI 显示哪些字段)
    ├─ server/                         **全部服务端逻辑**(详见 §6)
@@ -200,6 +204,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   │   ├─ client.ts               OpenAI 兼容客户端(node:http/https):models / images/generations / images/edits
    │   │   └─ tasks.ts                任务队列、并发、参考图处理与相册抽图、结果入库、任务落盘
    │   ├─ api/imagegen.ts             /imagegen/*(§8.16)
+   │   ├─ prompts/                    Prompt 记录服务端(§6.18):store.ts(按账户读写 .md)、transfer.ts(ZIP 导出 / 导入)
+   │   ├─ api/prompts.ts              /prompts*(§8.17)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
@@ -278,6 +284,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ (app)/albums/[code]/page.tsx  相册详情(子相册 + 图库 + 相册内搜索);code=_unsorted 为未归类
    │   ├─ (app)/settings/page.tsx     设置页
    │   ├─ (app)/studio/page.tsx       生图工作台路由占位(由 Shell 常驻渲染 studio/ImageStudio)
+   │   ├─ (app)/prompts/page.tsx      Prompt 记录路由占位(由 Shell 常驻渲染 prompts/PromptLibrary)
    │   ├─ login/page.tsx              登录页
    │   ├─ v/page.tsx                  /v(缺令牌)→ 重定向主页
    │   ├─ v/[token]/page.tsx          在线分享页 /v/<token>:不经门禁、不含 Shell,渲染 `ShareView`
@@ -343,7 +350,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询,上一次未返回不再发新请求;慢统计项显示「统计中…」)+ 时区 + 疑似损坏文件 + 重处理按钮
            ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
-           (另)OtherTab.tsx           设置 →「其他」:生图工作台入口;工作台组件在 components/studio/:
+       (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
+                                   dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
+           (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
                                       studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
@@ -672,6 +681,15 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
 - `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
+
+### 6.18 `prompts/*`(Prompt 记录)
+
+- **文件即数据源,不入库**:`DATA_DIR/prompts/<用户id>/<12位hex>.md`,front matter(`id/title/tags/parent/created/updated`,值为 JSON 编码)+ 原样正文。写入走临时文件 + rename;同账户写操作与导出经 `withPromptLock` 串行。
+- **账户隔离**:路径只由 `ctx.user.id` 与校验过的 12 位 hex ID 拼出;删除账户时整目录清除。
+- **分支**:`parent` 指向原提示词;读取时断开指向不存在记录或成环的引用。删除默认把分支上移一层,`?branches=all` 连同删除。
+- **导出**:复用 `archive/zipwrite.ts#writeZip`;每棵分支树一个文件夹(内含 `.md`),根目录 `prompts.xml` 用嵌套 `<prompt>` 表达关系。
+- **导入**:`.zip`(XML 优先,包内 XML 未引用的 `.md` 也导入)或单个 `.md`;`overwrite` 整库替换(先写后删),`merge` 不删除也不改写已有正文,同 ID 内容冲突另存为分支,重复导入结果不变。上限:文件 20MB、单条目 512KB、解压总量 64MB、每账户 2000 条、正文 32000 字、标签 20 个 × 30 字。
+- **生图页联动**:提示词框下「从记录导入 / 保存到记录」(覆盖原条目、作为分支、新建独立);草稿字段 `promptId` 记住来源,清空文本框即解除。记录页「去生图」经 `components/prompts/handoff.ts`(sessionStorage)交接,只填提示词,其它生图参数不动。
 
 ## 7. 关键流程
 
@@ -1104,6 +1122,18 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | POST `/imagegen/tasks/:id/retry` | 重试失败 / 取消的批次 |
 | DELETE `/imagegen/tasks/:id` | 删除任务记录(图片保留) |
 
+### 8.17 Prompt 记录(定义在 `server/api/prompts.ts`,全部需要 `imagegen` 权限,数据按账户隔离)
+
+| 接口 | 说明 |
+|---|---|
+| GET `/prompts` | 列表 `{prompts, tags:[{name,count}], total}`;参数 `q`、`tag`(可重复)、`match=any\|all`、`from`/`to`(创建时间)、`sort=updated\|created\|title`、`order` |
+| GET `/prompts/export` | 下载 ZIP(分支树文件夹 + `prompts.xml`);`ids=a,b` 只导出这些 |
+| POST `/prompts/import` | multipart:`file`(.zip / .md)、`mode=merge\|overwrite`;返回 `{added,updated,skipped,conflicts,removed}` |
+| GET `/prompts/:id` | 单条 |
+| POST `/prompts` | 新建 `{content, title?, tags?, parentId?}`(带 `parentId` = 分支) |
+| PATCH `/prompts/:id` | 修改 `{title?, content?, tags?, expectedUpdatedAt?}`;版本不符返回 409 |
+| DELETE `/prompts/:id` | 删除;`branches=all` 连同分支,缺省分支上移一层 |
+
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
@@ -1253,6 +1283,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
 | 改 WebDAV 挂载 / 浏览 / 扫描 / 存储驱动 | `server/storage/webdav.ts`(客户端、驱动、连接登记)、`server/albums.ts#mountWebdav/scanDavOne`、`server/api/albums.ts`(`/albums/mount-webdav`、`/webdav/browse`)、`components/settings/WebdavMountDialog.tsx`;上传目标解析见 `server/media/ingest.ts#resolveTarget` |
 | 改生图(接口 / 参数 / 批量抽图 / 界面) | 服务端 `server/imagegen/*`、`server/api/imagegen.ts`;前端 `components/studio/*`、`lib/imagegen.ts`;测试 `scripts/test-imagegen.mjs` |
+| 改 Prompt 记录(格式 / 合并规则 / 界面) | `lib/prompts.ts`(格式、筛选、合并,同步 `scripts/unit/prompts.test.mjs`)、`server/prompts/*`、`server/api/prompts.ts`、`components/prompts/*` |
 | 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs  unit/tzday.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |
@@ -1333,7 +1364,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页窄屏(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。
 - **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。**「删除」(垃圾桶)**:按相册类型分流——**受管相册**(`alb_`)弹 `confirmCheck`,勾选「同时删除服务器上的原文件」才 `purge=true`(需 `media.purge`,无权限时按仅排除处理并提示);**挂载相册**(`dir_`,含自动生成的子目录相册)只弹普通确认框,一律 `purge=false` → 文件进入删除黑名单、服务器源文件保持原样;成功后从列表移除并退出多选,源文件删除失败的项在弹窗列出;确认框打开期间 `Esc` 只关确认框。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。
-- **底部工具栏(`Shell.tsx` `.dock`)**:左侧常驻 图库 / 相册 / 设置;图库与相册详情页另有两个按钮——类型(`KindMenu`:全部 / 图片 / 视频)与日历图标排序(`SortMenu`:一级 时间 / 大小,二级 从新到旧·从旧到新 / 从大到小·从小到大),均点击后向上弹出小菜单(`DockMenus.tsx`,Portal 到 body,`.dockpop*` 样式)。状态全在 URL:`kind=image|video`、`sort=size`(缺省 = 时间)、`order=asc`(缺省 = desc),`Gallery` 把它们原样传给 `GET /media`(收藏夹视图传给 `/favorites/media`),所以类型与排序可同时生效。**上传不在底栏**:右下角常驻「+」悬浮球 `UploadBall`(点击仍打开原 `UploadDialog`)。
+- **客户端位置是单一外部 store(`AppProvider.tsx#useAppLocation`,`useSyncExternalStore`)**:`navigateApp / replaceAppUrl` 同步更新 store 并记下「回声」;Next 的 `usePathname/useSearchParams` 晚到的回声一律忽略,只采纳真正来自 `router.push` / `<Link>` 的变化。**不要**在组件里另存一份路径状态,否则快速切换会在两页间来回闪烁。
+- **底部工具栏(`Shell.tsx` `.dock`)**:左侧常驻 图库 / 相册 / 设置(`.dtabs` 等宽分段 + 单个滑块 `.dtabs-pill`,切换只做 `transform`;按下反馈用 `:active`,不要再用 pointer 事件抢先改高亮;`:hover` 仅限鼠标设备);图库与相册详情页另有两个按钮——类型(`KindMenu`:全部 / 图片 / 视频)与日历图标排序(`SortMenu`:一级 时间 / 大小,二级 从新到旧·从旧到新 / 从大到小·从小到大),均点击后向上弹出小菜单(`DockMenus.tsx`,Portal 到 body,`.dockpop*` 样式)。状态全在 URL:`kind=image|video`、`sort=size`(缺省 = 时间)、`order=asc`(缺省 = desc),`Gallery` 把它们原样传给 `GET /media`(收藏夹视图传给 `/favorites/media`),所以类型与排序可同时生效。**上传不在底栏**:右下角常驻「+」悬浮球 `UploadBall`(点击仍打开原 `UploadDialog`)。
 - **详情页删除文件(`Viewer.tsx#remove`)**:与多选批量删除一致——受管相册弹 `confirmCheck`(可勾选「同时删除服务器原文件」,需 `media.purge`);挂载相册(面包屑末级 `dir_` 开头 / `storage=ext`)只弹普通确认框,一律 `purge=false` 进删除黑名单。**所有删除相关的提示(无权限物理删除的降级说明、删除失败)一律用 `dlg.alert` 弹窗**,不要再写进详情页顶部的 `err` 文字(手机上不往上翻看不到)。
 - **视频截图**:`Viewer` 顶栏(详情 ⓘ 按钮左侧)对具备 `upload` + `original` 权限的用户显示相机图标「截图」按钮(`VideoFrameCapture`)。点击 → 暂停视频并取 `currentTime` → 全屏毛玻璃蒙版「截图抽帧进行中…」(`Esc`/取消按钮 = 中止请求 + `DELETE /media/frame/:token`,后端杀 ffmpeg 并删残留;抽帧期间屏蔽查看器快捷键)→ 成功后弹出 `AlbumPickerDialog` 选择保存相册(默认选中视频所在相册,可选「未归类」;取消 = 放弃并清除暂存)→ 保存成功提示文件名;查看器关闭时若有保存则触发 `pgs:changed` 刷新图库(查看器打开期间不刷新,否则列表重置会关掉查看器)。
 - **相册路径荧光下划线**:路径里每个层级名称(含首个「相册」)是 `.crumb` 链接,`::after` 绘制 2px 闪烁荧光下划线,颜色 `--crumb` 按层级在红/橙/黄/绿/青/蓝/紫七色中循环,`/` 分隔符不加下划线;`prefers-reduced-motion` 下停止闪烁。
