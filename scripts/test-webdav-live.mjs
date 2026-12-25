@@ -77,7 +77,7 @@ try {
   r = await admin.del(`/media/${target.id}`);
   s.ok(r.status === 200 && r.data?.blocked === true, "不勾选 → 拉黑", `${r.status}`);
   const bl = (await admin.get("/blocklist")).data?.items ?? [];
-  const be = bl.find((b) => b.filename === target.filename);
+  const be = bl.find((b) => b.mediaId === target.id) ?? bl.find((b) => b.filename === target.filename);
   s.ok(be, "黑名单可见");
   await admin.post(`/albums/${code}/scan?wait=1`, {});
   const again = [];
