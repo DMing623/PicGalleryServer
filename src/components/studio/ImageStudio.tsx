@@ -45,7 +45,7 @@ type Draft = typeof EMPTY;
 export default function ImageStudio({ active = true }: { active?: boolean }) {
   const { me, loading, can } = useApp();
   const dialog = useDialog();
-  const allowed = !!me?.user && can("settings");
+  const allowed = !!me?.user && can("imagegen");
 
   const [cfg, setCfg] = useState<ImageGenConfigDto | null>(null);
   /** 接口配置编辑表单:id 为空 = 正在新建 */
@@ -375,7 +375,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             </div>
           </Field>
 
-          <Field label="参考图(图生图)" hint={`固定参考图,最多 ${LIMITS.refsPerRequest} 张`}>
+          <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见,3 天后自动清理`}>
             <div className="flex flex-wrap gap-1.5">
               {d.fixedRefs.map((r) => (
                 <span key={r.ref} className="relative h-16 w-16 overflow-hidden rounded-xl" title={r.name}>
@@ -404,8 +404,8 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
                 <Field label="并发数">
                   <Stepper label="并发数" value={d.concurrency} min={1} max={LIMITS.concurrency} onChange={(v) => set({ concurrency: v })} />
                 </Field>
-                <Field label="每次抽取" hint="张 / 请求">
-                  <Stepper label="每次抽取张数" value={d.n} min={1} max={LIMITS.n} onChange={(v) => set({ n: v })} />
+                <Field label="每次生成" hint="张 / 请求(出图数量 n)">
+                  <Stepper label="每次生成张数" value={d.n} min={1} max={LIMITS.n} onChange={(v) => set({ n: v })} />
                 </Field>
               </div>
               <Field label="目标数" hint={d.targetCount ? `累计生成 ${d.targetCount} 张即停止,不再发起新请求` : "0 = 不限,跑完所有批次"}>
@@ -428,14 +428,14 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
                 )}
               </Field>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold">从相册随机抽参考图<span className="muted ml-2 font-normal">每次请求抽几张作为图生图参考</span></span>
+                <span className="text-xs font-semibold">从相册随机抽参考图<span className="muted ml-2 font-normal">每个请求随机带几张相册图作图生图参考(与上面「每次生成」是两回事)</span></span>
                 <Switch checked={d.usePool} onChange={(v) => set({ usePool: v })} label="从相册随机抽参考图" />
               </div>
               {d.usePool && (
                 <div className="space-y-2">
-                  <AlbumField albums={albums} value={d.poolAlbum} onChange={(v) => set({ poolAlbum: v })} rootLabel="未归类" title="选择参考图文件夹" allowReadonly />
+                  <AlbumField albums={albums} value={d.poolAlbum} onChange={(v) => set({ poolAlbum: v })} rootLabel={can("browse.private") ? "未归类" : "(请选择相册)"} title="选择参考图文件夹" allowReadonly />
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="text-xs">每次抽取参考图</span>
+                    <span className="text-xs" title="每个请求附带几张参考图;「每次生成」才是每个请求出几张图">每个请求带参考图</span>
                     <Stepper label="每次抽取参考图张数" value={d.perRound} min={1} max={LIMITS.refsPerRequest} onChange={(v) => set({ perRound: v })} />
                     <span className="text-xs">包含子相册</span>
                     <Switch checked={d.poolRecursive} onChange={(v) => set({ poolRecursive: v })} label="包含子相册" />
@@ -469,7 +469,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             <input className="field font-mono" placeholder='{"moderation":"low"}' value={d.extra} onChange={(e) => set({ extra: e.target.value })} aria-label="附加参数" />
           </Field>
           <Field label="保存到">
-            <AlbumField albums={albums} value={d.targetAlbum} onChange={(v) => set({ targetAlbum: v })} rootLabel="未归类(默认)" title="生成结果保存到哪个相册" />
+            <AlbumField albums={albums} value={d.targetAlbum} onChange={(v) => set({ targetAlbum: v })} rootLabel={can("browse.private") ? "未归类(默认)" : "(请选择相册)"} title="生成结果保存到哪个相册" />
           </Field>
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs">把提示词写入图片备注<span className="muted ml-1">(备注对能看到图片的人可见)</span></span>
@@ -502,7 +502,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
       </section>
 
       {picker && (
-        <RefPicker albums={albums} initial={d.fixedRefs} max={LIMITS.refsPerRequest} onClose={() => setPicker(false)} onConfirm={(refs) => { set({ fixedRefs: refs }); setPicker(false); }} />
+        <RefPicker canRoot={can("browse.private")} albums={albums} initial={d.fixedRefs} max={LIMITS.refsPerRequest} onClose={() => setPicker(false)} onConfirm={(refs) => { set({ fixedRefs: refs }); setPicker(false); }} />
       )}
       {modelOpen && (
         <Modal title="选择模型" onClose={() => setModelOpen(false)}>

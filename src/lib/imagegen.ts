@@ -119,6 +119,9 @@ export interface TaskDto {
   id: string;
   createdAt: string;
   status: TaskStatus;
+  /** 任务所属账户(v1.6.19 起;旧任务为空,仅管理员可见) */
+  ownerId?: string;
+  ownerName?: string;
   params: TaskParams;
   items: TaskItemDto[];
 }

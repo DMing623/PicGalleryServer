@@ -43,6 +43,7 @@ export type Perm =
   | "keys"
   | "users"
   | "settings"
+  | "imagegen"
   | "perms";
 
 export type PermGroup = "browse" | "contribute" | "albums" | "ops" | "system";
@@ -204,6 +205,16 @@ export const PERM_DEFS: PermDef[] = [
     summary: "外观、启动页、站点图标、时区、游客浏览开关",
     detail: "包含:主题与配色、启动页、站点名称与图标、站点时区、是否允许游客浏览公开相册。",
     min: "admin",
+  },
+  {
+    id: "imagegen",
+    group: "system",
+    label: "AI 生图工作台",
+    summary: "使用自己的接口配置生图;任务、参考图、配置按账户隔离",
+    detail:
+      "包含:生图工作台页面、接口配置(每个账户各自保存自己的接口地址 / API Key,互相看不到)、任务与历史(只看得到自己的)、本地上传参考图(按账户隔离,自动过期清理)。参考图只能取自该称号当前可见的相册:收回「浏览私有相册」后,私有相册与未归类自动不可作参考;参考图使用服务端高清预览基图(无水印、最长边 ≤2048),原图不会被送出。生成结果按「上传」入库,因此还需要「上传文件」。",
+    min: "admin",
+    risk: "会使用该账户自己配置的外部接口 / Key 发起请求并产生费用",
   },
   {
     id: "perms",

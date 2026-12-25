@@ -13,7 +13,7 @@ interface Item {
 }
 
 /** 从文件树里选一个相册,在小窗口里点缩略图多选参考图(可跨相册累计) */
-export default function RefPicker({ albums, initial, max, onConfirm, onClose }: { albums: AlbumFieldItem[]; initial: RefInfo[]; max: number; onConfirm: (refs: RefInfo[]) => void; onClose: () => void }) {
+export default function RefPicker({ canRoot = true, albums, initial, max, onConfirm, onClose }: { canRoot?: boolean; albums: AlbumFieldItem[]; initial: RefInfo[]; max: number; onConfirm: (refs: RefInfo[]) => void; onClose: () => void }) {
   const [album, setAlbum] = useState("");
   const [items, setItems] = useState<Item[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -24,6 +24,12 @@ export default function RefPicker({ albums, initial, max, onConfirm, onClose }: 
 
   async function load(next: string | null) {
     const mine = ++seq.current;
+    if (!album && !canRoot) {
+      setItems([]);
+      setCursor(null);
+      setErr("请先选择一个相册(你没有权限查看「未归类」)");
+      return;
+    }
     setLoading(true);
     setErr("");
     try {
@@ -63,7 +69,7 @@ export default function RefPicker({ albums, initial, max, onConfirm, onClose }: 
       }
     >
       <div className="space-y-3">
-        <AlbumField albums={albums} value={album} onChange={setAlbum} rootLabel="未归类" title="选择参考图所在相册" allowReadonly />
+        <AlbumField albums={albums} value={album} onChange={setAlbum} rootLabel={canRoot ? "未归类" : "(请选择相册)"} title="选择参考图所在相册" allowReadonly />
         <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
           {items.map((it) => {
             const n = picked.findIndex((x) => x.ref === `m:${it.id}`);

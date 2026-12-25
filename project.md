@@ -417,6 +417,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `keys` | 下载密钥管理 | admin | ✗ |
 | `users` | 用户管理(只能创建/改动/禁用/删除/重置**严格低于自己称号**的账户,也只能授予严格低于自己的称号;admin 不受限,env 管理员不可动) | admin | ✗ |
 | `settings` | 站点设置(外观/启动页/图标/时区/游客开关) | admin | ✗ |
+| `imagegen` | AI 生图工作台(配置 / 任务 / 上传参考图按账户隔离;参考图只能取自该称号可见的相册) | admin | ✗ |
 | `perms` | 权限管理(**固定只属于 admin**,不可分配) | admin | ✗ |
 
 **默认矩阵与 v1.5.x 的四角色完全兼容**:原 `manager` 的权限集合(browse.private/upload/media.edit/media.delete/album.manage/original/status/notice.publish)不变,`uploader`、`viewer` 不变;新增的 `editor`、`curator` 位于 uploader 与 manager 之间。
@@ -668,7 +669,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 - `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
-- `tasks.ts`:任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
+- `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
 ## 7. 关键流程
 
@@ -1079,7 +1080,9 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/share/:token/m/:id/hd` | public | `t` | 带水印 HD 预览 |
 | GET `/share/:token/m/:id/stream` | public | `t` | 视频播放(沿用播放令牌与 Range) |
 
-### 8.16 生图工作台(定义在 `server/api/imagegen.ts`,全部需要 `settings` 权限)
+### 8.16 生图工作台(定义在 `server/api/imagegen.ts`,全部需要 `imagegen` 权限,默认仅 admin,可在权限管理中授予其他称号)
+
+**多账户隔离(v1.6.19)**:接口配置(含加密 Key)存 `pgs_settings` 的 `imagegen:<用户id>`,任务带 `ownerId`,上传参考图放 `DATA_DIR/imagegen/refs/<账户目录>/`;所有读写按当前账户过滤,别人的任务 / 参考图一律 404。旧版全局配置(key=`imagegen`)与旧任务由第一位读取的管理员认领。创建任务另需 `upload` 权限(结果按上传入库);相册图片参考图每次读取都按**当前账户**重新校验可见性(收回 `browse.private` 后私有相册 / 未归类立即不可用,抽图相册、固定参考图、目标相册同理)。
 
 | 接口 | 说明 |
 |---|---|
@@ -1089,7 +1092,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | DELETE `/imagegen/profiles/:id` | 删除配置 |
 | POST `/imagegen/models/all` | 统一模型列表:返回 `{groups:[{profileId,name,models,source:manual\|remote,error?}]}`;手填了模型名的配置直接列出,没填的并行请求各自的 `/models` |
 | POST `/imagegen/models` | 拉取某配置(`profileId`,缺省=当前)的模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
-| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB) |
+| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB;每账户最多保留 120 张) |
 | GET `/imagegen/refs/:id` | 预览已上传的参考图 |
 | GET `/imagegen/tasks` | 任务列表与进度 |
 | POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote, profileId?, fallbackIds[], batch, targetCount}` |
