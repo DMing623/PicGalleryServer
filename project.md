@@ -219,6 +219,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / webdav,materialize()
    │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`
+   │   ├─ storage/derived-remote.ts   WebDAV 媒体的派生图(缩略图 / 预览图)可选存放到同一服务器的某个文件夹:`offloadDerived`(生成后上传并删本地)、`fetchRemoteDerived`(读取时带小型内存 LRU)、`removeRemoteDerived`、`migrateDerivedToRemote`(把已有本地派生图后台迁走)
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
    │   │   ├─ cache.ts                无水印基图 + 游客水印成品磁盘缓存(LRU+TTL+版本号)、失效代数、统计
@@ -336,6 +337,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
            ├─ AdminTabs.tsx           导出 AlbumManager(文件夹式导航 + 目录挂载对话框,内嵌 DirTree 目录树选择;「☁ 挂载 WebDAV」见 `WebdavMountDialog.tsx`)/BlocklistTab/KeysTab/UsersTab
+           ├─ WebdavConnections.tsx   「相册管理」里的「WebDAV 连接」卡片:列出已登记连接,切换派生图(缩略图 / 预览图)存放在本地还是 WebDAV 某个文件夹(可选「同时迁移已有」),调用 `/webdav/mounts`
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认(底部吸附条复用 `.set-savebar`)
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
@@ -856,6 +858,8 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | POST `/albums/mount` | album.mount | `{path(绝对路径), name?, parent?, recursive?=true, visibility?, scan?=true}` | **挂载服务器目录**为相册,默认立即异步扫描,子目录自动生成嵌套子相册;受 `ALLOWED_MOUNT_ROOTS` 约束。201 |
 | POST `/albums/mount-webdav` | album.mount | `{url, username?, password?, path?(远端目录,相对 url,默认根), name?, parent?, visibility?, readonly?=true, scan?=true}` | **挂载 WebDAV 目录**为相册:先 PROPFIND 校验连接/认证/目录,再登记连接(密码加密保存)并建 `storage=webdav` 相册,默认立即异步扫描。重叠/重复挂载 409;认证失败/不可达 400(`webdav_auth`/`webdav_unreachable`) |
 | POST `/webdav/browse` | album.mount | `{url, username?, password?, path?}` | **验证连接并列出子目录**(挂载对话框用):`{path, dirs[], files}`;不保存任何凭据 |
+| GET `/webdav/mounts` | album.mount | — | 已登记的 WebDAV 连接(**不含密码**):`{mounts:[{id,url,username,createdAt,derived(local\|webdav),derivedDir}]}` |
+| PATCH `/webdav/mounts/:id` | album.mount | `{derived?(local\|webdav), derivedDir?, migrate?}` | 修改该连接的派生图存放位置;`migrate=true` 且改为 webdav 时把已有本地派生图后台迁到 WebDAV,返回 `{derived, derivedDir, migrate}` |
 | GET `/fs/browse` | album.mount | `path` | `{path,parent,dirs[]}`,挂载对话框文件树按需懒加载子目录 |
 | GET `/fs/roots` | album.mount | — | `{roots:[{path,kind(root\|volume),label,fstype?,total?,free?}]}`:**自动探测**可挂载的起点目录(允许范围根目录 + 系统挂载卷),挂载对话框文件树的根节点 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
