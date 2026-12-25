@@ -93,12 +93,12 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
  *    有改动时亮起并提示「有 N 处改动未保存」;传 `onDiscard` 时多一个「放弃修改」。
  */
 export function SaveBar({
-  onSave, busy, msg, err, label = "保存设置", dirty, onDiscard,
-}: { onSave: () => void; busy?: boolean; msg?: string; err?: string; label?: string; dirty?: number; onDiscard?: () => void }) {
+  onSave, busy, msg, err, label = "保存设置", dirty, onDiscard, inline = false,
+}: { onSave: () => void; busy?: boolean; msg?: string; err?: string; label?: string; dirty?: number; onDiscard?: () => void; inline?: boolean }) {
   const tracked = dirty !== undefined;
   const none = tracked && dirty === 0;
   return (
-    <div className="set-savebar">
+    <div className={`set-savebar ${inline ? "set-savebar-inline" : ""}`}>
       <span className="min-w-0 flex-1 truncate text-sm" role="status">
         {err ? (
           <span className="text-red-600">{err}</span>
