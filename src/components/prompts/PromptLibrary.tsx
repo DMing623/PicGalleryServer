@@ -155,7 +155,7 @@ function Library({ active }: { active: boolean }) {
     <div className="mx-auto max-w-3xl space-y-3 px-3">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn !px-3 !py-1.5 text-sm" onClick={() => navigateApp("/settings#other")}>← 返回设置</button>
-        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">
+        <h1 className="min-w-[10rem] flex-1 truncate text-lg font-semibold">
           Prompt 记录
           {list && <span className="muted ml-2 text-xs font-normal">{list.length} 条</span>}
         </h1>

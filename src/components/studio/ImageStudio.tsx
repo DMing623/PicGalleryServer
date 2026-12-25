@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
 import { api } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
+import { PromptPicker, SaveToLibrary } from "../prompts/dialogs";
+import { takeStudioPrompt } from "../prompts/handoff";
 import { navigateApp, useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 import { Switch } from "../settings/ui";
@@ -17,6 +19,8 @@ const DRAFT_KEY = "pgs-studio-draft";
 
 const EMPTY = {
   prompt: "",
+  /** 提示词来自哪条 Prompt 记录(用于「覆盖 / 分支」保存) */
+  promptId: "",
   model: "",
   ratio: "auto",
   res: "1K" as Resolution,
@@ -87,6 +91,16 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     const t = setTimeout(() => localStorage.setItem(DRAFT_KEY, JSON.stringify(d)), 300);
     return () => clearTimeout(t);
   }, [d, restored]);
+
+  // Prompt 记录页点「去生图」带过来的提示词:只填文本框,其它参数保持原样(须在草稿恢复之后,否则会被覆盖)
+  useEffect(() => {
+    if (!restored || !active) return;
+    const handoff = takeStudioPrompt();
+    if (handoff) set(handoff);
+  }, [restored, active, set]);
+
+  const [library, setLibrary] = useState<"" | "pick" | "save">("");
+  const [librarySaved, setLibrarySaved] = useState("");
 
   const producedRef = useRef<number | null>(null);
   const refresh = useCallback(async () => {
@@ -266,6 +280,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
       if (a === "reuse") {
         set({
           prompt: p.prompt,
+          promptId: "",
           model: p.model,
           custom: p.size,
           useCustom: !!p.size,
@@ -381,7 +396,12 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
 
         <section className="panel space-y-3 rounded-2xl p-3">
           <Field label="提示词">
-            <textarea className="field min-h-28 resize-y" placeholder="描述想生成的画面…" value={d.prompt} maxLength={LIMITS.prompt} onChange={(e) => set({ prompt: e.target.value })} />
+            <textarea className="field min-h-28 resize-y" placeholder="描述想生成的画面…" value={d.prompt} maxLength={LIMITS.prompt} onChange={(e) => { setLibrarySaved(""); set(e.target.value ? { prompt: e.target.value } : { prompt: "", promptId: "" }); }} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className="btn !px-2.5 !py-1 text-xs" onClick={() => setLibrary("pick")}>📥 从记录导入</button>
+              <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={!d.prompt.trim()} onClick={() => setLibrary("save")}>💾 保存到记录</button>
+              {librarySaved && <span className="muted min-w-0 truncate text-xs" role="status">✓ 已保存「{librarySaved}」</span>}
+            </div>
           </Field>
           <Field label="模型">
             <div className="flex gap-2">
@@ -516,6 +536,28 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
         )}
       </section>
 
+      {library === "pick" && (
+        <PromptPicker
+          onClose={() => setLibrary("")}
+          onPick={(p) => {
+            set({ prompt: p.content, promptId: p.id });
+            setLibrarySaved("");
+            setLibrary("");
+          }}
+        />
+      )}
+      {library === "save" && (
+        <SaveToLibrary
+          content={d.prompt}
+          sourceId={d.promptId}
+          onClose={() => setLibrary("")}
+          onSaved={(p) => {
+            set({ promptId: p.id });
+            setLibrarySaved(p.title);
+            setLibrary("");
+          }}
+        />
+      )}
       {picker && (
         <RefPicker canRoot={can("browse.private")} albums={albums} initial={d.fixedRefs} max={LIMITS.refsPerRequest} onClose={() => setPicker(false)} onConfirm={(refs) => { set({ fixedRefs: refs }); setPicker(false); }} />
       )}
