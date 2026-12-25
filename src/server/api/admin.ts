@@ -287,8 +287,12 @@ async function storageSplit(disk: Awaited<ReturnType<typeof fs.statfs>> | null) 
     });
   }
   // 目录体积:后台计算,缓存 5 分钟;首次最多等 800ms,拿不到返回 null(前端显示「统计中」)
-  const derivedBytes = (await slow("dir:derived", 300_000, () => dirBytes(dirs.derived), 800)) ?? null;
-  const cacheBytes = (await slow("dir:cache", 300_000, () => dirBytes(`${config.dataDir}/cache`), 800)) ?? null;
+  const [derivedRaw, cacheRaw] = await Promise.all([
+    slow("dir:derived", 300_000, () => dirBytes(dirs.derived), 800),
+    slow("dir:cache", 300_000, () => dirBytes(`${config.dataDir}/cache`), 800),
+  ]);
+  const derivedBytes = derivedRaw ?? null;
+  const cacheBytes = cacheRaw ?? null;
   return {
     local: {
       disk: disk ? { freeBytes: Number(disk.bavail) * Number(disk.bsize), totalBytes: Number(disk.blocks) * Number(disk.bsize) } : null,
