@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
@@ -140,8 +140,6 @@ export default function Shell({ children }: { children: ReactNode }) {
   const [upload, setUpload] = useState(false);
   // 滚动期间暂停无限动画、推迟后台轮询的 setState,让滚动只剩合成器工作(见 lib/perf.ts 与 globals.css)
   useEffect(() => installScrollWatcher(), []);
-  /** 按下瞬间(pointerdown)即切换按钮高亮,消除等待松手/路由提交的视觉延迟 */
-  const [pressingHref, setPressingHref] = useState<string | null>(null);
   /** 已挂载的主标签页:SSR 与首屏水合仅挂载当前页,水合完成后空闲预热其余标签页并常驻保活 */
   const [mounted, setMounted] = useState<{ home: boolean; albums: boolean; settings: boolean }>({
     home: false,
@@ -210,7 +208,6 @@ export default function Shell({ children }: { children: ReactNode }) {
   function onNavClick(e: React.MouseEvent<HTMLAnchorElement>, href: string) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    setPressingHref(null);
     if (pathname === href) {
       if (href === "/" && (urlQuery || kind || order !== "desc" || sort !== "time")) {
         navigateApp("/");
@@ -227,7 +224,8 @@ export default function Shell({ children }: { children: ReactNode }) {
     { href: "/albums", label: "相册", icon: "📁" },
     ...(canSettings ? [{ href: "/settings", label: "设置", icon: "⚙" }] : []),
   ];
-  const visualPath = pressingHref ?? pathname;
+  // 生图工作台是从「设置 → 其他」进入的子页,底栏仍高亮「设置」
+  const activeIndex = nav.findIndex((n) => (n.href === "/" ? pathname === "/" : pathname.startsWith(n.href) || (n.href === "/settings" && isStudio)));
 
   const showHome = isHome || mounted.home;
   const showAlbums = isAlbumsRoot || mounted.albums;
@@ -275,27 +273,15 @@ export default function Shell({ children }: { children: ReactNode }) {
       </main>
 
       <nav className={`dock glass ${IS_DEV ? "dev" : ""}`} aria-label="底部工具栏">
-        {nav.map((n) => {
-          const active = n.href === "/" ? visualPath === "/" : visualPath.startsWith(n.href);
-          return (
-            <Link
-              key={n.href}
-              href={n.href}
-              prefetch
-              onPointerDown={(e) => {
-                if (e.button === 0) setPressingHref(n.href);
-              }}
-              onPointerUp={() => setPressingHref(null)}
-              onPointerCancel={() => setPressingHref(null)}
-              onPointerLeave={() => setPressingHref(null)}
-              onClick={(e) => onNavClick(e, n.href)}
-              className={`dbtn ${active ? "on" : ""} ${pressingHref === n.href ? "pressing" : ""}`}
-            >
+        <div className="dtabs" style={{ "--n": nav.length } as CSSProperties}>
+          <span className="dtabs-pill" aria-hidden style={{ transform: `translateX(${Math.max(0, activeIndex) * 100}%)`, opacity: activeIndex < 0 ? 0 : 1 }} />
+          {nav.map((n, i) => (
+            <Link key={n.href} href={n.href} prefetch draggable={false} aria-current={i === activeIndex ? "page" : undefined} onClick={(e) => onNavClick(e, n.href)} className="dtab">
               <span aria-hidden>{n.icon}</span>
               <span>{n.label}</span>
             </Link>
-          );
-        })}
+          ))}
+        </div>
         {isGallery && (
           <>
             <span className="dsep" />
