@@ -13,10 +13,11 @@ import { blockedExtKeys, blockedFolderRoots, FOLDER_KIND, invalidateBlocklist, n
 import { config, dirs } from "./config";
 import { E } from "./http";
 import { removeDerived } from "./media/derive";
+import { removeRemoteDerived } from "./storage/derived-remote";
 import { detectKind, randomId } from "./media/types";
 import { cancelRetry, enqueue } from "./queue";
 import { driverFor, isStorageCode } from "./storage";
-import { browseDav, cleanRel, davRootPath, ensureDir, getMount, listDir, normalizeDavUrl, parseDavRoot, registerMount } from "./storage/webdav";
+import { browseDav, cleanRel, davRootPath, dropMountIfUnused, ensureDir, getMount, getMountOpts, listDir, normalizeDavUrl, parseDavRoot, registerMount, removeDavDir, resolveDavUrl, type DavDerivedOpts } from "./storage/webdav";
 import { getSite } from "./settings";
 import { deleteKeysForMedia } from "./keys";
 
@@ -235,6 +236,8 @@ export async function albumDtos(
       rootPath: showPath ? a.rootPath : null,
       /** 挂载目录下的子文件夹相册:删除时整个文件夹进入删除黑名单(只占一条记录) */
       mountSub: a.kind === "mounted" && !!ancestorMountOf(mountRoots, a.rootPath),
+      /** WebDAV 相册下的子文件夹相册:删除时可选「同时删云端」,不勾选则整个文件夹进删除黑名单 */
+      davSub: isDavAlbum(a) && davParentOf(t, a) !== null,
       visibility: a.visibility,
       readonly: a.readonly,
       effectivePublic: t.publicIds.has(a.id),
@@ -679,6 +682,7 @@ export async function deleteMediaByIds(
         }
       }
       await removeDerived(r.id).catch(() => undefined);
+      if (r.storage === "webdav") await removeRemoteDerived(r.id, r.storage, r.storageKey).catch(() => undefined);
     }
   }
   if (block) invalidateBlocklist();
@@ -900,10 +904,75 @@ export async function withMoveLock<T>(id: string, fn: () => Promise<T>): Promise
   }
 }
 
+/**
+ * 删除 WebDAV 相册(v1.6.19):
+ *  - 勾选「同时删除云端」(purge):相册必须可写;递归删除远端目录,再清理相册与记录(挂载根不允许物理删除整个服务器目录);
+ *  - 不勾选:子文件夹整体写入删除黑名单(`kind='folder'`,storage=webdav,key=`<连接>/<路径>`),云端保留、扫描不再收录,可在设置 → 删除黑名单 解除;
+ *    挂载根只解除登记。
+ */
+async function deleteDavAlbum(t: Tree, a: AlbumRow, opts: { purge: boolean; user?: AuthUser | null }) {
+  const root = parseDavRoot(a.rootPath)!;
+  const sub = davParentOf(t, a);
+  const parent = a.parentId ?? null;
+  const parentRow = parent ? t.byId.get(parent) : undefined;
+  if (opts.purge) {
+    if (!sub) throw E.forbidden("不能物理删除挂载根目录对应的整个 WebDAV 目录;请不勾选「同时删除云端」仅解除挂载");
+    if (a.readonly) throw E.forbidden("该 WebDAV 相册是只读的,不能删除云端文件;请先在相册设置里改为可写");
+  }
+  const all = descendants(t, a.id);
+  // 用户放在其下的非 WebDAV 子相册(如本地受管相册)上移到父级,不随之删除
+  const davIds = all.filter((id) => {
+    const n = t.byId.get(id);
+    return n && isDavAlbum(n);
+  });
+  const davSet = new Set(davIds);
+  for (const id of all) {
+    const m = t.byId.get(id);
+    if (m && !davSet.has(id) && m.parentId && davSet.has(m.parentId)) {
+      await relocateManagedAlbum(t, m, parent);
+      await db.update(albums).set({ parentId: parent }).where(eq(albums.id, m.id));
+    }
+  }
+  const rows = await db.select({ id: media.id, size: media.size }).from(media).where(inArray(media.albumId, davIds));
+  if (opts.purge) await removeDavDir(root.mountId, root.rel); // 先删云端:失败就整体中止,不留半截状态
+  if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), false, { user: opts.user, block: false });
+  if (!opts.purge && sub) {
+    const folderKey = `${root.mountId}/${root.rel}`;
+    const info: FolderInfo = {
+      code: a.code, name: a.name, description: a.description, parentId: parent, parentCode: parentRow?.code ?? null,
+      visibility: a.visibility === "public" ? "public" : "private", readonly: a.readonly, sortOrder: a.sortOrder,
+      files: rows.length, size: rows.reduce((n, r) => n + Number(r.size || 0), 0), albums: davIds.length,
+    };
+    const nested = await nestedBlockIds(folderKey, "webdav");
+    await db.transaction(async (tx) => {
+      if (nested.length) await tx.delete(blocklist).where(inArray(blocklist.id, nested));
+      await tx.delete(albums).where(inArray(albums.id, davIds));
+      await tx
+        .insert(blocklist)
+        .values({
+          id: randomId(14), mediaId: null, albumId: parent, albumCode: parentRow?.code ?? null, kind: FOLDER_KIND,
+          filename: a.name, mime: "inode/directory", size: info.size, storage: "webdav", storageKey: folderKey,
+          meta: { folder: info }, note: a.description ?? "", createdBy: opts.user?.id ?? null,
+        })
+        .onConflictDoNothing();
+    });
+    invalidateBlocklist();
+  } else {
+    await db.delete(albums).where(inArray(albums.id, davIds));
+  }
+  invalidateAlbums();
+  if (!sub) {
+    // 挂载根被移除:没有别的相册引用该连接时清理登记
+    const left = (await loadTree()).rows.some((r) => parseDavRoot(r.rootPath)?.mountId === root.mountId);
+    await dropMountIfUnused(root.mountId, left).catch(() => undefined);
+  }
+}
+
 export async function deleteAlbum(code: string, opts: { media: "move" | "delete"; purge: boolean; user?: AuthUser | null }) {
   const t = await loadTree();
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
+  if (isDavAlbum(a)) return deleteDavAlbum(t, a, opts);
   if (a.kind === "mounted") {
     // 挂载相册:仅解除登记(连同自动生成的挂载子相册,含已被调整过 parent 层级的物理子目录挂载),绝不删除服务器上的文件(除非 purge);
     // 若用户曾把受管相册移动/创建到该挂载相册子树下,将其上移到父级(或顶层)而不能随挂载一并删除。
@@ -1423,6 +1492,14 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
 
 /* ---------- WebDAV 挂载 ---------- */
 
+/** 同一 WebDAV 连接下的上级 WebDAV 相册(没有 = 它是挂载根) */
+export function davParentOf(t: Tree, a: AlbumRow): AlbumRow | null {
+  const me = parseDavRoot(a.rootPath);
+  const p = a.parentId ? t.byId.get(a.parentId) : undefined;
+  const po = p ? parseDavRoot(p.rootPath) : null;
+  return p && me && po && po.mountId === me.mountId && isDavAlbum(p) ? p : null;
+}
+
 /** 该相册是否是 WebDAV 相册(storage=webdav 且 rootPath 为 dav://…) */
 export function isDavAlbum(a: Pick<AlbumRow, "storage" | "rootPath">): boolean {
   return a.storage === "webdav" && !!parseDavRoot(a.rootPath);
@@ -1437,7 +1514,7 @@ function davFolderName(name: string): string {
 /** 挂载一个 WebDAV 目录为相册:先验证连接与目录,再登记连接并创建(受管 · WebDAV)相册,可选立即扫描 */
 export async function mountWebdav(input: {
   url: unknown; username?: unknown; password?: unknown; path?: unknown; name?: unknown; parent?: string | null;
-  visibility?: unknown; readonly?: unknown; scan?: boolean;
+  visibility?: unknown; readonly?: unknown; scan?: boolean; derived?: unknown; derivedDir?: unknown;
 }) {
   const creds = {
     url: normalizeDavUrl(input.url),
@@ -1445,9 +1522,11 @@ export async function mountWebdav(input: {
     password: typeof input.password === "string" ? input.password : "",
   };
   const rel = cleanRel(typeof input.path === "string" ? input.path : "");
-  await browseDav(creds, rel); // 连接 / 认证 / 目录存在性校验(失败直接抛出具体原因)
+  // 连接 / 认证 / 目录存在性校验(失败直接抛出具体原因);同时纠正 http↔https 与重定向,登记最终可用的地址
+  const probed = await browseDav(creds, rel);
+  creds.url = probed.url;
   const t = await loadTree();
-  const mountId = await registerMount(creds);
+  const mountId = await registerMount(creds, { derived: input.derived === "webdav" ? "webdav" : "local", derivedDir: typeof input.derivedDir === "string" ? input.derivedDir : undefined } as Partial<DavDerivedOpts>);
   const rootPath = davRootPath(mountId, rel);
   for (const r of t.rows) {
     const o = parseDavRoot(r.rootPath);
@@ -1505,7 +1584,8 @@ async function scanDavOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: 
   const items = await listDir(mount, root.rel);
   const keyOf = (p: string) => `${root.mountId}/${p}`;
   const files = items.filter((x) => !x.isDir && !x.name.startsWith(".") && detectKind(x.name) && !blocked.has(keyOf(x.path)));
-  const subdirs = items.filter((x) => x.isDir && !x.name.startsWith(".") && !SKIP_DIR.test(x.name) && !blocked.has(keyOf(x.path)));
+  const derivedDir = (await getMountOpts(root.mountId)).derivedDir;
+  const subdirs = items.filter((x) => x.isDir && !x.name.startsWith(".") && !SKIP_DIR.test(x.name) && !blocked.has(keyOf(x.path)) && x.path !== derivedDir);
 
   const existing = await db
     .select({ id: media.id, key: media.storageKey, size: media.size, mtimeMs: media.mtimeMs, missingAt: media.missingAt })

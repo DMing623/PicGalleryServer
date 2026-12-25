@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 import {
   albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
-  resolveAlbum, unsortedCount, updateAlbum, visibleIds, mountWebdav,
+  resolveAlbum, unsortedCount, isDavAlbum, davParentOf, updateAlbum, visibleIds, mountWebdav,
 } from "../albums";
-import { browseDav } from "../storage/webdav";
+import { migrateDerivedToRemote } from "../storage/derived-remote";
+import { derivedPath } from "../media/derive";
+import { browseDav, listMounts, setMountOpts } from "../storage/webdav";
 import { can } from "../auth";
 import { E, boolParam, readJson } from "../http";
 import { route } from "../router";
@@ -57,7 +59,7 @@ route("POST", "/albums/mount-webdav", "album.mount", async (ctx) => {
   const b = await readJson(ctx.req);
   const code = await mountWebdav({
     url: b.url, username: b.username, password: b.password, path: b.path, name: b.name, parent: (b.parent as string) || null,
-    visibility: b.visibility, readonly: b.readonly, scan: b.scan !== false,
+    visibility: b.visibility, readonly: b.readonly, scan: b.scan !== false, derived: b.derived, derivedDir: b.derivedDir,
   });
   return new Response(JSON.stringify({ ok: true, data: await albumDetail(code, ctx.user) }), {
     status: 201,
@@ -72,6 +74,20 @@ route("POST", "/webdav/browse", "album.mount", async (ctx) => {
     { url: String(b.url ?? ""), username: typeof b.username === "string" ? b.username : "", password: typeof b.password === "string" ? b.password : "" },
     typeof b.path === "string" ? b.path : "",
   );
+});
+
+/** 已登记的 WebDAV 连接(不含密码)与派生文件存放位置 */
+route("GET", "/webdav/mounts", "album.mount", async () => ({ mounts: await listMounts() }));
+
+/** 修改某连接的派生文件(缩略图 / 预览图)存放位置:{ derived: "local"|"webdav", derivedDir?, migrate? };migrate=true 时把已有本地派生图后台迁到 WebDAV */
+route("PATCH", "/webdav/mounts/:id", "album.mount", async (ctx) => {
+  const b = await readJson(ctx.req);
+  const opts = await setMountOpts(ctx.params.id, {
+    derived: b.derived === "webdav" ? "webdav" : b.derived === "local" ? "local" : undefined,
+    derivedDir: typeof b.derivedDir === "string" ? b.derivedDir : undefined,
+  });
+  const migrate = b.migrate === true && opts.derived === "webdav" ? await migrateDerivedToRemote(ctx.params.id, (id, v) => derivedPath(id, v)) : null;
+  return { ...opts, migrate };
 });
 
 route("GET", "/fs/browse", "album.mount", async (ctx) => browseDirs(ctx.q.get("path") ?? "/"));
@@ -101,8 +117,9 @@ route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
 route("DELETE", "/albums/:code", "album.manage", async (ctx) => {
   const mode = ctx.q.get("media") === "delete" ? "delete" : "move";
   const purge = boolParam(ctx.q.get("purge"));
-  const { album: a } = await resolveAlbum(ctx.params.code, ctx.user);
+  const { t, album: a } = await resolveAlbum(ctx.params.code, ctx.user);
   if (a.kind === "mounted" && !can(ctx.user, "album.mount")) throw E.forbidden("移除挂载相册需要「挂载服务器目录」权限");
+  if (isDavAlbum(a) && !davParentOf(t, a) && !can(ctx.user, "album.mount")) throw E.forbidden("移除 WebDAV 挂载根需要「挂载服务器目录」权限");
   // 物理删除文件(受管相册 media=delete,或任意 purge=1)必须具备 media.purge,不能借删相册绕过「删除可反悔」
   if ((purge || (a.kind !== "mounted" && mode === "delete")) && !can(ctx.user, "media.purge")) {
     throw E.forbidden("物理删除相册内的文件需要 media.purge 权限;请改用「文件移到上级相册」(media=move)");

@@ -467,6 +467,22 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
 
   /** 弹出删除确认框:返回是否物理删除源文件;取消返回 null */
   async function askDeleteMode(n: number, canPurge: boolean): Promise<boolean | null> {
+    // WebDAV 相册:单独的文案,说明勾选 = 同时删云端,不勾选 = 拉黑(进删除黑名单)
+    const dav = album && !isMounted && album !== "_unsorted" ? await api<{ storage?: string; readonly?: boolean }>(`/albums/${album}`).catch(() => null) : null;
+    if (dav?.storage === "webdav") {
+      const cloud = canPurge && !dav.readonly;
+      const pick = await dlg.confirmCheck({
+        title: "删除所选文件",
+        message: `即将删除 ${n} 个 WebDAV 文件。`,
+        checkLabel: cloud ? "同时删除云端 WebDAV 上的原文件(不可恢复)" : dav.readonly ? "同时删除云端原文件(该相册为只读,需先改为可写)" : "同时删除云端原文件(需要管理员权限)",
+        checkHint: "不勾选 = 拉黑:这些文件仅从本项目排除(加入删除黑名单,扫描不再收录),云端原文件保持不变;之后可在 设置 → 删除黑名单 解除。",
+        confirmText: "删除",
+        danger: true,
+      });
+      if (!pick) return null;
+      if (pick.checked && !cloud) void dlg.alert("无法删除云端文件(只读或权限不足);已按「拉黑」处理。");
+      return pick.checked && cloud;
+    }
     if (isMounted) {
       const ok = await dlg.confirm({
         title: "删除所选文件",

@@ -24,6 +24,15 @@ export interface DavCreds {
   password: string;
 }
 
+/** 派生文件(缩略图 / 预览图)的存放位置:local = 本机 DATA_DIR;webdav = 同一 WebDAV 服务器上的某个文件夹 */
+export interface DavDerivedOpts {
+  derived: "local" | "webdav";
+  /** 相对服务器根的目录(derived=webdav 时有效),默认 `.pgs-cache`;以 . 开头的目录扫描时自动忽略 */
+  derivedDir: string;
+}
+
+export const DEFAULT_DERIVED_DIR = ".pgs-cache";
+
 interface StoredMount {
   id: string;
   url: string;
@@ -31,6 +40,15 @@ interface StoredMount {
   /** iv.tag.data(base64url) */
   pass: string;
   createdAt: string;
+  derived?: "local" | "webdav";
+  derivedDir?: string;
+}
+
+export function cleanDerivedOpts(raw: Partial<DavDerivedOpts> | null | undefined): DavDerivedOpts {
+  const mode = raw?.derived === "webdav" ? "webdav" : "local";
+  const dir = cleanRel(typeof raw?.derivedDir === "string" ? raw.derivedDir : "") || DEFAULT_DERIVED_DIR;
+  if (dir.length > 200) throw E.badRequest("派生文件目录过长");
+  return { derived: mode, derivedDir: dir };
 }
 
 export interface DavEntry {
@@ -103,17 +121,19 @@ export function normalizeDavUrl(raw: unknown): string {
 }
 
 /** 登记(或复用同地址+同用户名的)挂载连接,返回挂载 id;密码有变化时更新 */
-export async function registerMount(c: DavCreds): Promise<string> {
+export async function registerMount(c: DavCreds, opts?: Partial<DavDerivedOpts>): Promise<string> {
   const url = normalizeDavUrl(c.url);
   const list = [...(await loadMounts())];
   const hit = list.find((m) => m.url === url && m.username === c.username);
+  const o = opts ? cleanDerivedOpts(opts) : null;
   if (hit) {
     hit.pass = encryptPass(c.password);
+    if (o) Object.assign(hit, o);
     await saveMounts(list);
     return hit.id;
   }
   const id = `w_${randomBytes(4).toString("hex")}`;
-  list.push({ id, url, username: c.username, pass: encryptPass(c.password), createdAt: new Date().toISOString() });
+  list.push({ id, url, username: c.username, pass: encryptPass(c.password), createdAt: new Date().toISOString(), ...(o ?? {}) });
   await saveMounts(list);
   return id;
 }
@@ -126,6 +146,27 @@ export async function getMount(id: string): Promise<(DavCreds & { id: string }) 
   } catch {
     return null;
   }
+}
+
+export async function getMountOpts(id: string): Promise<DavDerivedOpts> {
+  const m = (await loadMounts()).find((x) => x.id === id);
+  return cleanDerivedOpts({ derived: m?.derived, derivedDir: m?.derivedDir });
+}
+
+/** 修改某连接的派生文件存放位置(只影响之后生成的派生文件) */
+export async function setMountOpts(id: string, opts: Partial<DavDerivedOpts>): Promise<DavDerivedOpts> {
+  const list = [...(await loadMounts())];
+  const m = list.find((x) => x.id === id);
+  if (!m) throw E.notFound("WebDAV 连接不存在");
+  const o = cleanDerivedOpts({ derived: opts.derived ?? m.derived, derivedDir: opts.derivedDir ?? m.derivedDir });
+  Object.assign(m, o);
+  await saveMounts(list);
+  return o;
+}
+
+/** 已登记的连接(不含密码) */
+export async function listMounts(): Promise<Array<{ id: string; url: string; username: string; createdAt: string } & DavDerivedOpts>> {
+  return (await loadMounts()).map((m) => ({ id: m.id, url: m.url, username: m.username, createdAt: m.createdAt, ...cleanDerivedOpts({ derived: m.derived, derivedDir: m.derivedDir }) }));
 }
 
 /** 没有任何相册再引用某连接时清理其登记(删除相册后调用) */
@@ -172,20 +213,130 @@ function target(c: DavCreds, rel: string, isDir = false): string {
   return p ? `${base}/${p}${isDir ? "/" : ""}` : `${base}/`;
 }
 
+const sameHost = (a: string, b: string) => new URL(a).hostname === new URL(b).hostname;
+
 async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: boolean; timeoutMs?: number } = {}): Promise<Response> {
   const { dir, timeoutMs, ...rest } = init;
   try {
-    return await fetch(target(c, rel, dir), {
-      redirect: "follow",
-      ...rest,
-      headers: { ...authHeader(c), ...(rest.headers as Record<string, string> | undefined) },
-      signal: rest.signal ?? AbortSignal.timeout(timeoutMs ?? DAV_TIMEOUT_MS),
-    });
+    const start = target(c, rel, dir);
+    let url = start;
+    // 手动跟随重定向:http→https(或换端口)时 fetch 会因「跨源」丢掉 Authorization 导致 401;
+    // 这里在主机名不变时保留凭据。带请求体的流式上传无法重放,不跟随(请把挂载地址改成最终地址)。
+    const canFollow = rest.body == null;
+    for (let hop = 0; ; hop++) {
+      const res = await fetch(url, {
+        ...rest,
+        redirect: canFollow ? "manual" : "follow",
+        headers: { ...(sameHost(url, start) ? authHeader(c) : {}), ...(rest.headers as Record<string, string> | undefined) },
+        signal: rest.signal ?? AbortSignal.timeout(timeoutMs ?? DAV_TIMEOUT_MS),
+      });
+      const loc = res.headers.get("location");
+      if (canFollow && res.status >= 300 && res.status < 400 && loc && hop < 5) {
+        await res.body?.cancel().catch(() => undefined);
+        url = new URL(loc, url).toString();
+        continue;
+      }
+      return res;
+    }
   } catch (e) {
     const err = e as Error & { cause?: { code?: string; message?: string } };
     const reason = err.cause?.code || err.cause?.message || err.message;
     throw E.badRequest(`无法连接 WebDAV 服务器:${reason}`, "webdav_unreachable");
   }
+}
+
+/**
+ * 挂载 / 浏览前先探测「真正可用的地址」:
+ *  - 用户填 http 但服务器强制跳转 https(或相反)→ 采用跳转后的协议与端口;
+ *  - 连接失败(如在 https 端口上走 http,TLS 握手失败)→ 自动换另一种协议再试一次。
+ * 返回最终地址与一条给用户看的说明(未调整时为空)。
+ */
+export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: string }> {
+  const first = normalizeDavUrl(c.url);
+  const probe = async (base: string): Promise<{ status: number; final: URL }> => {
+    let cur = `${base}/`;
+    for (let hop = 0; hop < 6; hop++) {
+      const res = await fetch(cur, {
+        method: "PROPFIND",
+        redirect: "manual",
+        headers: { depth: "0", ...(sameHost(cur, base) ? authHeader(c) : {}) },
+        signal: AbortSignal.timeout(15_000),
+      });
+      await res.body?.cancel().catch(() => undefined);
+      const loc = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && loc) {
+        cur = new URL(loc, cur).toString();
+        continue;
+      }
+      return { status: res.status, final: new URL(cur) };
+    }
+    throw new Error("重定向次数过多");
+  };
+  const adopt = (base: string, final: URL): string => {
+    const b = new URL(base);
+    // 只采用协议 / 主机 / 端口的变化;路径被改写成别的位置(如登录页)时保留原路径
+    const same = final.pathname.replace(/\/+$/, "") === b.pathname.replace(/\/+$/, "");
+    b.protocol = final.protocol;
+    b.host = final.host;
+    if (same) b.pathname = final.pathname;
+    return b.toString().replace(/\/+$/, "");
+  };
+  let firstErr: unknown = null;
+  try {
+    const r = await probe(first);
+    const url = adopt(first, r.final);
+    return { url, note: url !== first ? `服务器把 ${first} 重定向到了 ${url},已自动改用后者` : "" };
+  } catch (e) {
+    firstErr = e;
+  }
+  const alt = new URL(first);
+  alt.protocol = alt.protocol === "https:" ? "http:" : "https:";
+  const altUrl = alt.toString().replace(/\/+$/, "");
+  try {
+    const r = await probe(altUrl);
+    const url = adopt(altUrl, r.final);
+    return { url, note: `${first} 无法连接,已自动改用 ${url}` };
+  } catch {
+    const err = firstErr as Error & { cause?: { code?: string; message?: string } };
+    throw E.badRequest(`无法连接 WebDAV 服务器:${err.cause?.code || err.cause?.message || err.message}(已同时尝试 http 与 https)`, "webdav_unreachable");
+  }
+}
+
+/** 查询服务器配额(RFC 4331);服务器不支持时返回 null */
+export async function quotaOf(c: DavCreds): Promise<{ used: number | null; available: number | null } | null> {
+  try {
+    const res = await davFetch(c, "", {
+      method: "PROPFIND",
+      headers: { depth: "0", "content-type": "application/xml" },
+      body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>',
+      timeoutMs: 8000,
+    });
+    if (res.status !== 207 && res.status !== 200) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const xml = await res.text();
+    const n = (name: string) => {
+      const v = tag(xml, name);
+      const x = v === null ? NaN : Number(unxml(v.trim()));
+      return Number.isFinite(x) && x >= 0 ? x : null;
+    };
+    const used = n("quota-used-bytes");
+    const available = n("quota-available-bytes");
+    return used === null && available === null ? null : { used, available };
+  } catch {
+    return null;
+  }
+}
+
+/** 递归删除远端目录(DELETE 集合) */
+export async function removeDavDir(mountId: string, rel: string): Promise<void> {
+  const m = await getMount(mountId);
+  if (!m) throw E.badRequest("WebDAV 连接已不存在,请重新挂载", "webdav_mount_missing");
+  if (!cleanRel(rel)) throw E.forbidden("不能删除 WebDAV 服务器根目录");
+  const res = await davFetch(m, rel, { method: "DELETE", dir: true, timeoutMs: 120_000 });
+  await res.body?.cancel().catch(() => undefined);
+  if (res.status >= 300 && res.status !== 404) httpFail(res, `删除目录 ${rel}`);
 }
 
 /* ---------- PROPFIND ---------- */
@@ -253,9 +404,12 @@ export async function listDir(c: DavCreds, rel: string): Promise<DavEntry[]> {
 }
 
 /** 验证连接并列出某目录下的子目录(rel 为空 = 服务器根) */
-export async function browseDav(c: DavCreds, rel: string): Promise<{ path: string; dirs: string[]; files: number }> {
-  const items = await listDir({ ...c, url: normalizeDavUrl(c.url) }, rel);
+export async function browseDav(c: DavCreds, rel: string): Promise<{ path: string; dirs: string[]; files: number; url: string; note: string }> {
+  const r = await resolveDavUrl(c);
+  const items = await listDir({ ...c, url: r.url }, rel);
   return {
+    url: r.url,
+    note: r.note,
     path: cleanRel(rel),
     dirs: items.filter((x) => x.isDir).map((x) => x.name).sort((a, b) => a.localeCompare(b, "zh")),
     files: items.filter((x) => !x.isDir).length,

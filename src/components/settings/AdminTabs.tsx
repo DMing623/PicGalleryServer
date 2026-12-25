@@ -12,6 +12,7 @@ import AlbumField from "../AlbumField";
 import { useApp } from "../AppProvider";
 import DirTree from "../DirTree";
 import { useDialog } from "../DialogProvider";
+import WebdavConnections from "./WebdavConnections";
 import WebdavMountDialog from "./WebdavMountDialog";
 
 /* ============ 相册管理 + 目录挂载 ============ */
@@ -342,6 +343,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
           </p>
         )}
       </div>
+      {can("album.mount") && <WebdavConnections reloadKey={albums.length} />}
       {mountOpen && <MountDialog albums={albums} onClose={() => setMountOpen(false)} onDone={load} />}
       {davOpen && <WebdavMountDialog albums={albums} onClose={() => setDavOpen(false)} onDone={load} />}
     </div>
