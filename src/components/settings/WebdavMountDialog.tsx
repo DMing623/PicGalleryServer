@@ -217,7 +217,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
                   <p className="muted mt-1 text-xs">
                     {derived === "webdav"
                       ? "生成后上传到该文件夹(相对 WebDAV 地址根目录),本机不保留副本;需要账号有写权限,与「只读挂载」无关。文件夹名以 . 开头时扫描会自动忽略。视频转码 / 高清预览缓存有容量上限,始终放本机。之后可在「相册管理」里修改。"
-                      : "缩略图与预览图保存在本机 DATA_DIR/derived。WebDAV 占大头、本机空间紧张时可改放 WebDAV。"}
+                      : "缩略图与预览图保存在本机 DATA_DIR/derived。WebDAV 占大头、本机空间紧张时可改放 WebDAV。视频转码 / Fast Start / 高清预览是有容量上限的本机缓存(超限自动淘汰最久未用的),不随此选项迁移。"}
                   </p>
                 </div>
               </div>

@@ -253,14 +253,14 @@ async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: bo
  */
 export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: string }> {
   const first = normalizeDavUrl(c.url);
-  const probe = async (base: string): Promise<{ status: number; final: URL }> => {
+  const probe = async (base: string, outer?: AbortSignal): Promise<{ status: number; final: URL }> => {
     let cur = `${base}/`;
     for (let hop = 0; hop < 6; hop++) {
       const res = await fetch(cur, {
         method: "PROPFIND",
         redirect: "manual",
         headers: { depth: "0", ...(sameHost(cur, base) ? authHeader(c) : {}) },
-        signal: AbortSignal.timeout(15_000),
+        signal: outer ? AbortSignal.any([outer, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
       });
       await res.body?.cancel().catch(() => undefined);
       const loc = res.headers.get("location");
@@ -281,6 +281,47 @@ export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: s
     if (same) b.pathname = final.pathname;
     return b.toString().replace(/\/+$/, "");
   };
+  const alt = new URL(first);
+  alt.protocol = alt.protocol === "https:" ? "http:" : "https:";
+  const altUrl = alt.toString().replace(/\/+$/, "");
+  const fail = (e: unknown): never => {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    throw E.badRequest(`无法连接 WebDAV 服务器:${err.cause?.code || err.cause?.message || err.message}(已同时尝试 http 与 https)`, "webdav_unreachable");
+  };
+
+  // 用户填的是 http:公网 http 端口常被防火墙「丢包」(不拒绝也不应答),等满 15 秒才换 https 体验很差。
+  // 这里 2.5 秒仍无结果就并行再试 https,谁先成功用谁(升级到 https 不会泄露凭据);另一路立即取消。
+  if (new URL(first).protocol === "http:") {
+    const acFirst = new AbortController();
+    const acAlt = new AbortController();
+    let trigger: () => void = () => undefined;
+    let altStarted = false;
+    const delayed = new Promise<{ r: { status: number; final: URL }; base: string }>((resolve, reject) => {
+      trigger = () => {
+        if (altStarted) return;
+        altStarted = true;
+        probe(altUrl, acAlt.signal).then((r) => resolve({ r, base: altUrl }), reject);
+      };
+    });
+    const timer = setTimeout(() => trigger(), 2500);
+    const primary = probe(first, acFirst.signal).then((r) => ({ r, base: first }));
+    primary.catch(() => trigger());
+    try {
+      const won = await Promise.any([primary, delayed]);
+      const viaAlt = won.base === altUrl;
+      (viaAlt ? acFirst : acAlt).abort();
+      const url = adopt(won.base, won.r.final);
+      if (viaAlt) return { url, note: `${first} 无法连接,已自动改用 ${url}` };
+      return { url, note: url !== first ? `服务器把 ${first} 重定向到了 ${url},已自动改用后者` : "" };
+    } catch (e) {
+      return fail((e as AggregateError).errors?.[0] ?? e);
+    } finally {
+      clearTimeout(timer);
+      acFirst.abort();
+      acAlt.abort();
+    }
+  }
+
   let firstErr: unknown = null;
   try {
     const r = await probe(first);
@@ -289,16 +330,12 @@ export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: s
   } catch (e) {
     firstErr = e;
   }
-  const alt = new URL(first);
-  alt.protocol = alt.protocol === "https:" ? "http:" : "https:";
-  const altUrl = alt.toString().replace(/\/+$/, "");
   try {
     const r = await probe(altUrl);
     const url = adopt(altUrl, r.final);
     return { url, note: `${first} 无法连接,已自动改用 ${url}` };
   } catch {
-    const err = firstErr as Error & { cause?: { code?: string; message?: string } };
-    throw E.badRequest(`无法连接 WebDAV 服务器:${err.cause?.code || err.cause?.message || err.message}(已同时尝试 http 与 https)`, "webdav_unreachable");
+    return fail(firstErr);
   }
 }
 

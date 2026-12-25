@@ -218,7 +218,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/gate.ts                 /gate/*  入口门禁(info/challenge/solve/sigil 对游客开放;config/revoke 需 settings,§8.14)
    │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / webdav,materialize()
-   │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`
+   │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`、`resolveDavUrl`(验证连接前探测可用协议:填 http 时 2.5 秒无响应就并行再试 https、谁先成功用谁,避免公网 http 端口被丢包时空等 15 秒;填 https 失败才回退 http,不会把凭据降级到明文竞速)
    │   ├─ storage/derived-remote.ts   WebDAV 媒体的派生图(缩略图 / 预览图)可选存放到同一服务器的某个文件夹:`offloadDerived`(生成后上传并删本地)、`fetchRemoteDerived`(读取时带小型内存 LRU)、`removeRemoteDerived`、`migrateDerivedToRemote`(把已有本地派生图后台迁走)
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
