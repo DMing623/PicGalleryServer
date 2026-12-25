@@ -375,7 +375,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             </div>
           </Field>
 
-          <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见,3 天后自动清理`}>
+          <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见:未使用 6 小时、已用于任务 3 天后自动清理,删除任务时立即清除`}>
             <div className="flex flex-wrap gap-1.5">
               {d.fixedRefs.map((r) => (
                 <span key={r.ref} className="relative h-16 w-16 overflow-hidden rounded-xl" title={r.name}>
