@@ -19,6 +19,7 @@ import { corruptSummary, purgeCorrupt } from "../media/corrupt";
 import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
 import { runtimeSnapshot } from "../metrics";
+import { deletePromptsForUser } from "../prompts/store";
 import { route } from "../router";
 
 /** 下载密钥、用户账户、系统状态 */
@@ -156,6 +157,7 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
   if (row.source === "env" || row.id === ctx.user!.id) throw E.badRequest("不能删除该账户");
   await db.delete(users).where(eq(users.id, row.id));
   await deleteFavoritesForUser(row.id).catch(() => undefined); // 其收藏夹与分类一并清除
+  await deletePromptsForUser(row.id).catch(() => undefined); // 其 Prompt 记录一并清除
   invalidateUserCache();
   return { deleted: true };
 });

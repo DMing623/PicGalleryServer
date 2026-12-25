@@ -294,6 +294,8 @@ export const dirs = {
   derived: path.join(config.dataDir, "derived"),
   tmp: path.join(config.dataDir, "tmp"),
   branding: path.join(config.dataDir, "branding"),
+  /** Prompt 记录(每个账户一个子目录,每条提示词一个 .md;是用户数据,不可清理) */
+  prompts: path.join(config.dataDir, "prompts"),
   /** 高清预览临时缓存(独立于永久派生图,不通过任何静态 URL 暴露) */
   hdCache: config.hd.cacheDir,
   /** 原图原画切片金字塔缓存(仅 admin 的原图预览使用;独立于 hdCache,LRU + TTL,常量见 hd/origcache.ts) */
