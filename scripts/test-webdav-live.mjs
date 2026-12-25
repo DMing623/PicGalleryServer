@@ -30,8 +30,11 @@ try {
   const urls = [HTTPS, HTTP, HTTPS + "/"];
   if (process.env.DAV_INTERNAL) urls.push(process.env.DAV_INTERNAL);
   for (const url of urls) {
+    const t0 = Date.now();
     const r = await admin.post("/webdav/browse", { url, username: U, password: P });
     s.ok(r.status === 200, `验证连接 ${url}`, `${r.status} ${JSON.stringify(r.data ?? r.err).slice(0, 160)}`);
+    // http 端口被防火墙丢包时,应在数秒内并行改试 https,而不是等满 15 秒
+    if (url.startsWith("http:") && !process.env.DAV_INTERNAL_ONLY && url !== process.env.DAV_INTERNAL) s.ok(Date.now() - t0 < 9000, `http 写法验证耗时 < 9s(${url})`, `${Date.now() - t0}ms`);
   }
   let r = await admin.post("/webdav/browse", { url: HTTPS, username: U, password: "bad" });
   s.ok(r.status === 400 && r.err?.code === "webdav_auth", "错误密码 → webdav_auth", `${r.status} ${r.err?.code}`);
@@ -64,7 +67,9 @@ try {
   }
 
   s.section("系统状态拆分 / 派生图位置");
+  const t0 = Date.now();
   r = await admin.get("/status");
+  s.ok(Date.now() - t0 < 4000, "挂载 WebDAV 后 /status 仍快速返回(配额与聚合在后台刷新)", `${Date.now() - t0}ms`);
   s.ok(r.data?.storage?.local && r.data?.storage?.webdav, "storage.local / storage.webdav 同时存在", JSON.stringify(r.data?.storage ?? {}).slice(0, 300));
   const cache = await fetch(`${HTTPS}/.pgs-cache/`, { method: "PROPFIND", headers: { depth: "1", authorization: basic } });
   s.eq(cache.status, 207, "WebDAV 上已生成派生目录 .pgs-cache");

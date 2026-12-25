@@ -218,7 +218,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/gate.ts                 /gate/*  入口门禁(info/challenge/solve/sigil 对游客开放;config/revoke 需 settings,§8.14)
    │   ├─ api/shares.ts               /online-shares*(管理)与 /share/:token/*(凭令牌只读浏览,§8.15)
    │   ├─ storage/index.ts            存储驱动抽象:local / ext / webdav,materialize()
-   │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`
+   │   ├─ storage/webdav.ts           WebDAV 客户端与驱动:连接登记(密码 AES-256-GCM 加密存 pgs_settings.webdav)、PROPFIND 解析、`browseDav`、`ensureDir`、`davDriver`、`resolveDavUrl`(验证连接前探测可用协议:填 http 时 2.5 秒无响应就并行再试 https、谁先成功用谁,避免公网 http 端口被丢包时空等 15 秒;填 https 失败才回退 http,不会把凭据降级到明文竞速)
    │   ├─ storage/derived-remote.ts   WebDAV 媒体的派生图(缩略图 / 预览图)可选存放到同一服务器的某个文件夹:`offloadDerived`(生成后上传并删本地)、`fetchRemoteDerived`(读取时带小型内存 LRU)、`removeRemoteDerived`、`migrateDerivedToRemote`(把已有本地派生图后台迁走)
    │   ├─ hd/                         高清预览(HD)子系统(§6.14)
    │   │   ├─ service.ts              令牌签发/校验 → 权限 → 游客水印成品缓存/基图缓存/按需转换(三路预算分流)→ 水印 → 输出
@@ -341,10 +341,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ PermissionsTab.tsx      权限管理(仅 admin):问卷式多选界面,功能为选项、点击展开简介与一排称号圆圈,勾选=拥有;草稿 + 保存/放弃/恢复默认(底部吸附条复用 `.set-savebar`)
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
-           └─ SystemTab.tsx           系统状态面板(3 秒轮询)+ 时区 + 疑似损坏文件 + 重处理按钮
+           └─ SystemTab.tsx           系统状态面板(3 秒轮询,上一次未返回不再发新请求;慢统计项显示「统计中…」)+ 时区 + 疑似损坏文件 + 重处理按钮
            ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
            (另)OtherTab.tsx           设置 →「其他」:生图工作台入口;工作台组件在 components/studio/:
-                                      studio/ImageStudio.tsx(页面与表单:多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
+                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -947,7 +947,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 |---|---|---|
 | GET `/health` | public | liveness:`{status:"ok",version}`,不查数据库(容器 HEALTHCHECK 用;平台用 `/api/health` 同为 liveness) |
 | GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余;不满足返回 503 |
-| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒) |
+| GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒;同一时刻只允许一个在算)。`storage` 里的慢项(derived/cache 目录体积、WebDAV 按连接聚合与服务器配额)由 `admin.ts#slow()` **后台刷新、请求最多等 800ms**,未就绪时 `derivedBytes/cacheBytes` 为 `null`、`webdav.quotaPending=true`,前端显示「统计中…」(v1.6.20 修复 3 秒轮询导致遍历堆积、反代 524);没有 WebDAV 连接时完全不触碰 WebDAV 逻辑 |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
 | POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);受管存储连源文件删除,挂载目录只删登记并加入删除黑名单 |

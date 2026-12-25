@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
 import { api } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
-import { useApp } from "../AppProvider";
+import { navigateApp, useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 import { Switch } from "../settings/ui";
 import { Chips, Dropdown, Field, Modal, ProcImg, Stepper, Thumb, refThumb } from "./parts";
@@ -322,6 +322,21 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-3 px-3 lg:grid lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)] lg:items-start lg:gap-4 lg:space-y-0">
+      <div className="flex items-center gap-2 lg:col-span-2">
+        <button
+          type="button"
+          className="btn !rounded-full !px-3"
+          aria-label="返回设置"
+          title="返回设置"
+          onClick={() => navigateApp("/settings#other")}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+          <span className="text-xs">设置</span>
+        </button>
+        <h1 className="text-sm font-semibold">AI 生图</h1>
+      </div>
       <div className="space-y-3">
         <section className="panel space-y-3 rounded-2xl p-3">
           <button type="button" className="flex w-full items-center gap-2 text-left" aria-expanded={connOpen} onClick={() => setConnOpen((v) => !v)}>

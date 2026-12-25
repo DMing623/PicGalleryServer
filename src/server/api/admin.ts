@@ -195,10 +195,61 @@ route("GET", "/health/ready", "public", async () => {
   return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks } }, { status: ok ? 200 : 503 });
 });
 
-/** 存储用量拆分:本地(DATA_DIR + 挂载目录)与 WebDAV(按连接:文件数 / 体积 / 服务器配额)分别统计 */
-let quotaCache: { at: number; map: Map<string, { used: number | null; available: number | null } | null> } | null = null;
+/**
+ * 慢统计的「后台刷新 + 先返回旧值」缓存。
+ * 系统页每 3 秒轮询 /status:目录遍历(derived / cache 可能有几十万个小文件)、WebDAV 配额(远端网络请求)、
+ * 按连接聚合都可能很慢。如果放在请求里等,慢于 3 秒就会堆积出越来越多并发遍历,最终被反代判定超时(Cloudflare 524)。
+ * 这里每个 key 同一时刻只允许一个后台计算;请求最多等 waitMs(默认 0 = 不等),拿不到值就返回 undefined,由前端显示「统计中」。
+ */
+const slowCache = new Map<string, { at: number; value: unknown; running: Promise<void> | null }>();
 
-const dirSizeCache = new Map<string, { at: number; n: number }>();
+async function slow<T>(key: string, ttlMs: number, compute: () => Promise<T>, waitMs = 0): Promise<T | undefined> {
+  let e = slowCache.get(key);
+  if (!e) {
+    e = { at: 0, value: undefined, running: null };
+    slowCache.set(key, e);
+  }
+  const ent = e;
+  if (!ent.running && (ent.value === undefined || Date.now() - ent.at >= ttlMs)) {
+    ent.running = compute()
+      .then((v) => {
+        ent.value = v;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        ent.at = Date.now();
+        ent.running = null;
+      });
+  }
+  if (ent.value === undefined && ent.running && waitMs > 0) {
+    await Promise.race([ent.running, new Promise<void>((r) => setTimeout(r, waitMs).unref?.())]);
+  }
+  return ent.value as T | undefined;
+}
+
+/** 目录体积:分批并行 stat,每批之后让出事件循环;最多遍历 8 万个文件(再多只给下限并标注不精确不值得拖慢) */
+async function dirBytes(root: string): Promise<number> {
+  let n = 0;
+  let seen = 0;
+  const walk = async (p: string, depth: number): Promise<void> => {
+    const ents = await fs.readdir(p, { withFileTypes: true }).catch(() => []);
+    const files: string[] = [];
+    for (const e of ents) {
+      const f = `${p}/${e.name}`;
+      if (e.isDirectory()) {
+        if (depth < 6) await walk(f, depth + 1);
+      } else files.push(f);
+    }
+    for (let i = 0; i < files.length && seen < 80_000; i += 64) {
+      const batch = files.slice(i, i + 64);
+      seen += batch.length;
+      for (const st of await Promise.all(batch.map((f) => fs.stat(f).catch(() => null)))) n += st?.size ?? 0;
+    }
+    await new Promise<void>((r) => setImmediate(r));
+  };
+  await walk(root, 0);
+  return n;
+}
 
 async function storageSplit(disk: Awaited<ReturnType<typeof fs.statfs>> | null) {
   const rows = (
@@ -206,55 +257,56 @@ async function storageSplit(disk: Awaited<ReturnType<typeof fs.statfs>> | null) 
       CAST(count(*) FILTER (WHERE kind='video') AS INTEGER) AS videos FROM pgs_media WHERE missing_at IS NULL GROUP BY storage`)
   ).rows as Array<{ storage: string; files: number; bytes: number; videos: number }>;
   const by = (k: string) => rows.find((r) => r.storage === k) ?? { storage: k, files: 0, bytes: 0, videos: 0 };
-  const dirBytes = async (d: string) => {
-    const hit = dirSizeCache.get(d);
-    if (hit && Date.now() - hit.at < 300_000) return hit.n; // 目录遍历较贵:缓存 5 分钟
-    let n = 0;
-    const walk = async (p: string, depth: number): Promise<void> => {
-      for (const e of await fs.readdir(p, { withFileTypes: true }).catch(() => [])) {
-        const f = `${p}/${e.name}`;
-        if (e.isDirectory()) {
-          if (depth < 6) await walk(f, depth + 1);
-        } else n += (await fs.stat(f).catch(() => null))?.size ?? 0;
-      }
-    };
-    await walk(d, 0);
-    dirSizeCache.set(d, { at: Date.now(), n });
-    return n;
-  };
   const local = by("local");
   const ext = by("ext");
   const mounts = await listMounts();
-  if (!quotaCache || Date.now() - quotaCache.at > 60_000) {
-    const map = new Map<string, { used: number | null; available: number | null } | null>();
-    await Promise.all(mounts.map(async (m) => {
-      const c = await getMount(m.id);
-      map.set(m.id, c ? await quotaOf(c) : null);
-    }));
-    quotaCache = { at: Date.now(), map };
+  // 没有任何 WebDAV 连接时完全不触碰 WebDAV 相关逻辑
+  let dav: Array<{ id: string; url: string; username: string; files: number; bytes: number; derived: string; derivedDir: string; quota: { used: number | null; available: number | null } | null }> = [];
+  let quotaPending = false;
+  if (mounts.length) {
+    const key = mounts.map((m) => m.id).sort().join(",");
+    const info = await slow(
+      `dav:${key}`,
+      60_000,
+      () =>
+        Promise.all(
+          mounts.map(async (m) => {
+            const r = (await rawQuery(sql`SELECT CAST(count(*) AS INTEGER) AS files, CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes
+              FROM pgs_media WHERE storage='webdav' AND missing_at IS NULL AND storage_key LIKE ${`${m.id}/%`}`)).rows[0] as { files: number; bytes: number };
+            const c = await getMount(m.id);
+            // 远端配额查询自带 8 秒超时;整个刷新在后台进行,请求不等它
+            return { id: m.id, files: r.files, bytes: r.bytes, quota: c ? await quotaOf(c) : null };
+          }),
+        ),
+      800,
+    );
+    quotaPending = !info;
+    dav = mounts.map((m) => {
+      const x = info?.find((i) => i.id === m.id);
+      return { id: m.id, url: m.url, username: m.username, files: x?.files ?? 0, bytes: x?.bytes ?? 0, derived: m.derived, derivedDir: m.derivedDir, quota: x?.quota ?? null };
+    });
   }
-  const dav = await Promise.all(
-    mounts.map(async (m) => {
-      const r = (await rawQuery(sql`SELECT CAST(count(*) AS INTEGER) AS files, CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes
-        FROM pgs_media WHERE storage='webdav' AND missing_at IS NULL AND storage_key LIKE ${`${m.id}/%`}`)).rows[0] as { files: number; bytes: number };
-      return { id: m.id, url: m.url, username: m.username, files: r.files, bytes: r.bytes, derived: m.derived, derivedDir: m.derivedDir, quota: quotaCache?.map.get(m.id) ?? null };
-    }),
-  );
+  // 目录体积:后台计算,缓存 5 分钟;首次最多等 800ms,拿不到返回 null(前端显示「统计中」)
+  const [derivedRaw, cacheRaw] = await Promise.all([
+    slow("dir:derived", 300_000, () => dirBytes(dirs.derived), 800),
+    slow("dir:cache", 300_000, () => dirBytes(`${config.dataDir}/cache`), 800),
+  ]);
+  const derivedBytes = derivedRaw ?? null;
+  const cacheBytes = cacheRaw ?? null;
   return {
     local: {
       disk: disk ? { freeBytes: Number(disk.bavail) * Number(disk.bsize), totalBytes: Number(disk.blocks) * Number(disk.bsize) } : null,
       managedFiles: local.files, managedBytes: local.bytes, mountedFiles: ext.files, mountedBytes: ext.bytes,
-      derivedBytes: await dirBytes(dirs.derived), cacheBytes: await dirBytes(`${config.dataDir}/cache`),
+      derivedBytes, cacheBytes,
     },
-    webdav: { files: by("webdav").files, bytes: by("webdav").bytes, mounts: dav },
+    webdav: { files: by("webdav").files, bytes: by("webdav").bytes, mounts: dav, quotaPending },
   };
 }
 
 let statusCache: { at: number; value: Record<string, unknown> } | null = null;
+let statusRunning: Promise<Record<string, unknown>> | null = null;
 
-route("GET", "/status", "status", async () => {
-  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3)
-  if (statusCache && Date.now() - statusCache.at < 5000) return statusCache.value;
+async function buildStatus(): Promise<Record<string, unknown>> {
   const ffCache = await probeTools();
   const r = await rawQuery(sql`
     SELECT CAST(count(*) AS INTEGER) AS total,
@@ -298,6 +350,15 @@ route("GET", "/status", "status", async () => {
   };
   statusCache = { at: Date.now(), value };
   return value;
+}
+
+route("GET", "/status", "status", async () => {
+  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3);同一时刻只允许一个在算,避免请求堆积
+  if (statusCache && Date.now() - statusCache.at < 5000) return statusCache.value;
+  statusRunning ??= buildStatus().finally(() => {
+    statusRunning = null;
+  });
+  return statusRunning;
 });
 
 route("GET", "/status/queue", "status", async () => queueStats());
