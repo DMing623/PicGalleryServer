@@ -470,6 +470,16 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
   ```
   `upload` 会先比对 hash 跳过已存在的文件,可反复执行做幂等同步;`--dry-run` 只看计划不发送。
 
+## 🙏 致谢
+
+<a href="https://instabox.sh"><img src="./docs/instabox-logo.svg" alt="InstaBox" width="64" align="left" hspace="12"></a>
+
+本项目的容器部署、WebDAV 挂载、流式视频、http/https 兼容、多用户生图等功能,均在 **[InstaBox](https://instabox.sh)**(<https://instabox.sh> · *Cloud Computers for AI Agents*)提供的云端测试机上完成了真机部署与端到端验证(见 `scripts/instabox-test.sh`、`scripts/webdav-instabox.sh`、`scripts/test-webdav-live.mjs`)。感谢 InstaBox 提供的便捷、高性价比的云端机器。
+
+> InstaBox 名称与标志归其权利人所有,此处仅用于致谢与说明测试环境。
+
+<br clear="left">
+
 ## 📜 许可证
 
 本项目采用 [MIT License](./LICENSE)(SPDX:`MIT`)。可自由使用、复制、修改、合并、发布、分发、再许可和销售,只需在副本或实质性部分中保留版权声明与许可声明。软件按「原样」提供,不附带任何担保。
