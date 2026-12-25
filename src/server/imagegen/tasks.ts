@@ -162,7 +162,9 @@ async function sweepRefs(only?: Set<string>): Promise<void> {
       const expired = only ? !isUsed : age > (isUsed ? REF_USED_TTL_MS : REF_ORPHAN_TTL_MS);
       if (expired) await fs.rm(path.join(full, f), { force: true });
     }
-    await fs.rmdir(full).catch(() => undefined); // 空目录才会成功
+    // 空目录才会回收,且至少闲置 10 分钟:否则会把「刚 mkdir、尚未写入」的上传目录删掉,导致参考图上传失败
+    const dst = await fs.stat(full).catch(() => null);
+    if (dst && Date.now() - dst.mtimeMs > 600_000) await fs.rmdir(full).catch(() => undefined);
   }
 }
 
@@ -176,11 +178,12 @@ function startRefSweeper(): void {
 
 export async function storeUpload(tmp: string, user: AuthUser): Promise<string> {
   const dir = userRefsDir(user.id);
-  await fs.mkdir(dir, { recursive: true });
   await sweepRefs().catch(() => undefined);
+  await fs.mkdir(dir, { recursive: true }); // 必须在清理之后创建,且写入前再确保一次
   if ((await fs.readdir(dir).catch(() => [] as string[])).length >= REF_MAX_PER_USER) throw E.badRequest(`上传的参考图已达上限(${REF_MAX_PER_USER} 张),请先删除旧任务或等待自动清理`);
   const id = randomBytes(12).toString("hex");
   try {
+    await fs.mkdir(dir, { recursive: true });
     await sharp(tmp, { limitInputPixels: 120_000_000 })
       .rotate()
       .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
