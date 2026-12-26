@@ -164,6 +164,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
+   │   ├─ modal-lock.ts               弹窗期间的背景冻结 hook `useModalLock`(body 滚动锁引用计数 + 蒙版 touchmove/wheel 非被动守卫,杜绝滚动穿透)与 `STOP_BUBBLE`(拦截 Portal 事件冒泡到背后页面)
+   │   ├─ site-sig.ts                 站点名 + 图标版本的短签名 `siteSig` / `manifestHref`:由 AppProvider 在站点名/图标变化后拼到 `<link rel=manifest>` 的 href 上,强制浏览器立即重新拉取 PWA 清单(首屏 `<link>` 由 `app/manifest.ts` 文件约定自动注入,不带签名,靠 no-cache 头保持新鲜)
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
    │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
    │   ├─ zipscan.ts                  浏览器端读取 ZIP 中央目录(上传前提示嵌套文件夹)
@@ -339,7 +341,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ DevI18n.tsx                 仅 `next dev` 生效:Next 开发悬浮球汉化(生产不渲染)
        ├─ LoginForm.tsx               登录表单
        └─ settings/
-           ├─ SettingsView.tsx        设置页容器(v1.6.10 重构,参考大厂设置页):≥768px 左侧分组导航(个性化 / 内容管理 / 访问与安全 / 系统,`.set-nav` 吸附在搜索栏下方,图标 + 选中指示条),窄屏回退为吸附的横向标签栏(`.subbar-tabs` + `.set-tab`);右侧顶部是分区页头(图标 + 标题 + 说明,`TabDef` 里维护),下面是各标签面板(按权限显示,已访问子面板常驻保活);当前分区同步到地址栏 `#<tabId>`,刷新 / 分享链接后停留原处
+           ├─ SettingsView.tsx        设置页容器(v1.6.22 整合为 6 个分类):**站点管理**(外观与启动页 / 入口门禁 / 下载密钥 / 用户管理 / 权限管理)、**相册管理**(相册 / 分享 / 删除黑名单)、**通知发布**、**系统状态**、**其他**(AI 生图、Prompt 记录入口)、**关于**。≥768px 左侧导航(分组 管理 / 系统 / 更多,`.set-nav`),窄屏回退为吸附的横向标签栏(`.subbar-tabs` + `.set-tab`);多小节分类在页头下方有小节切换条(`.set-sub` / `.set-subtab`);分类与小节由 `GroupDef` / `SecDef` 配置并按权限过滤,已访问小节常驻保活;当前位置同步到地址栏 `#<分类>` 或 `#<分类>/<小节>`(如 `#site/users`),旧版单级 `#users` 等经 `LEGACY` 映射继续有效
            ├─ ui.tsx                  设置页通用小组件:`SetIcon`(内联 SVG 图标)、`SetCard`(分区卡片:标题 / 说明 / 右上角操作)、`SetRow`(左说明右控件的设置行,窄屏自动上下排列)、`Switch`(role=switch 开关)、`Segmented`(分段选择)、`SaveBar`(吸附底部的保存条);样式为 `globals.css` 的 `.set-*`
            ├─ AppearanceTab.tsx       站点名/图标上传/主题/明暗/启动页(含可替换主标题、副标题与快捷文案预设)/游客开关,主题实时预览
            ├─ NoticeTab.tsx           通知发布(Markdown 编辑 + 预览)
@@ -353,7 +355,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
                                    dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
            (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
-                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
+                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -460,12 +462,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
   | 地狱 | 8192 / 1200s | 45 / 60s / 50ms | 40 / 50s / 56 / 0.065 |
 
   调参约束:钓鱼大鱼绿区宽度 = `zone × 0.6` 不应小于浮标每 tick 走的距离 `2/period`(否则会有 tick 恰好跳过绿区,机器人也要多等一轮);2048 日志上限 6000 字符,8192 约需 3700 次有效移动。改任何一档都会让进行中的挑战失效,并需重跑 `node scripts/test-unit.mjs`(`unit/gate.test.mjs` 里有「地狱必须明显严于困难 / 普通」的底线断言)。
-- 暗号 / 小游戏 / 难度 / 时长在设置 → 入口配置;暗号首次使用时随机生成并持久化。「撤销所有游客通行证」使 `epoch+1`,旧证立即失效。通关或暗号成功后清除 `sessionStorage["pgs-splash"]` 并刷新:顺序为 **入口页 → 启动页 → 免责声明 → 公开图库**。
+- 暗号 / 小游戏 / 难度 / 时长在设置 → 站点管理 → 入口门禁配置;暗号首次使用时随机生成并持久化。「撤销所有游客通行证」使 `epoch+1`,旧证立即失效。通关或暗号成功后清除 `sessionStorage["pgs-splash"]` 并刷新:顺序为 **入口页 → 启动页 → 免责声明 → 公开图库**。
 - 页面 / 接口外壳依赖的 `getSite()` 缓存放在 `globalThis`(Next 的页面与路由处理器是不同 bundle,模块级缓存会让门禁开关在页面上延迟生效)。
 
 **在线分享**(`server/shares.ts`;权限沿用 `share`,默认管理者及以上):
 
-- 相册页头与文件详情(查看器顶栏)的分享图标 → `ShareDialog`:必须选择有效期(5 分钟~365 天,预设 + 自定义),生成链接 `…/v/<随机令牌>`。设置 → 分享 里有总览(续期 / 撤销)。
+- 相册页头与文件详情(查看器顶栏)的分享图标 → `ShareDialog`:必须选择有效期(5 分钟~365 天,预设 + 自定义),生成链接 `…/v/<随机令牌>`。设置 → 相册管理 → 分享 里有总览(续期 / 撤销)。
 - 相册分享 = 该相册 + 其**公开(`visibility=public`)**子孙相册的**只读**浏览(**私密子相册及其整棵子树不分享给游客**:`shares.ts#sharedAlbumIds` 从根向下只进入公开的子相册;分享页只显示「N 个文件,M 个子相册(其中 K 个为隐藏相册,未分享)」,不含隐藏相册的名称 / code / 文件数 / 封面;分享根本身是创建者明确选择的目标,不受此限)(缩略 / 预览 / 带水印 HD / 视频播放),**无原文件、无 EXIF 与备注、无路径**;文件分享 = 仅该文件的高清预览。
 - 链接是扁平的,**无法回溯上级**:页面 `/v/<token>`(不经门禁、不含 Shell);子相册导航用 `?a=<code>`,服务端只接受分享范围内的相册(父相册 / 无关相册一律 404),面包屑从分享根开始;文件分享忽略 `?a=`。删掉令牌只剩 `/v`、或令牌后加路径,都重定向到主页——没有通行证的游客在那里看到入口页(通关或暗号才能继续)。
 - 授权只在 `/api/v1/share/:token/**` 内:每个请求先 `openShare`(令牌 / 过期 / 按 IP 对无效令牌限流,统一 404),再确认目标在范围内,然后以 `shareOk` 复用 `serveMedia`(跳过相册可见性,**绝不输出原文件**)与 HD 管线(`bypassVisibility`)。
@@ -632,7 +634,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `noteUploadActivity()`:每次入库(含失败)调用,重置自动清理倒计时。
 - **非损坏错误硬性排除**:凡是 `error` 以 `[LIMIT]`(像素或内存估算超限)或 `[INTERRUPTED]`(处理多次中断)开头的记录,属于资源限制或运行中断而非文件损坏,`corruptSummary()`、未指定 `ids` 的 `purgeCorrupt()` 与定时 `sweep()` 均将其排除,**绝不自动物理删除用户原文件**。
 - `corruptSummary(limit)`:返回 `{count, items[≤limit], autoPurgeHours, purgeInSec}`。
-- `purgeCorrupt(ids?)`:受管存储(local/webdav)连源文件删除(不进黑名单);挂载目录(ext)只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 删除黑名单」恢复或(管理员)彻底删除。
+- `purgeCorrupt(ids?)`:受管存储(local/webdav)连源文件删除(不进黑名单);挂载目录(ext)只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 相册管理 → 删除黑名单」恢复或(管理员)彻底删除。
 - `startCorruptSweeper()`:每 10 分钟检查,若「距上次上传 ≥ `CORRUPT_AUTO_PURGE_HOURS`」则自动清理真正的损坏文件;`0` 关闭。
 
 ### 6.14 `hd/*`(高清预览)
@@ -892,7 +894,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`sort=time\|size`(排序依据,默认 `time`;`size` 按文件大小,`order=desc` 从大到小 / `asc` 从小到大,游标为 `[size,id]`,与 `kind` 等筛选叠加 = AND)、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
+| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`offset`(页码式翻页:跳过前 N 条,0-100000,给了就忽略 `cursor`)、`total=1`(额外返回满足条件的总数 `total`)、`limit`(1-200,默认 60)、`order=desc\|asc`、`sort=time\|size`(排序依据,默认 `time`;`size` 按文件大小,`order=desc` 从大到小 / `asc` 从小到大,游标为 `[size,id]`,与 `kind` 等筛选叠加 = AND)、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
 | GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 公开(与文件同可见范围)、`error` 置空 |
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,webdav 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |
@@ -1283,7 +1285,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
 | 改 WebDAV 挂载 / 浏览 / 扫描 / 存储驱动 | `server/storage/webdav.ts`(客户端、驱动、连接登记)、`server/albums.ts#mountWebdav/scanDavOne`、`server/api/albums.ts`(`/albums/mount-webdav`、`/webdav/browse`)、`components/settings/WebdavMountDialog.tsx`;上传目标解析见 `server/media/ingest.ts#resolveTarget` |
 | 改生图(接口 / 参数 / 批量抽图 / 界面) | 服务端 `server/imagegen/*`、`server/api/imagegen.ts`;前端 `components/studio/*`、`lib/imagegen.ts`;测试 `scripts/test-imagegen.mjs` |
-| 改 Prompt 记录(格式 / 合并规则 / 界面) | `lib/prompts.ts`(格式、筛选、合并,同步 `scripts/unit/prompts.test.mjs`)、`server/prompts/*`、`server/api/prompts.ts`、`components/prompts/*` |
+| 改 Prompt 记录(格式 / 合并规则 / 界面) | `lib/prompts.ts`(格式、筛选、合并,同步 `scripts/unit/prompts.test.mjs`)、`server/prompts/*`、`server/api/prompts.ts`、`components/prompts/*`(卡片表面常驻按钮行 `.pacts`:复制 / 去生图 + `more` 的编辑 / 分支 / 删除,小号字,样式在 `globals.css` 末尾) |
 | 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs  unit/tzday.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |
@@ -1303,7 +1305,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改启动页 | `components/Splash.tsx`;动画 CSS 在 `app/globals.css`;配置项在 `server/settings.ts`(支持 `title`/`subtitle` 可替换文本与自动字号适配) |
 | 改挂载相册「重新扫描」的提示与自动刷新 | `components/AlbumActions.tsx#rescan`(扫描结果 → 先派发 `pgs:albums`(相册头部计数/子相册)与 `pgs:changed`(图库 `silentRefresh`,不整页刷新、不清空、不动滚动位置),再用 `lib/favstore.ts#favToast(msg, ms)` 的不阻塞轻提示报告;仅深层目录被截断时弹对话框);服务端 `albums.ts#scanAlbum`、路由 `api/albums.ts#/albums/:code/scan` |
 | 改相册页/设置页顶部常驻工具条 | `app/globals.css` 的 `.subbar`(`position: sticky`,`top` 必须与 `Shell.tsx` 中 `<main>` 的 `padding-top` 保持一致);相册页内容在 `AlbumsView.tsx`(新建在左、显示切换在右),设置页导航在 `settings/SettingsView.tsx`(桌面左侧栏 `.set-nav`、窄屏顶部 `.subbar-tabs`;标签只在 `click` 时切换,不用 `pointerdown`,横滑时手指按在标签上不会误选中) |
-| 改设置页外观 / 新增设置分区 / 设置行与开关样式 | 导航、分组、页头说明在 `settings/SettingsView.tsx#all(TabDef)`;通用组件 `settings/ui.tsx`;样式 `app/globals.css` 末尾「设置页」段(`.set-*`;`.set-main` 作用域会统一美化仍用 `<section class="panel">` 的旧分区、表单控件与复选框);新增标签 = 在 `all` 加一项并渲染对应面板 |
+| 改设置页外观 / 新增设置分区 / 设置行与开关样式 | 分类 / 小节 / 页头说明在 `settings/SettingsView.tsx#all(GroupDef.secs)`;通用组件 `settings/ui.tsx`;样式 `app/globals.css` 末尾「设置页」段(`.set-*`;`.set-main` 作用域会统一美化仍用 `<section class="panel">` 的旧分区、表单控件与复选框);新增小节 = 在对应分类的 `secs` 里加一项(`ok` 写权限判断、`node` 渲染面板),新增分类 = 在 `all` 加一个 `GroupDef`;设置页入口路径文案统一写成「设置 → 分类 → 小节」 |
 | 改相册分类显示方式(卡片/列表) | `components/AlbumsView.tsx#useAlbumViewMode / Card / Row` |
 | 改底部工具栏的类型筛选 / 排序菜单、右下角「+」上传球 | `components/DockMenus.tsx`(菜单项、二级菜单)、`components/Shell.tsx`(`setParams/pickSort`、URL 参数 `kind/sort/order`)、`components/UploadBall.tsx`;排序实现 `components/Gallery.tsx#params` → 服务端 `media/service.ts#listMedia/listFavoriteMedia`(`sort=size` 游标 `encSize/decSize`);样式 `app/globals.css` 的 `.dockpop* / .upball / html[data-pgs-upball]` |
 | 改相册内多选/批量移动/批量删除(小黑球、圆圈选框、目标相册选择、垃圾桶) | `components/Gallery.tsx`(选择状态 `selecting/selected`、`selectAll`、`moveSelected`、`deleteSelected`/`askDeleteMode`;瓦片 `MasonryTile` 的 `selecting/checked`)、`components/SelectionBall.tsx`(功能球)、`components/AlbumPickerDialog.tsx`(目标相册文件树);样式 `app/globals.css` 的 `.selball* / .mtile .selmark / .mtile.checked`(回到顶部按钮 `.scrolltop` 在 `html[data-pgs-ball]` 下上移让位);后端沿用 `media/service.ts#batchAction`(move 逐项搬移返回 `results[]`;delete 返回 `{affected,failed[]}`) |
@@ -1345,7 +1347,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改「未归类」页头 / 返回栏 | `components/AlbumsView.tsx` 里 `code === "_unsorted"` 分支(与普通相册共用 `Crumbs` / `.albumbar` / `useScrolledPast`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
-| 改 PWA / 离线 / 刘海(状态栏)颜色 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
+| 改 PWA / 离线 / 刘海(状态栏)颜色 / PWA 应用名同步 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`(名称/短名/图标均取自站点设置;`next.config.ts` 对 `/manifest.webmanifest` 下发 no-cache)、`lib/site-sig.ts`(运行时清单链接签名)、`components/AppProvider.tsx`(保存站点名后实时同步 `document.title` / `apple-mobile-web-app-title` / 清单链接)、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
 | 改 docker 环境变量传递 | `docker-compose.yml` 的 `app.environment`(白名单,见 §10.3)与 `scripts/check-config.mjs`;镜像内环境在 `Dockerfile` |
 
 ## 13. 前端约定
@@ -1360,7 +1362,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - 根布局注入 `<style id="pgs-theme">`(`themeCss()`),设置页修改主题时直接替换其 `textContent` 实现实时预览;保存后全站生效。CSS 变量:`--bg --bg2 --surface --fg --muted --accent --accent-fg --border`;毛玻璃类 `.glass / .glass-strong`;按钮 `.btn / .btn-primary / .btn-danger`;输入 `.field`。
 - 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)、`pgs:favchanged`(收藏/取消/归类/分类增删改,收藏夹视图与分类条静默刷新)、`pgs:favpick`(请求弹出归类面板)、`pgs:favtoast`(全局轻提示,detail 为 `string` 或 `{msg, ms}`,由 `FavPickerHost` 渲染;收藏与相册重扫结果共用)。
 - **滚动性能约定(重要)**:`backdrop-filter` 每帧都要对背后内容重新模糊,**只允许用于悬浮在滚动内容之上的少量外壳**(`.topbar` / `.dock` / `.subbar` / `.albumbar` / `.scrolltop` / 弹窗 `.glass-strong`)。随页面滚动的内容(相册卡片 / 列表行、设置分区、元数据面板等)一律用扁平半透明的 `.panel`(无 backdrop-filter、无大半径阴影),**不要再给列表条目加 `.glass`**。长列表条目加 `.cv-card` / `.cv-row` / `.cv-item`(`content-visibility: auto`,离屏跳过布局与绘制,只约束块方向尺寸)。悬停动效包进 `@media (hover: hover) and (pointer: fine)`。后台轮询(设置页、任务中心)必须用 `lib/perf.ts#deferWhileScrolling` 包装,列表状态用 `keepStable` 合并——轮询返回相同数据时不重渲染;`Shell` 挂载 `installScrollWatcher()`,滚动期间 `<html data-scrolling>` 会暂停无限动画(`.crumb::after` / `.bell-dot` / `.notice-date.unread`)。新增无限动画时要同步加到 `globals.css` 里的 `html[data-scrolling]` 暂停规则。
-- **设置页布局(v1.6.10)**:桌面端左侧分组导航(`.set-nav`,sticky,`top` 与 `.subbar` 相同)+ 右侧「页头 + 分区卡片」;窄屏只显示顶部横向标签栏。分区用 `SetCard` / `SetRow` / `Switch` / `Segmented`(`settings/ui.tsx`),即时生效型偏好用开关,需保存的用吸附底部的保存条(`.set-savebar` / `SaveBar`,无 backdrop-filter;`bottom` 已避开底部工具栏,**所有**带吸附保存条的标签页——外观 / 入口 / 权限管理——都必须用这个类。**保存条必须自动检测改动**:`SaveBar` 传 `dirty`(改动处数)后与权限管理一致——无改动时按钮置灰并显示「没有未保存的修改」,有改动时亮起并显示「有 N 处改动未保存」,可选 `onDiscard` →「放弃修改」;外观 / 启动页在 `AppearanceTab.tsx` 里用 `base`(已保存基线)+ `countChanges` 逐项对比得到改动数,不要自写 `sticky bottom-*`,否则会被底部工具栏盖住)。其余标签页暂沿用 `<section class="panel">`,由 `.set-main` 作用域统一圆角 / 标题 / 下拉箭头 / 复选框样式。导航的 sticky 祖先链同样不能有 `overflow`。
+- **设置页布局(v1.6.10,v1.6.22 起 6 大分类 + 小节切换条)**:桌面端左侧分组导航(`.set-nav`,sticky,`top` 与 `.subbar` 相同)+ 右侧「页头 + 分区卡片」;窄屏只显示顶部横向标签栏。分区用 `SetCard` / `SetRow` / `Switch` / `Segmented`(`settings/ui.tsx`),即时生效型偏好用开关,需保存的用吸附底部的保存条(`.set-savebar` / `SaveBar`,无 backdrop-filter;`bottom` 已避开底部工具栏,**所有**带吸附保存条的标签页——外观 / 入口 / 权限管理——都必须用这个类。**保存条必须自动检测改动**:`SaveBar` 传 `dirty`(改动处数)后与权限管理一致——无改动时按钮置灰并显示「没有未保存的修改」,有改动时亮起并显示「有 N 处改动未保存」,可选 `onDiscard` →「放弃修改」;外观 / 启动页在 `AppearanceTab.tsx` 里用 `base`(已保存基线)+ `countChanges` 逐项对比得到改动数,不要自写 `sticky bottom-*`,否则会被底部工具栏盖住)。其余标签页暂沿用 `<section class="panel">`,由 `.set-main` 作用域统一圆角 / 标题 / 下拉箭头 / 复选框样式。导航的 sticky 祖先链同样不能有 `overflow`。
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页窄屏(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。
 - **相册详情常驻条(`.albumbar`)**:在具体相册中向下滚动、页头卡片(路径 + 标题行 + 操作按钮 + 描述)完全滚出顶栏下沿后,在搜索栏正下方 `position: fixed` 常驻一条精简条,只复用页头的第一行(路径)与第二行(相册名/标签/数量),**不含**新建/重命名/移动等文件夹操作与路径描述;判定由 `useScrolledPast`(rAF 节流的 scroll 监听,比较页头卡片 `bottom` 与 `.topbar` 下沿)完成,条的 `top` 与 `.subbar` 相同(`safe-area + 2mm + 36px`)。
 - **相册内多选与批量移动**:仅在具体相册页(`Gallery` 的 `album` 属性存在)且用户具备 `media.edit` 时,右下角常驻 `SelectionBall` 小黑球(与「回到顶部」同列,`html[data-pgs-ball]` 使回到顶部按钮上移让位)。点击小黑球进入多选:瓦片左上角出现圆圈选框(点击瓦片或圆圈切换对勾,多选期间不打开查看器),球上显示已选数量并向上「分裂」出 全选(会先加载剩余分页,上限 2000 项)/ 反选 / 全不选 / 移动。**「删除」(垃圾桶)**:按相册类型分流——**受管相册**(`alb_`)弹 `confirmCheck`,勾选「同时删除服务器上的原文件」才 `purge=true`(需 `media.purge`,无权限时按仅排除处理并提示);**挂载相册**(`dir_`,含自动生成的子目录相册)只弹普通确认框,一律 `purge=false` → 文件进入删除黑名单、服务器源文件保持原样;成功后从列表移除并退出多选,源文件删除失败的项在弹窗列出;确认框打开期间 `Esc` 只关确认框。「移动」弹出 `AlbumPickerDialog`(毛玻璃蒙版 + 相册文件树 + 确定/取消;只读相册与当前相册不可选;`_unsorted` 视图不显示「未归类」根项),确定后调用 `POST /media/batch {action:"move"}`,成功项从列表移除,失败项保持选中并弹窗列出原因;`Esc` 或再次点击小黑球退出多选。

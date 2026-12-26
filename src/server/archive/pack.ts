@@ -261,7 +261,7 @@ async function runPack(id: string): Promise<void> {
     dropLive(id);
     const fresh = await getJob(id);
     if (fresh && paramsOf(fresh).background === true) {
-      await addBanner({ userId: row.ownerId, kind: "success", title: `打包完成:${plan.title}`, body: `共 ${r.entries} 个文件,${Math.ceil(r.size / 1048576)} MB。请到「设置 → 分享」复制直链${expiresAt ? "(该压缩包将在到期后自动清除)" : ""}。`, link: "/settings", jobId: id }).catch(() => undefined);
+      await addBanner({ userId: row.ownerId, kind: "success", title: `打包完成:${plan.title}`, body: `共 ${r.entries} 个文件,${Math.ceil(r.size / 1048576)} MB。请到「设置 → 相册管理 → 分享」复制直链${expiresAt ? "(该压缩包将在到期后自动清除)" : ""}。`, link: "/settings", jobId: id }).catch(() => undefined);
     }
     await jobLog("pack.done", { id, files: r.entries, size: r.size, missing: r.skipped.length });
   } catch (e) {

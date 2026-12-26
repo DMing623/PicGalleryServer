@@ -559,3 +559,15 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .ptree > li::after { content: ""; position: absolute; left: 0; top: 26px; width: 12px; border-top: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .ptree > li:last-child::before { bottom: auto; height: 28px; }
 @media (prefers-reduced-motion: reduce) { .pfold { transition: none; } }
+
+/* Prompt 记录卡片表面的操作按钮行:复制 / 去生图 / 编辑 / 分支 / 删除并排,字号更小 */
+.pacts .btn { font-size: 11px; line-height: 1.25; padding: 3px 8px !important; border-radius: 9px; }
+
+/* 设置页:分类内的小节切换条(站点管理 / 相册管理),可横向滑动 */
+.set-sub { display: flex; gap: 6px; margin: -4px 2px 14px; padding: 3px; border-radius: 13px; overflow-x: auto; scrollbar-width: none; background: color-mix(in srgb, var(--fg) 6%, transparent); width: fit-content; max-width: 100%; }
+.set-sub::-webkit-scrollbar { display: none; }
+.set-subtab { flex: none; padding: 6px 14px; border-radius: 10px; font-size: 13px; white-space: nowrap; cursor: pointer; color: var(--muted); -webkit-tap-highlight-color: transparent; transition: background .12s, color .12s; }
+.set-subtab:hover { color: var(--fg); }
+.set-subtab[data-on="1"] { background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 22%, transparent); }
+.set-subtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .set-subtab { transition: none; } }

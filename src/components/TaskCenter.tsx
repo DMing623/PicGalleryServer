@@ -223,7 +223,7 @@ export default function TaskCenter() {
               })}
               {active.some((j) => j.kind === "pack") && (
                 <button className="btn !py-0.5 text-xs" onClick={() => navigateApp("/settings")}>
-                  到「设置 → 分享」查看
+                  到「设置 → 相册管理 → 分享」查看
                 </button>
               )}
             </div>

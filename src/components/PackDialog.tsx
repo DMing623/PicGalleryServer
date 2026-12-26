@@ -112,7 +112,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
           <div className="mt-3 space-y-3 text-sm">
             <p>
               确认把{target.mode === "files" ? "所选文件" : "该相册的全部内容"}打包成一个 ZIP 压缩包?
-              <span className="muted block text-xs">只打包、不压缩,不占用多余 CPU 与内存;压缩包内的文件夹按页面上看到的相册层级命名,不会出现服务器上的目录 ID。完成后可在「设置 → 分享」查看进度、复制直链。</span>
+              <span className="muted block text-xs">只打包、不压缩,不占用多余 CPU 与内存;压缩包内的文件夹按页面上看到的相册层级命名,不会出现服务器上的目录 ID。完成后可在「设置 → 相册管理 → 分享」查看进度、复制直链。</span>
             </p>
             {target.mode === "album" && target.hasChildren && (
               <label className="flex items-center gap-2">
@@ -199,7 +199,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
                 {copied ? "已复制 ✓" : "复制直链"}
               </button>
             </div>
-            <p className="muted text-xs">{job.share.expiresAt ? `有效期至 ${new Date(job.share.expiresAt).toLocaleString()},到期后自动删除。` : "永久有效,可在「设置 → 分享」随时删除或修改有效期。"}</p>
+            <p className="muted text-xs">{job.share.expiresAt ? `有效期至 ${new Date(job.share.expiresAt).toLocaleString()},到期后自动删除。` : "永久有效,可在「设置 → 相册管理 → 分享」随时删除或修改有效期。"}</p>
             {job.stats.missing ? <p className="text-xs text-amber-600">有 {job.stats.missing} 个源文件已不可读,已跳过。</p> : null}
             <div className="flex justify-end gap-2 pt-2">
               <button

@@ -94,6 +94,10 @@ export interface ListOptions {
   by?: "sort" | "upload";
   /** 排序依据:`time`(默认,见 by)或 `size`(文件大小;order=desc 从大到小,asc 从小到大) */
   sort?: "time" | "size";
+  /** 页码式翻页:跳过前 N 条(与 cursor 互斥,给了 offset 就忽略 cursor);上限 100000 */
+  offset?: number;
+  /** 同时返回满足条件的总数 `total`(页码式翻页用;不受 cursor / offset 影响) */
+  withTotal?: boolean;
 }
 
 /** 列表与搜索共用的过滤条件(类型、软删除、失败记录、搜索词) */
@@ -154,7 +158,11 @@ export async function listMedia(o: ListOptions) {
 
   const asc_ = o.order === "asc";
   const bySize = o.sort === "size";
-  if (o.cursor) {
+  const total = o.withTotal
+    ? Number((await db.select({ n: sql<number>`count(*)` }).from(media).where(and(...conds)))[0]?.n ?? 0)
+    : undefined;
+  const offset = o.offset !== undefined ? Math.min(100000, Math.max(0, Math.floor(o.offset) || 0)) : undefined;
+  if (o.cursor && offset === undefined) {
     if (bySize) {
       const [sz, id] = decSize(o.cursor);
       conds.push(asc_ ? sql`(${media.size}, ${media.id}) > (${sz}, ${id})` : sql`(${media.size}, ${media.id}) < (${sz}, ${id})`);
@@ -170,12 +178,14 @@ export async function listMedia(o: ListOptions) {
     .from(media)
     .where(and(...conds))
     .orderBy(asc_ ? asc(ocol) : desc(ocol), asc_ ? asc(media.id) : desc(media.id))
-    .limit(limit + 1);
+    .limit(limit + 1)
+    .offset(offset ?? 0);
   const more = rows.length > limit;
   const page = more ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
   const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
   return {
+    ...(total !== undefined ? { total } : {}),
     items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false)),
     nextCursor: more && last ? (bySize ? encSize(last.size, last.id) : enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id)) : null,
   };

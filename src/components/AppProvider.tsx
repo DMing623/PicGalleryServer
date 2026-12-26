@@ -4,6 +4,7 @@
 import { usePathname, useSearchParams } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "@/lib/api";
+import { manifestHref } from "@/lib/site-sig";
 
 export interface SiteInfo {
   siteName: string;
@@ -50,6 +51,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // 站点名 / 图标一改,立即同步到标签页标题、PWA 清单链接与 iOS 主屏标题(无需刷新页面)
+  const siteName = me?.site.siteName;
+  const iconUrl = me?.site.iconUrl;
+  useEffect(() => {
+    if (!siteName) return;
+    const ver = /[?&]v=(\d+)/.exec(iconUrl ?? "")?.[1] ?? "0";
+    document.title = siteName;
+    const setMeta = (name: string) => {
+      let m = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+      if (!m) {
+        m = document.createElement("meta");
+        m.name = name;
+        document.head.appendChild(m);
+      }
+      if (m.content !== siteName) m.content = siteName;
+    };
+    setMeta("application-name");
+    setMeta("apple-mobile-web-app-title");
+    const href = manifestHref(siteName, ver);
+    const link = document.head.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (link && link.getAttribute("href") !== href) link.setAttribute("href", href);
+  }, [siteName, iconUrl]);
 
   const value = useMemo<Ctx>(() => ({ me, loading, reload, can: (p) => !!me?.perms.includes(p) }), [me, loading, reload]);
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

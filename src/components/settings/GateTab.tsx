@@ -26,7 +26,7 @@ function describe(game: GameId, level: number): string {
   return `${p.goal} 分鱼获 · ${p.sec} 秒`;
 }
 
-/** 设置 → 入口:游客门禁开关、小游戏与难度、通行证时长、星座暗号顺序 */
+/** 设置 → 站点管理 → 入口门禁:游客门禁开关、小游戏与难度、通行证时长、星座暗号顺序 */
 export default function GateTab({ active = true }: { active?: boolean }) {
   const dlg = useDialog();
   const [saved, setSaved] = useState<GateConf | null>(null);

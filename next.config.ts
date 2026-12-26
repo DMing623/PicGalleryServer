@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
       { source: "/:path*", headers: SECURITY_HEADERS },
       // Service Worker 必须每次校验更新
       { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }, { key: "Service-Worker-Allowed", value: "/" }] },
+      // PWA 清单:站点名 / 图标随设置变化,浏览器与 CDN 每次都要重新校验
+      { source: "/manifest.webmanifest", headers: [{ key: "Cache-Control", value: "no-cache, must-revalidate" }] },
       // 高清预览:任何缓存层(浏览器 / CDN / Nginx)都不得保存
       { source: "/api/v1/media/:id/hd", headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }] },
       { source: "/api/v1/media/:id/hd-token", headers: [{ key: "Cache-Control", value: "private, no-store" }] },

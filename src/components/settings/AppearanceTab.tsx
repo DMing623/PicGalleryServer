@@ -170,8 +170,8 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
   const swatch = (c: string) => <span className="inline-block h-4 w-4 rounded-full border border-line" style={{ background: c }} />;
   return (
     <div className="space-y-4">
-      <SetCard title="站点" desc="站点名称显示在顶栏与浏览器标签页;图标用于顶栏 Logo 与 favicon。">
-        <SetRow label="站点名称">
+      <SetCard title="站点" desc="站点名称显示在顶栏、浏览器标签页与 PWA 应用名;图标用于顶栏 Logo 与 favicon。">
+        <SetRow label="站点名称" desc="同时作为 PWA(添加到主屏幕)的应用名:保存后清单立即更新;已安装的应用由系统在下次启动 / 定期检查时刷新名称,iOS 需重新添加到主屏幕。">
           <input className="field !w-64 max-w-full" value={s.siteName} maxLength={60} onChange={(e) => setS({ ...s, siteName: e.target.value })} />
         </SetRow>
         <SetRow label="站点图标" desc="支持 PNG / JPG / WebP / SVG,最大 2MB;浏览器标签页图标可能需要刷新后才变化。">
