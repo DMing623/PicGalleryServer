@@ -165,7 +165,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
    │   ├─ modal-lock.ts               弹窗期间的背景冻结 hook `useModalLock`(body 滚动锁引用计数 + 蒙版 touchmove/wheel 非被动守卫,杜绝滚动穿透)与 `STOP_BUBBLE`(拦截 Portal 事件冒泡到背后页面)
-   │   ├─ site-sig.ts                 站点名 + 图标版本的短签名 `siteSig` / `manifestHref`:拼在 `<link rel=manifest>` 后,名称/图标一改就强制浏览器重新拉取 PWA 清单(layout 与 AppProvider 共用)
+   │   ├─ site-sig.ts                 站点名 + 图标版本的短签名 `siteSig` / `manifestHref`:由 AppProvider 在站点名/图标变化后拼到 `<link rel=manifest>` 的 href 上,强制浏览器立即重新拉取 PWA 清单(首屏 `<link>` 由 `app/manifest.ts` 文件约定自动注入,不带签名,靠 no-cache 头保持新鲜)
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
    │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
    │   ├─ zipscan.ts                  浏览器端读取 ZIP 中央目录(上传前提示嵌套文件夹)
@@ -1347,7 +1347,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改「未归类」页头 / 返回栏 | `components/AlbumsView.tsx` 里 `code === "_unsorted"` 分支(与普通相册共用 `Crumbs` / `.albumbar` / `useScrolledPast`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
-| 改 PWA / 离线 / 刘海(状态栏)颜色 / PWA 应用名同步 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`(名称/短名/图标均取自站点设置;`next.config.ts` 对 `/manifest.webmanifest` 下发 no-cache)、`lib/site-sig.ts`(清单链接带签名,站点名/图标改动即失效)、`components/AppProvider.tsx`(保存站点名后实时同步 `document.title` / `apple-mobile-web-app-title` / 清单链接)、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
+| 改 PWA / 离线 / 刘海(状态栏)颜色 / PWA 应用名同步 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`(名称/短名/图标均取自站点设置;`next.config.ts` 对 `/manifest.webmanifest` 下发 no-cache)、`lib/site-sig.ts`(运行时清单链接签名)、`components/AppProvider.tsx`(保存站点名后实时同步 `document.title` / `apple-mobile-web-app-title` / 清单链接)、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
 | 改 docker 环境变量传递 | `docker-compose.yml` 的 `app.environment`(白名单,见 §10.3)与 `scripts/check-config.mjs`;镜像内环境在 `Dockerfile` |
 
 ## 13. 前端约定
