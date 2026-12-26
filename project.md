@@ -1285,7 +1285,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 视频拖动进度条无效 / Range 被吞 | 先跑 `node scripts/check-range.mjs <URL> --user … --password … --origin-ip <源站IP>` 判定是 CDN 还是源站反代;应用侧自检在 `media/playback.ts` + `/status.playback`;反代部署与排查见 README「首次用域名反代」(宝塔 `proxy.conf` 全局 `proxy_cache`、`/api/v1/media` 301 等坑) |
 | 改 WebDAV 挂载 / 浏览 / 扫描 / 存储驱动 | `server/storage/webdav.ts`(客户端、驱动、连接登记)、`server/albums.ts#mountWebdav/scanDavOne`、`server/api/albums.ts`(`/albums/mount-webdav`、`/webdav/browse`)、`components/settings/WebdavMountDialog.tsx`;上传目标解析见 `server/media/ingest.ts#resolveTarget` |
 | 改生图(接口 / 参数 / 批量抽图 / 界面) | 服务端 `server/imagegen/*`、`server/api/imagegen.ts`;前端 `components/studio/*`、`lib/imagegen.ts`;测试 `scripts/test-imagegen.mjs` |
-| 改 Prompt 记录(格式 / 合并规则 / 界面) | `lib/prompts.ts`(格式、筛选、合并,同步 `scripts/unit/prompts.test.mjs`)、`server/prompts/*`、`server/api/prompts.ts`、`components/prompts/*` |
+| 改 Prompt 记录(格式 / 合并规则 / 界面) | `lib/prompts.ts`(格式、筛选、合并,同步 `scripts/unit/prompts.test.mjs`)、`server/prompts/*`、`server/api/prompts.ts`、`components/prompts/*`(卡片表面常驻按钮行 `.pacts`:复制 / 去生图 + `more` 的编辑 / 分支 / 删除,小号字,样式在 `globals.css` 末尾) |
 | 改视频兼容格式(转码 MP4)留存时间 / 默认 TTL | 单视频设置:`media/compat.ts`(`ttlMsOf`/`applyCompatRetention`/`compatRetentionInfo`)、`media/service.ts#updateMedia`、`components/Viewer.tsx`(`RETENTION_CHOICES` 下拉);全局默认 `HD_CACHE_TTL_DAYS` |
 | 改文件重命名规则 | `albums.ts#renameMediaFile / normalizeNewFilename`(校验、扩展名保持、磁盘改名)、`media/service.ts#updateMedia`、`components/Viewer.tsx#saveName` |
 | 视频只有封面/进度条在走/无法播放 | 先看详情接口的 `playback`(`ladder`/`reasons`)与 `/status.videoCompat`;判定规则改 `lib/playback-plan.ts#planPlayback`(同步 `scripts/unit/playback-plan.test.mjs  unit/tzday.test.mjs`),转码参数改 `media/compat.ts#buildArgs`,前端降级与进度改 `components/useVideoPlayback.ts` |

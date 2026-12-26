@@ -145,7 +145,7 @@ export function CopyButton({ text, className = "" }: { text: string; className?:
 interface TreeProps {
   /** 收起状态下常驻的按钮 */
   actions: (p: PromptDto) => ReactNode;
-  /** 只在展开后显示的按钮 */
+  /** 常驻在卡片表面、排在 actions 之后的按钮(编辑 / 分支 / 删除),不必展开笔记就能看到 */
   more?: (p: PromptDto) => ReactNode;
 }
 
@@ -179,9 +179,9 @@ const Item = memo(function Item({ node, actions, more }: TreeProps & { node: Pro
             <p className="muted mt-1 text-[11px]">{p.content.length} 字 · 修改于 {new Date(p.updatedAt).toLocaleString()}</p>
           </div>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="pacts mt-2 flex flex-wrap items-center gap-1">
           {actions(p)}
-          {open && more?.(p)}
+          {more?.(p)}
         </div>
       </div>
       {children.length > 0 && (

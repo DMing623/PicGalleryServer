@@ -559,3 +559,6 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .ptree > li::after { content: ""; position: absolute; left: 0; top: 26px; width: 12px; border-top: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 .ptree > li:last-child::before { bottom: auto; height: 28px; }
 @media (prefers-reduced-motion: reduce) { .pfold { transition: none; } }
+
+/* Prompt 记录卡片表面的操作按钮行:复制 / 去生图 / 编辑 / 分支 / 删除并排,字号更小 */
+.pacts .btn { font-size: 11px; line-height: 1.25; padding: 3px 8px !important; border-radius: 9px; }
