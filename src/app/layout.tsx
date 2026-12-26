@@ -7,6 +7,7 @@ import { DialogProvider } from "@/components/DialogProvider";
 import Disclaimer, { DISCLAIMER_BOOT_SCRIPT } from "@/components/Disclaimer";
 import { PwaRegister } from "@/components/Pwa";
 import Splash from "@/components/Splash";
+import { manifestHref } from "@/lib/site-sig";
 import { themeBarColors, themeCss } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
@@ -31,7 +32,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: s.siteName,
     description: "自托管图片与视频相册服务",
     applicationName: s.siteName,
-    manifest: "/manifest.webmanifest",
+    manifest: manifestHref(s.siteName, s.iconVersion),
     icons: { icon, shortcut: icon, apple: `/pwa-icon/180.png?v=${s.iconVersion}` },
     appleWebApp: { capable: true, title: s.siteName, statusBarStyle: "black-translucent" },
     formatDetection: { telephone: false },

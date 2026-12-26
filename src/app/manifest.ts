@@ -19,7 +19,7 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
   return {
     id: "/",
     name: s.siteName,
-    short_name: s.siteName.length > 12 ? s.siteName.slice(0, 12) : s.siteName,
+    short_name: Array.from(s.siteName).slice(0, 12).join(""),
     description: "自托管图片与视频相册服务",
     start_url: "/",
     scope: "/",
