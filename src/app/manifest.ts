@@ -6,7 +6,7 @@ import { ensureReady } from "@/server/ready";
 
 export const dynamic = "force-dynamic";
 
-/** PWA 清单:站点名与图标跟随「设置 → 外观」,可安装到手机主屏幕 */
+/** PWA 清单:站点名与图标跟随「设置 → 站点管理 → 外观与启动页」,可安装到手机主屏幕 */
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
   let s = DEFAULT_SITE;
   try {

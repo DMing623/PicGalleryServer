@@ -544,7 +544,7 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
             onClick={async () => {
               if (album.kind === "mounted") {
                 if (!(await dlg.confirm({ title: "移除挂载相册", message: album.mountSub
-                    ? `删除挂载文件夹相册「${album.name}」?该文件夹会作为一条记录加入「设置 → 删除黑名单」,之后扫描不再收录它(含其中所有文件和子文件夹);服务器上的原文件不会被删除,在黑名单里解除即可恢复到原来的层级。`
+                    ? `删除挂载文件夹相册「${album.name}」?该文件夹会作为一条记录加入「设置 → 相册管理 → 删除黑名单」,之后扫描不再收录它(含其中所有文件和子文件夹);服务器上的原文件不会被删除,在黑名单里解除即可恢复到原来的层级。`
                     : `移除挂载相册「${album.name}」?只会删除登记信息,服务器上的原文件不会被删除。`, confirmText: album.mountSub ? "删除" : "移除", danger: true }))) return;
                 void run(() => api(`/albums/${album.code}`, { method: "DELETE" }), onDeleted ?? onChanged);
               } else if (album.storage === "webdav") {
@@ -558,7 +558,7 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
                   title: `删除相册「${album.name}」`,
                   message: `这是 WebDAV 上的文件夹(含 ${album.counts.mediaTotal} 个文件及其子文件夹)。`,
                   checkLabel: canCloud ? "同时删除云端 WebDAV 上的该文件夹(含全部文件,不可恢复)" : album.readonly ? "同时删除云端文件夹(该相册为只读,需先改为可写)" : "同时删除云端文件夹(需要管理员权限)",
-                  checkHint: "不勾选 = 拉黑:整个文件夹加入「删除黑名单」,本项目不再显示、扫描也不再收录,云端文件保持原样;之后可在 设置 → 删除黑名单 解除并恢复到原来的层级。",
+                  checkHint: "不勾选 = 拉黑:整个文件夹加入「删除黑名单」,本项目不再显示、扫描也不再收录,云端文件保持原样;之后可在 设置 → 相册管理 → 删除黑名单 解除并恢复到原来的层级。",
                   confirmText: "删除",
                   danger: true,
                 });

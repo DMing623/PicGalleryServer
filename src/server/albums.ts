@@ -567,7 +567,7 @@ export async function mountDir(input: {
   await assertNoOverlap(abs);
   // 位于「删除黑名单」文件夹之内的目录不能挂载(否则会绕过黑名单把内容重新索引)
   const blockedDirs = await blockedFolderRoots();
-  if (blockedDirs.some((d) => within(abs, d))) throw E.conflict("该目录位于删除黑名单中的文件夹内,请先在「设置 → 删除黑名单」解除后再挂载");
+  if (blockedDirs.some((d) => within(abs, d))) throw E.conflict("该目录位于删除黑名单中的文件夹内,请先在「设置 → 相册管理 → 删除黑名单」解除后再挂载");
   const parent = parentOf(t, input.parent);
   const code = `dir_${randomId(8)}`;
   await db.insert(albums).values({
@@ -907,7 +907,7 @@ export async function withMoveLock<T>(id: string, fn: () => Promise<T>): Promise
 /**
  * 删除 WebDAV 相册(v1.6.19):
  *  - 勾选「同时删除云端」(purge):相册必须可写;递归删除远端目录,再清理相册与记录(挂载根不允许物理删除整个服务器目录);
- *  - 不勾选:子文件夹整体写入删除黑名单(`kind='folder'`,storage=webdav,key=`<连接>/<路径>`),云端保留、扫描不再收录,可在设置 → 删除黑名单 解除;
+ *  - 不勾选:子文件夹整体写入删除黑名单(`kind='folder'`,storage=webdav,key=`<连接>/<路径>`),云端保留、扫描不再收录,可在设置 → 相册管理 → 删除黑名单 解除;
  *    挂载根只解除登记。
  */
 async function deleteDavAlbum(t: Tree, a: AlbumRow, opts: { purge: boolean; user?: AuthUser | null }) {
