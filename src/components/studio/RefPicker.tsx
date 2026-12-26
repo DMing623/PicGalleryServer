@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import type { RefInfo } from "@/lib/imagegen";
 import { api, qs } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
-import { Modal, Thumb, refThumb } from "./parts";
+import { Modal, Pager, Thumb, refThumb } from "./parts";
+
+const PAGE_SIZE = 48;
 
 interface Item {
   id: string;
@@ -16,27 +18,36 @@ interface Item {
 export default function RefPicker({ canRoot = true, albums, initial, max, onConfirm, onClose }: { canRoot?: boolean; albums: AlbumFieldItem[]; initial: RefInfo[]; max: number; onConfirm: (refs: RefInfo[]) => void; onClose: () => void }) {
   const [album, setAlbum] = useState("");
   const [items, setItems] = useState<Item[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<RefInfo[]>(initial);
   const seq = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  async function load(next: string | null) {
+  /** 按页码取一页(只保留当前页的缩略图,翻页即卸载上一页,不再无限累加) */
+  async function load(p: number) {
     const mine = ++seq.current;
     if (!album && !canRoot) {
       setItems([]);
-      setCursor(null);
+      setTotal(0);
       setErr("请先选择一个相册(你没有权限查看「未归类」)");
       return;
     }
     setLoading(true);
     setErr("");
     try {
-      const r = await api<{ items: Item[]; nextCursor: string | null }>(`/media${qs({ album: album || "_unsorted", kind: "image", limit: 60, cursor: next })}`);
+      const r = await api<{ items: Item[]; total?: number }>(`/media${qs({ album: album || "_unsorted", kind: "image", limit: PAGE_SIZE, offset: (p - 1) * PAGE_SIZE, total: 1 })}`);
       if (mine !== seq.current) return;
-      setItems((prev) => (next ? [...prev, ...r.items] : r.items));
-      setCursor(r.nextCursor);
+      const t = r.total ?? 0;
+      const last = Math.max(1, Math.ceil(t / PAGE_SIZE));
+      if (p > last) return void load(last); // 期间文件被删,页码越界 → 回到最后一页
+      setItems(r.items);
+      setTotal(t);
+      setPage(p);
+      box.current?.parentElement?.scrollTo({ top: 0 });
     } catch (e) {
       if (mine === seq.current) setErr((e as Error).message);
     } finally {
@@ -46,8 +57,9 @@ export default function RefPicker({ canRoot = true, albums, initial, max, onConf
 
   useEffect(() => {
     setItems([]);
-    setCursor(null);
-    void load(null);
+    setTotal(0);
+    setPage(1);
+    void load(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [album]);
 
@@ -68,7 +80,7 @@ export default function RefPicker({ canRoot = true, albums, initial, max, onConf
         </div>
       }
     >
-      <div className="space-y-3">
+      <div ref={box} className="space-y-3">
         <AlbumField albums={albums} value={album} onChange={setAlbum} rootLabel={canRoot ? "未归类" : "(请选择相册)"} title="选择参考图所在相册" allowReadonly />
         <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
           {items.map((it) => {
@@ -84,8 +96,11 @@ export default function RefPicker({ canRoot = true, albums, initial, max, onConf
         {err && <p className="text-sm text-red-600">{err}</p>}
         {!loading && !err && !items.length && <p className="muted py-6 text-center text-sm">这个相册里没有图片</p>}
         {loading && <p className="muted text-center text-sm">加载中…</p>}
-        {cursor && !loading && (
-          <button type="button" className="btn w-full" onClick={() => void load(cursor)}>加载更多</button>
+        {total > 0 && (
+          <div className="space-y-1">
+            <Pager page={page} pages={pages} disabled={loading} onPage={(p) => void load(p)} />
+            <p className="muted text-center text-xs">共 {total} 张 · 每页 {PAGE_SIZE} 张,可直接输入页码跳转</p>
+          </div>
         )}
       </div>
     </Modal>

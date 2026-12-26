@@ -164,6 +164,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
+   │   ├─ modal-lock.ts               弹窗期间的背景冻结 hook `useModalLock`(body 滚动锁引用计数 + 蒙版 touchmove/wheel 非被动守卫,杜绝滚动穿透)与 `STOP_BUBBLE`(拦截 Portal 事件冒泡到背后页面)
    │   ├─ site-sig.ts                 站点名 + 图标版本的短签名 `siteSig` / `manifestHref`:拼在 `<link rel=manifest>` 后,名称/图标一改就强制浏览器重新拉取 PWA 清单(layout 与 AppProvider 共用)
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
    │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
@@ -354,7 +355,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
                                    dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
            (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
-                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉);尺寸换算与共享类型在 lib/imagegen.ts
+                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -893,7 +894,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 
 | 方法 路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`limit`(1-200,默认 60)、`order=desc\|asc`、`sort=time\|size`(排序依据,默认 `time`;`size` 按文件大小,`order=desc` 从大到小 / `asc` 从小到大,游标为 `[size,id]`,与 `kind` 等筛选叠加 = AND)、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
+| GET `/media` | public | `album`(相册代码或 `_unsorted`)、`q`(搜索)、`kind=image\|video`、`recursive=1\|0`(是否含子相册,默认 0)、`cursor`、`offset`(页码式翻页:跳过前 N 条,0-100000,给了就忽略 `cursor`)、`total=1`(额外返回满足条件的总数 `total`)、`limit`(1-200,默认 60)、`order=desc\|asc`、`sort=time\|size`(排序依据,默认 `time`;`size` 按文件大小,`order=desc` 从大到小 / `asc` 从小到大,游标为 `[size,id]`,与 `kind` 等筛选叠加 = AND)、`from`/`to`(ISO 时间)、`by=sort\|upload`(时间基准:默认 `sort` = 拍摄时间优先;`upload` = 上传/入库时间 `created_at`,游标与 from/to 都按它,图库首页「上传时间」视图使用) | **列表 + 搜索**。无 `album` = 全局;有 `album` = 限定该相册。返回 `{items[], nextCursor}`(游标 = `(sort_at,id)` 键集分页) |
 | GET `/media/:id` | public | — | 详情:列表字段 + `note, error, meta, storage, createdAt, breadcrumbs, canEdit, canRename, canOriginal, compatRetention(视频+media.edit), links{file,thumb,preview,originalTemplate,html,markdown}, streamUrl`;`storageKey/hash` 仅特权可见。游客按 `GUEST_META` 裁剪 `meta`(去 GPS/序列号/作者邮箱/raw),`note` 公开(与文件同可见范围)、`error` 置空 |
 | PATCH `/media/:id` | media.edit | `{note?(≤5000), album?(code\|null), filename?(string), compatRetentionDays?(null\|0\|1~3650)}` | 改备注(只存库,不写原文件;**先 `getVisible` 校验对象可见性**,不可见 404 且不会写入;`album` 目标也须可见)/ 移动相册(ext 文件会真正搬移)/ **重命名**(`filename`:local 与非只读 ext 文件在原目录内真正改名并同步 `storage_key`/`search_text`,不覆盖同名文件(409),扩展名自动保持,只读挂载目录 403,webdav 只改显示名;`albums.ts#renameMediaFile`)/ **视频兼容格式留存时间**(仅视频;`null` 默认、`0` 永久、N 天) |
 | DELETE `/media/:id` | media.delete(物理删除另需 media.purge) | `purge=0\|1` | `purge=1` 物理删除源文件(仅 admin);`purge=0`(默认)保留源文件并把记录移入删除黑名单。返回 `{deleted,purge,blocked}` |

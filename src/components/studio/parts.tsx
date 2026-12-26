@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { STOP_BUBBLE, useModalLock } from "@/lib/modal-lock";
 
 /** 生图工作台的内置小控件(不使用任何原生下拉 / 数字框)。 */
 
@@ -51,25 +52,63 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
-/** Portal 到 body 的弹窗;z-index 低于 AlbumPickerDialog(130),便于在弹窗里再选相册 */
+/**
+ * Portal 到 body 的弹窗;z-index 低于 AlbumPickerDialog(130),便于在弹窗里再选相册。
+ * 弹出期间:蒙版毛玻璃模糊背景;锁住背景滚动并拦截触摸 / 滚轮穿透(`useModalLock`);
+ * 蒙版层拦截 React 事件冒泡,背后的页面收不到任何手势。
+ */
 export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const overlay = useRef<HTMLDivElement>(null);
+  useModalLock(overlay);
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return createPortal(
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-3" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={overlay} {...STOP_BUBBLE} className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-3 backdrop-blur-md" style={{ touchAction: "none" }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="panel flex max-h-[85vh] w-full max-w-2xl flex-col gap-3 rounded-3xl p-4" style={{ background: "var(--surface)" }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="flex items-center gap-2">
           <h3 className="min-w-0 flex-1 truncate font-semibold">{title}</h3>
           <button type="button" className="btn !px-2.5 !py-1" onClick={onClose} aria-label="关闭">✕</button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}>{children}</div>
         {footer}
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** 页码翻页条:上一页 / 下一页 + 「第 [输入] / N 页」,输入页码回车或失焦即跳转 */
+export function Pager({ page, pages, onPage, disabled }: { page: number; pages: number; onPage: (p: number) => void; disabled?: boolean }) {
+  const [text, setText] = useState(String(page));
+  useEffect(() => setText(String(page)), [page]);
+  const go = (n: number) => {
+    const p = Math.min(pages, Math.max(1, Math.floor(n) || page));
+    setText(String(p));
+    if (p !== page) onPage(p);
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
+      <button type="button" className="btn !px-2.5 !py-1" disabled={disabled || page <= 1} onClick={() => go(page - 1)} aria-label="上一页">‹</button>
+      <span className="flex items-center gap-1">
+        第
+        <input
+          className="field !w-14 !py-1 text-center"
+          inputMode="numeric"
+          aria-label="跳转到页码"
+          value={text}
+          disabled={disabled}
+          onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={() => go(Number(text))}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        />
+        / {pages} 页
+      </span>
+      <button type="button" className="btn !px-2.5 !py-1" disabled={disabled || page >= pages} onClick={() => go(page + 1)} aria-label="下一页">›</button>
+    </div>
   );
 }
 
@@ -94,6 +133,7 @@ export function ProcImg({ src, alt, className = "h-full w-full object-cover" }: 
   useEffect(() => {
     if (!seen) return;
     let dead = false;
+    const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let obj: string | null = null;
     let tries = 0;
@@ -102,7 +142,7 @@ export function ProcImg({ src, alt, className = "h-full w-full object-cover" }: 
     };
     const load = async () => {
       try {
-        const r = await fetch(src);
+        const r = await fetch(src, { signal: ac.signal });
         if (dead) return;
         if (!r.ok || r.headers.get("x-pgs-state") === "processing") return retry();
         const blob = await r.blob();
@@ -116,6 +156,7 @@ export function ProcImg({ src, alt, className = "h-full w-full object-cover" }: 
     void load();
     return () => {
       dead = true;
+      ac.abort();
       clearTimeout(timer);
       if (obj) URL.revokeObjectURL(obj);
     };
