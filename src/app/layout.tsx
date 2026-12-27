@@ -7,7 +7,7 @@ import { DialogProvider } from "@/components/DialogProvider";
 import Disclaimer, { DISCLAIMER_BOOT_SCRIPT } from "@/components/Disclaimer";
 import { PwaRegister } from "@/components/Pwa";
 import Splash from "@/components/Splash";
-import { PERF_BOOT_SCRIPT } from "@/lib/perf-tier";
+import { PERF_BOOT_SCRIPT } from "@/lib/perf-boot";
 import { themeBarColors, themeCss } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";

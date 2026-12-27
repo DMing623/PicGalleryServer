@@ -643,3 +643,7 @@ html[data-perf="lite"] .splash-progress-bar { box-shadow: none !important; }
 html[data-perf="lite"] .gate-nebula, html[data-perf="lite"] .gate-stars, html[data-perf="lite"] .gate-dial,
 html[data-perf="lite"] .gate-shoot, html[data-perf="lite"] .gate-sign, html[data-perf="lite"] .gate-twinkle { animation: none; }
 html[data-perf="lite"] .splash-skip-btn { background: rgba(255, 255, 255, .14); box-shadow: none; }
+/* 本会话已看过启动页:刷新 / 再次进入时不再先绘制一遍启动页(原先要等脚本水合后才移除) */
+html[data-splash-seen] .splash-root { display: none !important; }
+html[data-perf="lite"] .animate-pulse { animation: none; }
+html[data-perf="lite"] .blur-md { filter: none; }
