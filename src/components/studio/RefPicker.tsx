@@ -8,6 +8,20 @@ import AlbumField, { type AlbumFieldItem } from "../AlbumField";
 import { Modal, Pager, Thumb, refThumb } from "./parts";
 
 const PAGE_SIZE = 48;
+/** 记住上一次选参考图的相册与页码(只记最近一次,存本浏览器):再次打开直接定位到那里 */
+const LAST_KEY = "pgs-studio-ref-last";
+
+function readLast(albums: AlbumFieldItem[], canRoot: boolean): { album: string; page: number } {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_KEY) || "null") as { album?: unknown; page?: unknown } | null;
+    const album = typeof v?.album === "string" ? v.album : "";
+    const page = Number.isInteger(v?.page) && (v!.page as number) >= 1 ? (v!.page as number) : 1;
+    if (album ? albums.some((a) => a.code === album) : canRoot) return { album, page };
+  } catch {
+    /* 隐私模式 / 数据损坏:当作没有记录 */
+  }
+  return { album: "", page: 1 };
+}
 
 interface Item {
   id: string;
@@ -16,7 +30,8 @@ interface Item {
 
 /** 从文件树里选一个相册,在小窗口里点缩略图多选参考图(可跨相册累计) */
 export default function RefPicker({ canRoot = true, albums, initial, max, onConfirm, onClose }: { canRoot?: boolean; albums: AlbumFieldItem[]; initial: RefInfo[]; max: number; onConfirm: (refs: RefInfo[]) => void; onClose: () => void }) {
-  const [album, setAlbum] = useState("");
+  const [last] = useState(() => readLast(albums, canRoot));
+  const [album, setAlbum] = useState(last.album);
   const [items, setItems] = useState<Item[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -55,11 +70,15 @@ export default function RefPicker({ canRoot = true, albums, initial, max, onConf
     }
   }
 
+  const firstLoad = useRef(true);
   useEffect(() => {
     setItems([]);
     setTotal(0);
     setPage(1);
-    void load(1);
+    // 首次打开且相册就是上次记住的那个:回到上次的页码;之后手动换相册从第 1 页开始
+    const p = firstLoad.current && album === last.album ? last.page : 1;
+    firstLoad.current = false;
+    void load(p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [album]);
 
@@ -76,7 +95,14 @@ export default function RefPicker({ canRoot = true, albums, initial, max, onConf
         <div className="flex items-center gap-2">
           <span className="muted flex-1 text-xs">已选 {picked.length} / {max}</span>
           <button type="button" className="btn" onClick={() => setPicked([])}>清空</button>
-          <button type="button" className="btn btn-primary" onClick={() => onConfirm(picked)}>确定</button>
+          <button type="button" className="btn btn-primary" onClick={() => {
+            try {
+              localStorage.setItem(LAST_KEY, JSON.stringify({ album, page }));
+            } catch {
+              /* ignore */
+            }
+            onConfirm(picked);
+          }}>确定</button>
         </div>
       }
     >

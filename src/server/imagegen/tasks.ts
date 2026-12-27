@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { db } from "@/db";
 import { media } from "@/db/schema";
 import { HISTORY_KEEP, LIMITS, type RefInfo, type TaskDto, type TaskItemDto, type TaskParams } from "@/lib/imagegen";
-import { resolveAlbum, scopeIds } from "../albums";
+import { deleteMediaByIds, resolveAlbum, scopeIds } from "../albums";
 import { can, loadUser, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
 import { E } from "../http";
@@ -562,13 +562,25 @@ export async function retryTask(id: string, user: AuthUser): Promise<TaskDto> {
   return t;
 }
 
-export async function deleteTask(id: string, user: AuthUser): Promise<void> {
+/**
+ * 删除任务记录。`purgeFiles` 为真时同时物理删除该任务生成的全部图片(走 `deleteMediaByIds(purge=true, block=false)`,
+ * 不进黑名单、不留源文件);需要 `media.purge` 权限。先删文件再删记录:文件删除被拒绝(如只读挂载目录)时整体中止,记录保留。
+ */
+export async function deleteTask(id: string, user: AuthUser, opts: { purgeFiles?: boolean } = {}): Promise<{ files: { requested: number; removed: number; failed: Array<{ id: string; error: string }> } | null }> {
   const t = await find(id, user);
   if (t.status === "running") throw E.conflict("请先取消任务");
+  let files: { requested: number; removed: number; failed: Array<{ id: string; error: string }> } | null = null;
+  if (opts.purgeFiles) {
+    if (!can(user, "media.purge")) throw E.forbidden("同时删除本地文件需要「物理删除文件」(media.purge)权限");
+    const ids = [...new Set(t.items.flatMap((i) => i.results))];
+    const r = await deleteMediaByIds(ids, true, { user, block: false });
+    files = { requested: ids.length, removed: r.removed, failed: r.failed };
+  }
   const list = await load();
   list.splice(list.indexOf(t), 1);
   save();
   // 任务没了:它独占的上传参考图立即删除
   const mine = new Set(t.items.flatMap((i) => i.refs).filter((r) => r.startsWith("u:")).map((r) => `${ownerDir(t.ownerId ?? "")}/${r.slice(2)}.png`));
   if (mine.size) await sweepRefs(mine).catch(() => undefined);
+  return { files };
 }
