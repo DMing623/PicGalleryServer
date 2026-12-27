@@ -322,6 +322,26 @@ async function sAlbums() {
   ok(r.status === 400 || (r.status === 201 && r.data.name.length <= 200), "超长名称被拒绝或截断", String(r.status));
   if (r.status === 201) await admin.del(`/albums/${r.data.code}`);
 
+  // 文件夹序号 / 置顶:默认初始序号按创建顺序递增;设置序号后同级 ≥ 该序号的其它文件夹 +1;置顶排最前
+  r = await admin.post("/albums", { name: "排序父-" + tag });
+  const op = r.data;
+  const kids = [];
+  for (const n of ["C", "A", "B"]) kids.push((await admin.post("/albums", { name: "序" + n, parent: op.code })).data);
+  const order = async () => (await admin.get(`/albums?parent=${op.code}`)).data.albums.map((a) => `${a.name}:${a.sortOrder}${a.pinned ? "*" : ""}`).join(",");
+  eq(await order(), "序C:1,序A:2,序B:3", "新建文件夹获得默认初始序号(按创建顺序 1,2,3)");
+  r = await admin.post(`/albums/${kids[2].code}/order`, { order: 1 });
+  eq(r.status, 200, "POST /albums/:code/order");
+  eq(await order(), "序B:1,序C:2,序A:3", "设为 1 号:原 1、2 号依次 +1");
+  r = await admin.post(`/albums/${kids[2].code}/order`, { order: 0 });
+  eq(r.status, 400, "序号 0 → 400");
+  r = await admin.patch(`/albums/${kids[0].code}`, { pinned: true });
+  eq(r.status, 200, "PATCH pinned");
+  eq((await order()).split(",")[0], "序C:2*", "置顶文件夹排在最前");
+  r = await guest.post(`/albums/${kids[0].code}/order`, { order: 1 });
+  ok(r.status === 401 || r.status === 403, "游客不能改序号", String(r.status));
+  for (const k of kids) await admin.del(`/albums/${k.code}`);
+  await admin.del(`/albums/${op.code}`);
+
   // 游客可见性
   r = await guest.get("/albums");
   const gcodes = (r.data?.albums || []).map((a) => a.code);

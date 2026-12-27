@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {
   albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
-  resolveAlbum, unsortedCount, isDavAlbum, davParentOf, updateAlbum, visibleIds, mountWebdav,
+  resolveAlbum, setAlbumOrder, unsortedCount, isDavAlbum, davParentOf, updateAlbum, visibleIds, mountWebdav,
 } from "../albums";
 import { migrateDerivedToRemote } from "../storage/derived-remote";
 import { derivedPath } from "../media/derive";
@@ -111,6 +111,14 @@ route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
     }
   }
   await updateAlbum(ctx.params.code, patch, { canMount: mayMount });
+  return albumDetail(ctx.params.code, ctx.user);
+});
+
+/** 设置文件夹序号:body { order },同级里序号 ≥ order 的其它文件夹自动 +1 */
+route("POST", "/albums/:code/order", "album.manage", async (ctx) => {
+  await resolveAlbum(ctx.params.code, ctx.user);
+  const b = await readJson(ctx.req);
+  await setAlbumOrder(ctx.params.code, b.order);
   return albumDetail(ctx.params.code, ctx.user);
 });
 

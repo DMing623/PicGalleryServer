@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS "pgs_albums" (
   "readonly" boolean DEFAULT false NOT NULL,
   "cover_media_id" text,
   "sort_order" integer DEFAULT 0 NOT NULL,
+  "pinned" boolean DEFAULT false NOT NULL,
   "last_scan_at" timestamp with time zone,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -198,6 +199,7 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
 -- 老库升级:补齐新增字段(幂等)
 ALTER TABLE "pgs_users" ADD COLUMN IF NOT EXISTS "token_version" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "readonly" boolean DEFAULT false NOT NULL;
+ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "pinned" boolean DEFAULT false NOT NULL;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "mtime_ms" bigint;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "attempts" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "processing_started_ms" bigint;
@@ -267,6 +269,7 @@ CREATE TABLE IF NOT EXISTS "pgs_albums" (
   "readonly" integer DEFAULT 0 NOT NULL,
   "cover_media_id" text,
   "sort_order" integer DEFAULT 0 NOT NULL,
+  "pinned" integer DEFAULT 0 NOT NULL,
   "last_scan_at" text,
   "created_at" text NOT NULL,
   "updated_at" text NOT NULL
@@ -448,6 +451,7 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" ("expires_at
 const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
   { table: "pgs_users", column: "token_version", ddl: 'ALTER TABLE "pgs_users" ADD COLUMN "token_version" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "readonly", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "readonly" integer DEFAULT 0 NOT NULL' },
+  { table: "pgs_albums", column: "pinned", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "pinned" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_media", column: "mtime_ms", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "mtime_ms" integer' },
   { table: "pgs_media", column: "attempts", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "attempts" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_media", column: "processing_started_ms", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "processing_started_ms" integer' },

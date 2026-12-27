@@ -306,16 +306,40 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
         window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
-      if (a === "delete" && !(await dialog.confirm({ title: "删除任务记录?", message: "只删除记录,已生成的图片仍保留在图库里。", danger: true, confirmText: "删除" }))) return;
+      let purgeFiles = false;
+      if (a === "delete") {
+        const count = t.items.reduce((n, i) => n + i.results.length, 0);
+        if (count > 0 && can("media.purge")) {
+          // 有生成结果且有物理删除权限:可勾选同时删除本地文件(图片不好 / 构图崩了时不用再去相册里翻着删)
+          const pick = await dialog.confirmCheck({
+            title: "删除任务记录?",
+            message: "默认只删除记录,已生成的图片仍保留在图库里。",
+            checkLabel: `同时删除本地文件(该任务生成的 ${count} 张图片)`,
+            checkHint: "勾选后这些图片会从图库和服务器磁盘上永久删除,不可恢复。",
+            danger: true,
+            confirmText: "删除",
+          });
+          if (!pick) return;
+          purgeFiles = pick.checked;
+        } else if (!(await dialog.confirm({ title: "删除任务记录?", message: "只删除记录,已生成的图片仍保留在图库里。", danger: true, confirmText: "删除" }))) return;
+      }
       try {
-        await api(`/imagegen/tasks/${t.id}${a === "delete" ? "" : `/${a}`}`, { method: a === "delete" ? "DELETE" : "POST" });
+        const res = await api<{ files?: { requested: number; removed: number; failed: Array<{ id: string; error: string }> } | null }>(
+          `/imagegen/tasks/${t.id}${a === "delete" ? (purgeFiles ? "?files=1" : "") : `/${a}`}`,
+          { method: a === "delete" ? "DELETE" : "POST" },
+        );
+        if (purgeFiles) {
+          window.dispatchEvent(new Event("pgs:albums"));
+          window.dispatchEvent(new Event("pgs:changed"));
+          if (res?.files?.failed.length) await dialog.alert(`记录已删除;${res.files.failed.length} 张图片的本地文件删除失败:${res.files.failed[0].error}`, "部分文件未删除");
+        }
         await refresh();
         if (a === "cancel") setTimeout(() => void refresh(), 500);
       } catch (e) {
         await dialog.alert((e as Error).message, "操作失败");
       }
     },
-    [dialog, refresh, set],
+    [dialog, refresh, set, can],
   );
 
   if (loading) return <p className="muted py-10 text-center text-sm">加载中…</p>;

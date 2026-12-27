@@ -326,6 +326,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ UploadBall.tsx              右下角常驻「+」上传悬浮球(取代底栏「上传」按钮;球列最底层,存在时 `html[data-pgs-upball]` 使多选球 / 视图球 / 回到顶部整体上移一格;设置页不显示以免挡住保存条)
+       ├─ AlbumOrderBar.tsx           文件夹表面的「序号 / 置顶」控件(仅 `album.manage` 渲染,放在相册卡片/列表行的链接之外):📌 置顶切换(`PATCH /albums/:code {pinned}`)、序号输入框 + −/＋,值改变后出现「保存」→ `POST /albums/:code/order`,成功后广播 `pgs:albums` 刷新;`AlbumsView` 的 Card(网格)与 Row(列表)共用
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ AlbumNote.tsx               相册详情头部面板最底部的「备注」(v1.6.12):默认折叠,点标题行展开,可复制、有 `album.manage` 时带「编辑」(textarea,Ctrl/⌘+Enter 保存,`PATCH /albums/:code {description}`);备注复用 `pgs_albums.description` 列(上限 `ALBUM_NOTE_MAX`=5000,服务端 `albums.ts` 同名常量);只渲染在完整详情头部,不进滚动后弹出的 `.albumbar` 常驻路径栏
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
@@ -355,7 +356,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
                                    dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
            (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
-                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
+                                      studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**记住上一次的相册与页码**:点「确定」时写入 localStorage `pgs-studio-ref-last`(只记最近一次),再次打开直接定位到那里,相册已不存在或无权访问时回到「未归类」;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
 ## 4. 核心概念
@@ -478,7 +479,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_users**:`id`(uuid 文本,PK) `username`(唯一) `password_hash`(`scrypt$salt$hash`) `role` `disabled` `source`(`env|api`) `token_version`(令牌版本,改密码/重置时自增) `created_at` `last_login_at`
 
-**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|webdav|ext`) `root_path`(挂载目录 / WebDAV 的 `dav://…`,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order` `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
+**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|webdav|ext`) `root_path`(挂载目录 / WebDAV 的 `dav://…`,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order`(**同级文件夹序号**,从 1 起、小的靠前;0=未分配,`albums.ts#assignInitialOrder` 在加载树时按名称顺序接在同级最大序号之后自动补号) `pinned`(置顶,置顶文件夹排在同级最前,组内仍按序号) `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
 
 **pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `compat_retention_days`(视频兼容格式缓存留存天数:`NULL`=默认 `HD_CACHE_TTL_DAYS`,`0`=永久,N=最近一次播放后保留 N 天) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
 
@@ -682,7 +683,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 - `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
-- `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
+- `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**删除记录可同时删文件**:任务卡「删除记录」在有结果图且有 `media.purge` 时弹出带勾选项的确认框「同时删除本地文件」,勾选则调用 `DELETE /imagegen/tasks/:id?files=1`(见 §8.16),并广播 `pgs:albums` / `pgs:changed` 刷新图库。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
 ### 6.18 `prompts/*`(Prompt 记录)
 
@@ -884,11 +885,12 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | GET `/fs/roots` | album.mount | — | `{roots:[{path,kind(root\|volume),label,fstype?,total?,free?}]}`:**自动探测**可挂载的起点目录(允许范围根目录 + 系统挂载卷),挂载对话框文件树的根节点 |
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
 | GET `/albums/:code/status` | public | — | 相册状态:计数(`media/images/videos/size/mediaTotal/sizeTotal/pending/failed/children`)、`scan` 状态、`descendants` 数 |
-| PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |
+| PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, pinned?(bool), cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |
+| POST `/albums/:code/order` | album.manage | `{order(整数 ≥1)}` | **设置文件夹序号**(`albums.ts#setAlbumOrder`):该文件夹取 `order`,**同一父相册下序号 ≥ order 的其它文件夹全部 +1**(事务内完成);非法值 400 `order_invalid`;返回相册详情。置顶用 `PATCH /albums/:code {pinned:bool}`。文件夹排序固定为 置顶 → 序号 → 名称,卡片/列表模式一致,**与底栏的文件筛选/排序(`sort`/`order`)无关**(那些只作用于具体文件) |
 | DELETE `/albums/:code` | album.manage | `media=move\|delete`(默认 move)、`purge=0\|1` | 挂载相册需 `album.mount`,只解除登记(`purge=1` 才删磁盘文件);**`purge=1`,或受管相册的 `media=delete`(物理删光文件)另需 `media.purge`**(否则 403,请改用 `media=move`);看不见的相册 404 |
 | POST `/albums/:code/scan` | album.mount | `recursive=1`、`wait=0\|1` | 重新扫描挂载相册(含 WebDAV 相册);`wait=1` 同步返回 `{added,removed,updated,albumsCreated}` |
 
-相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,counts{...},lastScanAt,createdAt}`。
+相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,pinned,counts{...},lastScanAt,createdAt}`。
 
 ### 8.4 媒体
 
@@ -1122,7 +1124,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote, profileId?, fallbackIds[], batch, targetCount}` |
 | POST `/imagegen/tasks/:id/cancel` | 取消进行中的任务 |
 | POST `/imagegen/tasks/:id/retry` | 重试失败 / 取消的批次 |
-| DELETE `/imagegen/tasks/:id` | 删除任务记录(图片保留) |
+| DELETE `/imagegen/tasks/:id` | 删除任务记录(默认图片保留)。`?files=1` 同时**物理删除该任务生成的全部图片**(`deleteMediaByIds(purge=true, block=false)`,不进黑名单;需 `media.purge`,否则 403;文件被拒绝删除如只读挂载目录时整体中止、记录保留),返回 `{deleted, files:{requested,removed,failed[]}\|null}` |
 
 ### 8.17 Prompt 记录(定义在 `server/api/prompts.ts`,全部需要 `imagegen` 权限,数据按账户隔离)
 
@@ -1256,7 +1258,7 @@ node cli/pgs.mjs status | status queue [--watch]
 node cli/pgs.mjs album list [--tree] | info <code> | status <code>
 node cli/pgs.mjs album create <名称> [--parent 代码] [--public] [--storage local]
 node cli/pgs.mjs album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
-node cli/pgs.mjs album set <code> [--name] [--public|--private] [--cascade] [--readonly|--no-readonly] [--parent 代码|root]
+node cli/pgs.mjs album set <code> [--name] [--public|--private] [--cascade] [--readonly|--no-readonly] [--parent 代码|root] [--pin|--unpin] [--order N]
 node cli/pgs.mjs album rm <code> [--delete-media] [--purge]      |  album scan <code> [--wait]
 node cli/pgs.mjs upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
 node cli/pgs.mjs import <服务器路径...> [--album|--dir|--storage] [-c 并发]

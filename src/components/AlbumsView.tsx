@@ -8,6 +8,7 @@ import { keepStable } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
 import AlbumNote from "./AlbumNote";
+import AlbumOrderBar from "./AlbumOrderBar";
 import PackDialog from "./PackDialog";
 import ShareDialog, { ShareIcon } from "./ShareDialog";
 import { navigateApp, useApp } from "./AppProvider";
@@ -113,8 +114,10 @@ function useScrolledPast(ref: React.RefObject<HTMLElement | null>, enabled: bool
 const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
   const href = `/albums/${a.code}`;
   return (
-    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="tile panel cv-card group block overflow-hidden rounded-2xl">
+    <div className="tile panel cv-card group flex flex-col overflow-hidden rounded-2xl">
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="block min-w-0 flex-1">
       <div className="relative aspect-[4/3] w-full overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
+        {a.pinned && <span className="chip absolute right-2 top-2 z-10" style={{ background: "rgba(0,0,0,.5)", color: "#fff" }} title="已置顶">📌</span>}
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -143,6 +146,8 @@ const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: bo
         </div>
       </div>
     </Link>
+    {showManage && <AlbumOrderBar a={a} />}
+    </div>
   );
 });
 
@@ -188,7 +193,8 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode
 const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
   const href = `/albums/${a.code}`;
   return (
-    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="panel cv-row flex items-center gap-3 overflow-hidden rounded-xl p-2">
+    <div className="panel cv-row flex items-center gap-1 overflow-hidden rounded-xl p-2">
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="flex min-w-0 flex-1 items-center gap-3">
       <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -199,6 +205,7 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
+          {a.pinned && <span className="shrink-0 text-xs" title="已置顶">📌</span>}
           <span className="min-w-0 truncate font-medium" title={a.name}>{a.name}</span>
           {showManage && <span className="chip shrink-0">{a.visibility === "public" ? "公开" : "私有"}</span>}
           {showManage && a.kind === "mounted" && <span className="chip shrink-0">目录</span>}
@@ -210,6 +217,8 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
       </div>
       <span className="muted shrink-0 pr-1" aria-hidden>›</span>
     </Link>
+    {showManage && <AlbumOrderBar a={a} compact />}
+    </div>
   );
 });
 

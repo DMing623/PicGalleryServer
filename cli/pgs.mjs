@@ -372,7 +372,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   album info <code> | album status <code>      相册详情 / 状态
   album create <名称> [--parent 代码] [--public] [--storage local]
   album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
-  album set <code> [--name 名] [--public|--private] [--cascade] [--parent 代码|root] [--readonly|--no-readonly]
+  album set <code> [--name 名] [--public|--private] [--cascade] [--parent 代码|root] [--readonly|--no-readonly] [--pin|--unpin] [--order N]
   album rm <code> [--delete-media] [--purge]
   album scan <code> [--wait]
   upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发]
@@ -499,6 +499,11 @@ async function main() {
           if (flags.readonly !== undefined) patch.readonly = flags.readonly;
           if (flags["no-readonly"]) patch.readonly = false;
           if (flags.parent) patch.parent = flags.parent === "root" ? null : flags.parent;
+          if (flags.pin) patch.pinned = true;
+          if (flags.unpin) patch.pinned = false;
+          // --order N:设置同级序号(该文件夹取 N,同级序号 ≥ N 的其它文件夹自动 +1)
+          if (flags.order !== undefined) await call("POST", `/albums/${encodeURIComponent(a1)}/order`, { order: Number(flags.order) });
+          if (!Object.keys(patch).length && flags.order !== undefined) return out(await call("GET", `/albums/${encodeURIComponent(a1)}`));
           return out(await call("PATCH", `/albums/${encodeURIComponent(a1)}`, patch));
         }
         case "rm":

@@ -67,9 +67,44 @@ export function invalidateMediaCaches() {
 
 const collator = new Intl.Collator("zh");
 
+/** 同级文件夹排序:置顶优先 → 序号从小到大 → 名称(序号相同时的兜底) */
+function albumCmp(a: AlbumRow, b: AlbumRow): number {
+  return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.sortOrder - b.sortOrder || collator.compare(a.name, b.name);
+}
+
+/**
+ * 给「还没有序号」(sort_order<=0)的文件夹补默认初始序号:在其同级里接在已有最大序号之后,
+ * 多个未分配的按名称顺序依次编号。老数据(全是 0)首次加载即得到 1..N;新建/扫描出的文件夹自动排到末尾。
+ * 补号失败不影响读取(内存里仍按补号结果排序,下次加载重试)。
+ */
+async function assignInitialOrder(rows: AlbumRow[]): Promise<void> {
+  const ids = new Set(rows.map((r) => r.id));
+  const groups = new Map<string | null, AlbumRow[]>();
+  for (const r of rows) {
+    const k = r.parentId && ids.has(r.parentId) ? r.parentId : null;
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
+  }
+  for (const g of groups.values()) {
+    const unset = g.filter((r) => r.sortOrder <= 0);
+    if (!unset.length) continue;
+    unset.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+    let next = g.reduce((m, r) => Math.max(m, r.sortOrder), 0);
+    for (const r of unset) {
+      next += 1;
+      try {
+        await db.update(albums).set({ sortOrder: next }).where(eq(albums.id, r.id));
+      } catch (e) {
+        console.error("[albums] 补默认序号失败", e);
+      }
+      r.sortOrder = next;
+    }
+  }
+}
+
 const treeCache = asyncCache<Tree>(10_000, async () => {
   const rows = await db.select().from(albums);
-  rows.sort((a, b) => a.sortOrder - b.sortOrder || collator.compare(a.name, b.name));
+  await assignInitialOrder(rows);
+  rows.sort(albumCmp);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const byCode = new Map(rows.map((r) => [r.code, r]));
   const children = new Map<string | null, AlbumRow[]>();
@@ -243,6 +278,7 @@ export async function albumDtos(
       effectivePublic: t.publicIds.has(a.id),
       coverId: coverOf(a),
       sortOrder: a.sortOrder,
+      pinned: a.pinned,
       counts: {
         media: own.media, images: own.images, videos: own.videos, size: own.size,
         mediaTotal: total.media, sizeTotal: total.size,
@@ -590,6 +626,7 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
   if (patch.description !== undefined) set.description = String(patch.description).slice(0, ALBUM_NOTE_MAX);
   if (patch.visibility !== undefined) set.visibility = cleanVisibility(patch.visibility);
   if (patch.sortOrder !== undefined) set.sortOrder = Number(patch.sortOrder) || 0;
+  if (patch.pinned !== undefined) set.pinned = patch.pinned === true || patch.pinned === "true" || patch.pinned === 1;
   if (patch.readonly !== undefined) set.readonly = !!patch.readonly;
   if (patch.cover !== undefined) {
     if (!patch.cover) set.coverMediaId = null;
@@ -617,6 +654,27 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
     const ids = descendants(t, a.id).filter((id) => opts.canMount !== false || t.byId.get(id)?.kind !== "mounted");
     if (ids.length) await db.update(albums).set({ visibility: set.visibility! }).where(inArray(albums.id, ids));
   }
+  invalidateAlbums();
+}
+
+/**
+ * 设置文件夹在同级中的序号:该文件夹取 `order`,同级里序号 ≥ order 的其它文件夹一律 +1(把原位置的让出来)。
+ * 只影响同一父相册下的兄弟文件夹;置顶状态不变。
+ */
+export async function setAlbumOrder(code: string, order: unknown) {
+  const n = Number(order);
+  if (!Number.isInteger(n) || n < 1 || n > 1_000_000) throw E.badRequest("序号必须是 1 ~ 1000000 的整数", "order_invalid");
+  const t = await loadTree();
+  const a = t.byCode.get(code);
+  if (!a) throw E.notFound("相册不存在");
+  const pid = a.parentId && t.byId.has(a.parentId) ? a.parentId : null;
+  const shift = (t.children.get(pid) ?? []).filter((x) => x.id !== a.id && x.sortOrder >= n).map((x) => x.id);
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < shift.length; i += 500) {
+      await tx.update(albums).set({ sortOrder: sql`${albums.sortOrder} + 1` }).where(inArray(albums.id, shift.slice(i, i + 500)));
+    }
+    await tx.update(albums).set({ sortOrder: n, updatedAt: new Date() }).where(eq(albums.id, a.id));
+  });
   invalidateAlbums();
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import fs from "node:fs/promises";
-import { E, readJson } from "../http";
+import { E, boolParam, readJson } from "../http";
 import { listModels, UpstreamError } from "../imagegen/client";
 import type { ModelGroup } from "@/lib/imagegen";
 import { deleteProfile, getConfig, listProfiles, normalizeBaseUrl, publicConfig, saveConfig, saveProfile } from "../imagegen/config";
@@ -89,6 +89,7 @@ route("POST", "/imagegen/tasks/:id/cancel", "imagegen", async (ctx) => cancelTas
 route("POST", "/imagegen/tasks/:id/retry", "imagegen", async (ctx) => retryTask(ctx.params.id, ctx.user!));
 
 route("DELETE", "/imagegen/tasks/:id", "imagegen", async (ctx) => {
-  await deleteTask(ctx.params.id, ctx.user!);
-  return { deleted: true };
+  // ?files=1:同时物理删除该任务生成的图片(需 media.purge)
+  const r = await deleteTask(ctx.params.id, ctx.user!, { purgeFiles: boolParam(ctx.q.get("files")) });
+  return { deleted: true, files: r.files };
 });
