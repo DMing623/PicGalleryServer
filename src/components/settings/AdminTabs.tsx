@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
-import { deferWhileScrolling, keepStable } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
 import { ACTOR_DEFS, type Actor } from "@/lib/perms";
 import { bytes, dateTime } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "../AlbumActions";
@@ -204,10 +204,10 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
       if (typeof document === "undefined" || document.visibilityState !== "hidden") void load();
     });
     document.addEventListener("visibilitychange", h);
-    const t = setInterval(h, 5000);
+    const t = visibleInterval(h, 5000);
     return () => {
       document.removeEventListener("visibilitychange", h);
-      clearInterval(t);
+      clearVisibleInterval(t);
     };
   }, [load, active]);
 
@@ -580,8 +580,8 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
     const tick = deferWhileScrolling(() => {
       if (document.visibilityState === "visible") void load();
     });
-    const t = setInterval(tick, 60_000);
-    return () => clearInterval(t);
+    const t = visibleInterval(tick, 60_000);
+    return () => clearVisibleInterval(t);
   }, [load, active]);
 
   useEffect(() => {

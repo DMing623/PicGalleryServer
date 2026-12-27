@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { deferWhileScrolling } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
@@ -186,13 +186,13 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
       }
     };
     document.addEventListener("visibilitychange", onVis);
-    const t = setInterval(load, 3000);
-    const t2 = setInterval(loadCorruptVisible, 10000);
+    const t = visibleInterval(load, 3000);
+    const t2 = visibleInterval(loadCorruptVisible, 10000);
     return () => {
       alive = false;
       document.removeEventListener("visibilitychange", onVis);
-      clearInterval(t);
-      clearInterval(t2);
+      clearVisibleInterval(t);
+      clearVisibleInterval(t2);
     };
   }, [loadCorrupt, active]);
 

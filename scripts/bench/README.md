@@ -11,6 +11,7 @@
 | `bench-memory.mjs` | 每个「素材 × 场景(derive/hd)× 并发」**单独起子进程**取 `VmHWM` 峰值,另记静置后 RSS、总耗时、单任务 p50/p95;可 `--save` / `--compare` |
 | `bench-hd.mjs` | **HD(高清预览 + 水印)黑盒基准**:对真实服务发 HTTP(令牌签发 → `/hd`),场景:游客未命中 ×1/×3/×8、游客水印成品命中 ×24、登录用户合成 ×24、大小图混合;记录峰值 RSS、静置 RSS、总耗时、p50/p95、缓存状态分布 |
 | `bench-queue.mjs` | **后台派生队列黑盒基准**:100 张小图吞吐、1 大图 + 20 小图(小图不应被堵)、真实 HEIC + JPEG 混合(需 `--real`);记录全部完成耗时、小图最后完成时刻、峰值 RSS、队列峰值等待 |
+| `bench-ui.mjs` | **前端低配模拟基准(v1.6.25)**:headless Chromium + CDP,手机视口 / CPU 降速(默认 6×)/ 慢网,量化冷启动(含启动页)、会话内刷新、滚动帧间隔、空闲 5 秒的主线程耗时、首屏 JS 体积与 DOM 节点数;`node scripts/bench/bench-ui.mjs <标签> <站点> [降速倍数] [- \| lite \| full]`,需要系统有 `chromium` 且图库里有一批图片 |
 | `lib.mjs` | 两个黑盒基准的公共库:自启动临时 SQLite 实例(或连已有服务)、`/proc/<pid>/status` 峰值读取、唯一内容 JPEG 生成、报告与 `--compare` |
 | `baseline-synthetic-quick.json` | 入库的基线(**合成素材、`--quick` 缩小到 1/4 像素、无 jemalloc、沙箱 4 vCPU**,仅作相对比较与估算系数的起点) |
 | `baseline-hd-synthetic-quick.json` / `baseline-queue-synthetic-quick.json` | `bench-hd` / `bench-queue` 的 `--quick` 基线(同上环境;**不要与容器/真实素材结果互相对比**) |

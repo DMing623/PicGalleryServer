@@ -6,6 +6,7 @@ import { api, qs } from "@/lib/api";
 import { duration as fmtDuration } from "@/lib/format";
 import { remainText } from "./ShareDialog";
 import ZoomStage from "./ZoomStage";
+import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 
 /**
  * 在线分享页(/v/<token>):只读浏览一个相册(含子相册)或单个文件的高清预览。
@@ -385,11 +386,11 @@ export default function ShareView({ token }: { token: string }) {
 
   // 每 30 秒刷新剩余时间;到期立即显示失效页
   useEffect(() => {
-    const t = setInterval(() => {
+    const t = visibleInterval(() => {
       setTick((x) => x + 1);
       if (info && new Date(info.expiresAt).getTime() <= Date.now()) setGone(true);
     }, 30_000);
-    return () => clearInterval(t);
+    return () => clearVisibleInterval(t);
   }, [info]);
 
   const go = useCallback((a: string | null) => {

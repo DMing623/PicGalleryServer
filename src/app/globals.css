@@ -571,3 +571,79 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .set-subtab[data-on="1"] { background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 22%, transparent); }
 .set-subtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .set-subtab { transition: none; } }
+
+/* =====================================================================
+   省电模式(html[data-perf="lite"])与后台暂停(html[data-hidden])
+   由 lib/perf-tier.ts 的内联脚本在首屏前设置:低配手机 / 慢网络 / 小窗 / 启动实测卡顿自动开启,
+   也可在底栏 ⚡ 按钮或 设置 → 外观 手动切换。只改「观感开销」,不改布局与功能:
+   去掉 backdrop-filter(每帧重新模糊背景,低端 GPU 的最大开销)、无限动画、大半径模糊阴影与 3D 启动页,
+   用更不透明的渐变面板代替毛玻璃,整体仍保持柔和的层次,而不是纯色方块。
+   ===================================================================== */
+/* 页面不可见(后台标签 / 被切走的小窗 / 锁屏)时暂停所有动画,不再占用 CPU / 电量 */
+html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after { animation-play-state: paused !important; }
+
+/* 1) 全站关闭背景模糊(含 Tailwind 的 backdrop-blur-*、入口页弹层) */
+html[data-perf="lite"] *, html[data-perf="lite"] *::before, html[data-perf="lite"] *::after {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+/* 2) 毛玻璃 → 微渐变不透明面板(保留边框 / 顶部高光 / 轻阴影,深浅色主题都自适应) */
+html[data-perf="lite"] .glass {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 97%, #fff), color-mix(in srgb, var(--surface) 91%, var(--bg2)));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 16%, transparent), inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent);
+}
+html[data-perf="lite"] .glass-strong {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 99%, #fff), color-mix(in srgb, var(--surface) 94%, var(--bg2)));
+}
+html[data-perf="lite"] .panel { box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 10%, transparent); }
+/* 弹窗蒙层没有了模糊,压暗一点点以保持前后景分离 */
+html[data-perf="lite"] .bg-black\/40, html[data-perf="lite"] .bg-black\/45 { background-color: rgb(0 0 0 / .56); }
+/* 3) 固定背景:少一层柔光,取消强制合成层提示(省显存) */
+html[data-perf="lite"] body::before {
+  transform: none; will-change: auto;
+  background:
+    radial-gradient(48rem 32rem at 8% -10%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+    linear-gradient(160deg, var(--bg), var(--bg2));
+}
+/* 4) 无限动画 / 入场动画 / 发光阴影全部关闭 */
+html[data-perf="lite"] .crumb::after { animation: none; box-shadow: none; }
+html[data-perf="lite"] .bell-dot,
+html[data-perf="lite"] .notice-date.unread { animation: none; will-change: auto; }
+html[data-perf="lite"] .fade-in,
+html[data-perf="lite"] .albumbar,
+html[data-perf="lite"] .dockpop,
+html[data-perf="lite"] .dockpop-sub { animation: none; }
+html[data-perf="lite"] .btn,
+html[data-perf="lite"] .dbtn,
+html[data-perf="lite"] .scope-chip,
+html[data-perf="lite"] .tile,
+html[data-perf="lite"] .mtile img,
+html[data-perf="lite"] .cover-zoom { transition: none; }
+html[data-perf="lite"] .tile:hover { transform: none; box-shadow: none; }
+/* 5) 启动页:只留标题淡入 + 进度条(无 Canvas 粒子、无 3D 星环 / 挤出层 / 镜面倒影 / 发光滤镜) */
+html[data-perf="lite"] .splash-root {
+  filter: none !important; transform: none !important; will-change: auto !important;
+  transition: opacity .3s linear !important;
+  background: radial-gradient(circle at 50% 44%, color-mix(in srgb, var(--accent) 14%, #0b0b10) 0%, #030305 100%) !important;
+}
+html[data-perf="lite"] .splash-root * { transform-style: flat !important; perspective: none !important; }
+html[data-perf="lite"] .splash-root canvas,
+html[data-perf="lite"] .splash-grid-overlay,
+html[data-perf="lite"] .splash-aura,
+html[data-perf="lite"] .ring,
+html[data-perf="lite"] .splash-reflect,
+html[data-perf="lite"] .splash-title-stage > span.layer,
+html[data-perf="lite"] .splash-pct { display: none !important; }
+html[data-perf="lite"] .splash-char { animation: rise .5s ease-out var(--char-delay, 0ms) both; filter: none; will-change: auto; }
+html[data-perf="lite"] .splash-badge,
+html[data-perf="lite"] .splash-subtitle-wrap { animation: rise .5s ease-out both; }
+html[data-perf="lite"] .splash-badge-dot,
+html[data-perf="lite"] .splash-skip-btn { animation: none; transition: none; }
+html[data-perf="lite"] .splash-progress-bar { box-shadow: none !important; }
+/* 6) 入口页(星座 / 小游戏)背景动画 */
+html[data-perf="lite"] .gate-nebula, html[data-perf="lite"] .gate-stars, html[data-perf="lite"] .gate-dial,
+html[data-perf="lite"] .gate-shoot, html[data-perf="lite"] .gate-sign, html[data-perf="lite"] .gate-twinkle { animation: none; }
+html[data-perf="lite"] .splash-skip-btn { background: rgba(255, 255, 255, .14); box-shadow: none; }
+/* 本会话已看过启动页:刷新 / 再次进入时不再先绘制一遍启动页(原先要等脚本水合后才移除) */
+html[data-splash-seen] .splash-root { display: none !important; }
+html[data-perf="lite"] .animate-pulse { animation: none; }
+html[data-perf="lite"] .blur-md { filter: none; }

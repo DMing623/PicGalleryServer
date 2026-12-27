@@ -103,6 +103,8 @@ function SplashInner({ conf }: { conf: SplashConf }) {
   // 粒子星轨 + 光学星盘 + 实时 3D 视差 + 进度读数:离场阶段立即停帧释放主线程
   useEffect(() => {
     if (!visible || leaving || conf.mode !== "builtin") return;
+    // 省电档:不跑 Canvas 粒子 / 3D 星环(CSS 同步隐藏这些层),只保留标题淡入,避免旧手机启动即卡顿
+    if (document.documentElement.dataset.perf === "lite") return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -540,7 +542,7 @@ function SplashInner({ conf }: { conf: SplashConf }) {
           <div className=" absolute bottom-[9%] left-1/2 z-10 flex w-[min(84vw,320px)] -translate-x-1/2 flex-col gap-2">
             <div className="flex items-center justify-between text-[10px] font-mono tracking-[0.22em] uppercase" style={{ color: "rgba(255,255,255,0.62)" }}>
               <span>INITIALIZING GALLERY</span>
-              <span ref={pctRef} style={{ color: "var(--accent)" }}>
+              <span ref={pctRef} className="splash-pct" style={{ color: "var(--accent)" }}>
                 00%
               </span>
             </div>

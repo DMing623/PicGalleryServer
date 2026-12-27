@@ -9,6 +9,8 @@
  *  - keepStable(prev, next):数据没变就返回旧引用(数组逐项复用),避免轮询返回相同数据时整列表重渲染。
  */
 
+import { isLite } from "./perf-tier";
+
 const END_DELAY_MS = 160;
 let installed = false;
 let scrolling = false;
@@ -88,4 +90,54 @@ export function keepStable<T>(prev: T, next: T): T {
     return (allSame ? prev : merged) as T;
   }
   return deepEqual(prev, next) ? prev : next;
+}
+
+/**
+ * 「只在页面可见时才跑」的定时器,替代后台轮询里的 setInterval:
+ *  - 页面不可见(切到后台 / 小窗被盖住 / 锁屏)时完全停表,不唤醒 CPU;重新可见时立刻补跑一次再继续;
+ *  - 省电档下周期自动翻倍;
+ *  - 用 setTimeout 链而不是 setInterval,上一轮回调没结束(同步抛错除外)不会叠加。
+ * 返回句柄,用 clearVisibleInterval 取消。
+ */
+const vTimers = new Map<number, () => void>();
+let vSeq = 0;
+export function visibleInterval(fn: () => void, ms: number): number {
+  const id = ++vSeq;
+  let t: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  const arm = () => {
+    if (stopped || t !== null) return;
+    t = setTimeout(run, isLite() ? ms * 2 : ms);
+  };
+  const run = () => {
+    t = null;
+    if (stopped || document.hidden) return; // 暂停,等 visibilitychange 唤醒
+    try {
+      fn();
+    } catch {
+      /* 单次失败不影响后续 */
+    }
+    arm();
+  };
+  const onVis = () => {
+    if (stopped || document.hidden || t !== null) return;
+    run();
+  };
+  document.addEventListener("visibilitychange", onVis);
+  vTimers.set(id, () => {
+    stopped = true;
+    if (t !== null) clearTimeout(t);
+    t = null;
+    document.removeEventListener("visibilitychange", onVis);
+  });
+  arm();
+  return id;
+}
+
+export function clearVisibleInterval(id: number): void {
+  const stop = vTimers.get(id);
+  if (stop) {
+    stop();
+    vTimers.delete(id);
+  }
 }

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { PRESETS, themeBarColors, themeCss, type ThemeSetting } from "@/lib/theme";
 import { useApp } from "../AppProvider";
+import { PerfSettingsCard } from "../PerfSwitch";
 import { SaveBar, Segmented, SetCard, SetRow, Switch } from "./ui";
 
 interface Site {
@@ -226,6 +227,8 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
           {s.theme.background && <button className="btn !py-0.5 text-xs" onClick={() => setTheme({ background: "" })}>清除</button>}
         </SetRow>
       </SetCard>
+
+      <PerfSettingsCard />
 
       <SetCard
         title="启动页"
