@@ -136,7 +136,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
-│    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/lib.mjs  bench/README.md
+│    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/bench-ui.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
 │    cleanup-image-versions.py  TESTING.md
 ├─ data/                              运行时数据目录(DATA_DIR,默认 ./data,git 忽略)
@@ -169,7 +169,9 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api.ts                      浏览器 fetch 封装:api<T>() 自动解包信封,错误抛 ApiErr(带 status/code/details)(含 status/code/message 与后端 error.details)
    │   ├─ jobs.ts                     后台任务前端类型 JobDto、过期可选项、copyText
    │   ├─ zipscan.ts                  浏览器端读取 ZIP 中央目录(上传前提示嵌套文件夹)
-   │   ├─ perf.ts                     滚动流畅度工具:installScrollWatcher(滚动中给 <html> 置 data-scrolling)、deferWhileScrolling(轮询回调滚动中不执行、结束后补跑)、keepStable(数据未变保持引用)
+   │   ├─ perf-boot.ts                设备性能分级的**首屏内联脚本** `PERF_BOOT_SCRIPT`(服务端安全、无 React 依赖,根布局内联到 <head>):首屏前给 <html> 写 `data-perf="lite|full"` / `data-perf-why` / `data-splash-seen` / `data-hidden`,并暴露 `window.__pgsPerf`;判定依据与偏好存储见文件头注释
+   │   ├─ perf-tier.ts                省电档的客户端 API:`isLite()`、`getPerfPref/setPerfPref`(localStorage `pgs-perf`=auto/lite/full)、`usePerfTier()`、`startFrameProbe()`(启动 6 秒实测长任务阻塞与帧间隔,明显卡顿则缓存 7 天自动省电)
+   │   ├─ perf.ts                     滚动流畅度工具:`visibleInterval/clearVisibleInterval`(页面不可见时停表、省电档周期×2的后台轮询定时器)、installScrollWatcher(滚动中给 <html> 置 data-scrolling)、deferWhileScrolling(轮询回调滚动中不执行、结束后补跑)、keepStable(数据未变保持引用)
    │   ├─ favstore.ts                 收藏状态的前端共享仓库(模块级 Map + `useSyncExternalStore`):瓦片/查看器的「♥」读同一份状态,乐观更新失败回滚;`toggleFav / unfav / seedFavs`;事件 `pgs:favchanged / pgs:favpick / pgs:favtoast`
    │   ├─ tzday.ts                    按 IANA 时区做「日历日」换算的纯函数(前后端共用):`dayRangeIso`(YYYY-MM-DD 闭区间→UTC ISO 区间)、`zonedDayStartMs`、`ymdOfInstant`;时间线以站点时区的整天为最小单位
    │   ├─ gate-games.ts               入口小游戏纯逻辑(前后端共用,无 IO):2048 / 贪吃蛇 / 钓鱼的确定性规则、四档难度表 `gameParams`、种子随机数 `rngOf`、**服务端重放核验 `verifyGame(game, level, seed, log)`**(规则改动会让进行中的挑战失效)
@@ -296,6 +298,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   └─ api/v1/[[...path]]/route.ts REST 入口:GET/POST/PUT/PATCH/DELETE 全部转交 server/router.dispatch(HEAD 当 GET 处理)
    └─ components/                     前端组件(全部 "use client",除特别说明)
        ├─ AppProvider.tsx             上下文:me(user/perms/site/features)、can(perm)、reload() + 零延迟客户端路由与滚动记忆(navigateApp/replaceAppUrl/useAppLocation)
+       ├─ lazy.tsx                    按需加载(code splitting,借鉴 Astro 岛屿思路):`LazyViewer / LazyAlbumPickerDialog / LazyPackDialog / LazyUploadDialog / LazySettingsView / LazyImageStudio / LazyPromptLibrary`(`next/dynamic`,`ssr:false`)与 `preloadIdle()`(空闲预取,省电档 / 省流量 / 2G·3G 跳过)
+       ├─ PerfSwitch.tsx              显示效果(自动 / 省电 / 完整)开关:底栏 ⚡/✦ 小按钮 `PerfDockButton` 与 设置 → 外观 的 `PerfSettingsCard`;仅写本机 localStorage
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ DockMenus.tsx               底部工具栏两个弹出小菜单:`KindMenu`(类型 全部/图片/视频,单级)与 `SortMenu`(日历图标,**多级**:时间[从新到旧/从旧到新] + 大小[从大到小/从小到大],类似右键菜单向右飞出二级菜单);Portal 到 body,类型与排序是 AND 关系
@@ -1349,6 +1353,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改「未归类」页头 / 返回栏 | `components/AlbumsView.tsx` 里 `code === "_unsorted"` 分支(与普通相册共用 `Crumbs` / `.albumbar` / `useScrolledPast`) |
 | 改相册详情的常驻相册条 / 路径层级荧光下划线 | `components/AlbumsView.tsx`(`Crumbs` 七色循环 `CRUMB_COLORS`、`AlbumTitleRow`、`useScrolledPast`);样式 `app/globals.css` 的 `.albumbar / .crumb / .crumbs-scroll` |
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
+| 改低配 / 省电档:判定条件、降级项、手动开关 | 判定:`lib/perf-boot.ts`(内联脚本)与 `lib/perf-tier.ts#startFrameProbe`;降级样式:`app/globals.css` 末尾「省电模式」;开关 UI:`components/PerfSwitch.tsx`;组件内分支:`Splash.tsx`(跳过 Canvas)、`Gallery.tsx`(`OVERSCAN_LITE`)、`Shell.tsx`(预挂载 / 预取);前端基准:`node scripts/bench/bench-ui.mjs`(见 `scripts/bench/README.md`) |
+| 新增大块按需加载组件 / 后台轮询 | `components/lazy.tsx`(`Lazy*` + `preloadIdle`);轮询用 `lib/perf.ts#visibleInterval` |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 / PWA 应用名同步 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`(名称/短名/图标均取自站点设置;`next.config.ts` 对 `/manifest.webmanifest` 下发 no-cache)、`lib/site-sig.ts`(运行时清单链接签名)、`components/AppProvider.tsx`(保存站点名后实时同步 `document.title` / `apple-mobile-web-app-title` / 清单链接)、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
 | 改 docker 环境变量传递 | `docker-compose.yml` 的 `app.environment`(白名单,见 §10.3)与 `scripts/check-config.mjs`;镜像内环境在 `Dockerfile` |
 
@@ -1363,6 +1369,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 
 - 根布局注入 `<style id="pgs-theme">`(`themeCss()`),设置页修改主题时直接替换其 `textContent` 实现实时预览;保存后全站生效。CSS 变量:`--bg --bg2 --surface --fg --muted --accent --accent-fg --border`;毛玻璃类 `.glass / .glass-strong`;按钮 `.btn / .btn-primary / .btn-danger`;输入 `.field`。
 - 全局事件(`window.dispatchEvent`):`pgs:changed`(媒体变更,图库与删除黑名单刷新)、`pgs:albums`(相册变更,相册视图、相册管理与删除黑名单刷新)、`pgs:albumview`(相册分类显示方式变更,多个相册视图实例同步)、`pgs:favchanged`(收藏/取消/归类/分类增删改,收藏夹视图与分类条静默刷新)、`pgs:favpick`(请求弹出归类面板)、`pgs:favtoast`(全局轻提示,detail 为 `string` 或 `{msg, ms}`,由 `FavPickerHost` 渲染;收藏与相册重扫结果共用)。
+- **低配手机 / 小窗省电档(v1.6.25,重要)**:`lib/perf-boot.ts` 的内联脚本在首屏前判定档位并写 `<html data-perf="lite|full">`(自动条件:`saveData`、2G/3G、`deviceMemory ≤ 4`、`hardwareConcurrency ≤ 4`、系统「减少动态效果」、窗口 ≤520×560 的悬浮小窗、启动实测卡顿 `startFrameProbe`;用户可在底栏 ⚡ 或 设置 → 外观 强制 省电 / 完整,存 `localStorage["pgs-perf"]`)。`globals.css` 末尾「省电模式」区块是**唯一**的降级入口:全站 `backdrop-filter:none`(含 Tailwind `backdrop-blur-*`)、`.glass` 改微渐变不透明面板(保持层次感,不是纯色块)、关闭无限/入场动画、启动页只留标题淡入(不跑 Canvas 粒子 / 3D 星环 / 镜面倒影;`Splash.tsx` 在 lite 下跳过 Canvas 循环)、入口页背景动画停止、Gallery 窗口化预渲染范围 1.5 屏 → 0.8 屏、Shell 不预挂载相册 / 设置标签页、不预取弹窗 chunk。`<html data-hidden>`(页面不可见)时 CSS 暂停所有动画;`data-splash-seen`(本会话已看过启动页)时 CSS 直接隐藏服务端输出的启动页标记。**新增无限动画 / backdrop-filter / 大半径阴影时必须同步在省电区块里关掉**;**后台轮询一律用 `lib/perf.ts#visibleInterval`**(页面不可见时停表,恢复可见立即补跑一次,省电档周期×2),不要直接 `setInterval`(秒级倒计时等纯本地 UI 除外)。组件里读档位用 `isLite()` / `usePerfTier()`,服务端组件不要引用 `perf-tier.ts`(含 React hook),只能引用 `perf-boot.ts`。
+- **按需加载(code splitting)**:弹窗 / 查看器 / 设置页 / 生图工作台 / Prompt 记录一律经 `components/lazy.tsx` 的 `Lazy*` 引入(`next/dynamic` + `ssr:false`),**不要**在 `Gallery / GalleryHome / AlbumsView / Shell` 里静态 `import` 这些大组件,否则首屏 JS 又会变大(实测首屏 JS 约 −29%)。新增大块「点了才用」的组件请照此在 `lazy.tsx` 注册;需要预取的在 `LOADERS` 里加一项并由 `Shell` 调 `preloadIdle`。
 - **滚动性能约定(重要)**:`backdrop-filter` 每帧都要对背后内容重新模糊,**只允许用于悬浮在滚动内容之上的少量外壳**(`.topbar` / `.dock` / `.subbar` / `.albumbar` / `.scrolltop` / 弹窗 `.glass-strong`)。随页面滚动的内容(相册卡片 / 列表行、设置分区、元数据面板等)一律用扁平半透明的 `.panel`(无 backdrop-filter、无大半径阴影),**不要再给列表条目加 `.glass`**。长列表条目加 `.cv-card` / `.cv-row` / `.cv-item`(`content-visibility: auto`,离屏跳过布局与绘制,只约束块方向尺寸)。悬停动效包进 `@media (hover: hover) and (pointer: fine)`。后台轮询(设置页、任务中心)必须用 `lib/perf.ts#deferWhileScrolling` 包装,列表状态用 `keepStable` 合并——轮询返回相同数据时不重渲染;`Shell` 挂载 `installScrollWatcher()`,滚动期间 `<html data-scrolling>` 会暂停无限动画(`.crumb::after` / `.bell-dot` / `.notice-date.unread`)。新增无限动画时要同步加到 `globals.css` 里的 `html[data-scrolling]` 暂停规则。
 - **设置页布局(v1.6.10,v1.6.22 起 6 大分类 + 小节切换条)**:桌面端左侧分组导航(`.set-nav`,sticky,`top` 与 `.subbar` 相同)+ 右侧「页头 + 分区卡片」;窄屏只显示顶部横向标签栏。分区用 `SetCard` / `SetRow` / `Switch` / `Segmented`(`settings/ui.tsx`),即时生效型偏好用开关,需保存的用吸附底部的保存条(`.set-savebar` / `SaveBar`,无 backdrop-filter;`bottom` 已避开底部工具栏,**所有**带吸附保存条的标签页——外观 / 入口 / 权限管理——都必须用这个类。**保存条必须自动检测改动**:`SaveBar` 传 `dirty`(改动处数)后与权限管理一致——无改动时按钮置灰并显示「没有未保存的修改」,有改动时亮起并显示「有 N 处改动未保存」,可选 `onDiscard` →「放弃修改」;外观 / 启动页在 `AppearanceTab.tsx` 里用 `base`(已保存基线)+ `countChanges` 逐项对比得到改动数,不要自写 `sticky bottom-*`,否则会被底部工具栏盖住)。其余标签页暂沿用 `<section class="panel">`,由 `.set-main` 作用域统一圆角 / 标题 / 下拉箭头 / 复选框样式。导航的 sticky 祖先链同样不能有 `overflow`。
 - **页面级常驻工具条(`.subbar`)**:相册页(新建相册 + 卡片/列表切换)与设置页窄屏(各设置标签)的功能按钮不放在页面标题行,而是放进 `position: sticky` 的毛玻璃工具条,吸附在固定顶栏(搜索栏)正下方,滚动不离开视野也不遮盖搜索栏。这两页**不再显示「相册」「设置」标题文字**。`.subbar` 的 `top` = `env(safe-area-inset-top) + 2mm + 36px`,与 `<main>` 的 `padding-top` 相同(改顶栏高度时两处必须同步);其祖先链上不能出现 `overflow: hidden/auto`,否则 sticky 失效。

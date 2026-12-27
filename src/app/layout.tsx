@@ -66,7 +66,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {children}
             <Disclaimer active={!blocked} />
             <PwaRegister />
-            <DevI18n />
+            {process.env.NODE_ENV !== "production" && <DevI18n />}
           </DialogProvider>
         </AppProvider>
       </body>
