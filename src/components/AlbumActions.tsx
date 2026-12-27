@@ -24,6 +24,10 @@ export interface AlbumDto {
   visibility: "public" | "private";
   effectivePublic: boolean;
   readonly?: boolean;
+  /** 同级文件夹序号(从 1 起,小的靠前) */
+  sortOrder?: number;
+  /** 置顶(排在同级最前) */
+  pinned?: boolean;
   coverId: string | null;
   counts: { media: number; mediaTotal: number; images: number; videos: number; size: number; sizeTotal: number; pending: number; failed: number; children: number };
   lastScanAt: string | null;

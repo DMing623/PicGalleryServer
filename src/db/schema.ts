@@ -47,7 +47,10 @@ export const albums = pgTable(
     /** 挂载相册是否只读:只读时拒绝上传/移动/物理删除(issue §1.10) */
     readonly: boolean("readonly").notNull().default(false),
     coverMediaId: text("cover_media_id"),
+    /** 同级文件夹序号(从 1 起;0 = 尚未分配,由 albums.ts#assignInitialOrder 自动补号) */
     sortOrder: integer("sort_order").notNull().default(0),
+    /** 置顶:置顶文件夹排在同级最前,置顶组内部仍按序号 */
+    pinned: boolean("pinned").notNull().default(false),
     lastScanAt: timestamp("last_scan_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
