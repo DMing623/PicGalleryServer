@@ -326,7 +326,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ AlbumField.tsx              「选择相册」表单字段:取代原生 `<select>`(浏览器下拉会把全部层级展开、无法收起),显示所选相册完整路径,点击弹出 `AlbumPickerDialog`(`expandMode="path"`);`value=""` 表示根(`rootLabel`,如「未归类」「顶层」);上传对话框的「上传到相册」与设置 → 相册管理「挂载目录」的「放在哪个相册下」使用
        ├─ SelectionBall.tsx           相册详情右下角常驻小黑球:点击进入多选,「分裂」出 全选/反选/全不选/移动/删除(垃圾桶,红色)功能球(移动需 `media.edit`、删除需 `media.delete`,缺权限的球不出现);再点(✕)退出;Portal 到 body
        ├─ UploadBall.tsx              右下角常驻「+」上传悬浮球(取代底栏「上传」按钮;球列最底层,存在时 `html[data-pgs-upball]` 使多选球 / 视图球 / 回到顶部整体上移一格;设置页不显示以免挡住保存条)
-       ├─ AlbumOrderBar.tsx           文件夹表面的「序号 / 置顶」控件(仅 `album.manage` 渲染,放在相册卡片/列表行的链接之外):📌 置顶切换(`PATCH /albums/:code {pinned}`)、序号输入框 + −/＋,值改变后出现「保存」→ `POST /albums/:code/order`,成功后广播 `pgs:albums` 刷新;`AlbumsView` 的 Card(网格)与 Row(列表)共用
+       ├─ AlbumOrderBar.tsx           文件夹表面的「序号 / 置顶」控件(仅 `album.manage` 渲染,放在相册卡片/列表行的链接之外):📌 置顶切换(`PATCH /albums/:code {pinned}`)、序号输入框 + −/＋(范围限制在 1..`siblings`),值改变后出现「保存」→ `POST /albums/:code/order`,成功后广播 `pgs:albums` 刷新;`AlbumsView` 的 Card(网格,底部工具栏)与 Row(列表,`inline` 外观:与「N 项 · 大小」同级的灰色小字二级说明行,按钮为文字链接)共用
        ├─ AlbumActions.tsx            相册操作按钮组(新建/重命名/移动[文件树选择弹窗]/公开私有/只读切换/重扫/删除),导出 AlbumDto
        ├─ AlbumNote.tsx               相册详情头部面板最底部的「备注」(v1.6.12):默认折叠,点标题行展开,可复制、有 `album.manage` 时带「编辑」(textarea,Ctrl/⌘+Enter 保存,`PATCH /albums/:code {description}`);备注复用 `pgs_albums.description` 列(上限 `ALBUM_NOTE_MAX`=5000,服务端 `albums.ts` 同名常量);只渲染在完整详情头部,不进滚动后弹出的 `.albumbar` 常驻路径栏
        ├─ NoticeBell.tsx              顶栏通知铃铛 + 覆盖式面板(必须 Portal 到 body)
@@ -479,7 +479,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_users**:`id`(uuid 文本,PK) `username`(唯一) `password_hash`(`scrypt$salt$hash`) `role` `disabled` `source`(`env|api`) `token_version`(令牌版本,改密码/重置时自增) `created_at` `last_login_at`
 
-**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|webdav|ext`) `root_path`(挂载目录 / WebDAV 的 `dav://…`,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order`(**同级文件夹序号**,从 1 起、小的靠前;0=未分配,`albums.ts#assignInitialOrder` 在加载树时按名称顺序接在同级最大序号之后自动补号) `pinned`(置顶,置顶文件夹排在同级最前,组内仍按序号) `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
+**pgs_albums**:`id`(PK) `code`(唯一,对外使用) `name` `description` `parent_id` `kind`(`managed|mounted`) `storage`(`local|webdav|ext`) `root_path`(挂载目录 / WebDAV 的 `dav://…`,唯一) `visibility` `readonly`(挂载相册默认 true) `cover_media_id` `sort_order`(**同级文件夹序号**(始终规整为连续的 1..N,N=该父相册下文件夹总数,小的靠前;`albums.ts#normalizeOrders` 在加载树时把未分配(0)的按名称顺序接在末尾,并收拢删除/移动留下的空档、重复序号与超出总数的序号;只回写变化的行) `pinned`(置顶,置顶文件夹排在同级最前,组内仍按序号) `last_scan_at` `created_at` `updated_at`;索引:`parent_id`、`root_path` 唯一。
 
 **pgs_media**:`id`(12 位随机,PK) `album_id`(null=未归类) `kind`(`image|video`) `filename` `mime` `size` `mtime_ms`(源文件修改时间,变更检测/重命名配对) `width` `height` `duration`(秒) `taken_at` `sort_at`(= taken_at ?? 文件时间/上传时间,排序与游标依据) `storage` `storage_key` `hash`(SHA-256,上传才有) `color`(平均色,占位用) `status`(`pending|ready|failed`) `error` `attempts`(处理中断计数,默认 0) `processing_started_ms`(任务开始处理毫秒时间戳,用于启动时识别崩溃中断并防止无限崩溃回路) `note`(管理员备注,**不进 search_text**) `meta`(jsonb,见 §7.3) `search_text` `missing_at`(软删除标记) `compat_retention_days`(视频兼容格式缓存留存天数:`NULL`=默认 `HD_CACHE_TTL_DAYS`,`0`=永久,N=最近一次播放后保留 N 天) `uploaded_by` `created_at`;索引:`(sort_at,id)`、`(album_id,sort_at,id)`、`(storage,storage_key)` 唯一、`hash`、`status`、`missing_at`、`search_text` 的 GIN(trigram)、`status <> 'ready'` 部分索引。
 
@@ -886,11 +886,11 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | GET `/albums/:code` | public | — | 详情:`breadcrumbs[]`、`children[]`、`counts`、`rootPath`(仅特权) |
 | GET `/albums/:code/status` | public | — | 相册状态:计数(`media/images/videos/size/mediaTotal/sizeTotal/pending/failed/children`)、`scan` 状态、`descendants` 数 |
 | PATCH `/albums/:code` | album.manage | `{name?, description?, visibility?, sortOrder?, pinned?(bool), cover?(mediaId), parent?(code\|null), cascade?(bool, 与 visibility 同用→子孙同步), readonly?(bool)}` | 修改(含移动相册:`local` 受管相册同步移动 VPS 源文件夹并更新文件路径,挂载目录仅改层级链接不移动源目录;移动到自身或子孙下会 400)。**对象级校验**:先 `resolveAlbum`,看不见的相册 404;`cover` 必须是本相册/子孙相册内真实存在的文件(否则 400 `cover_invalid`);挂载相册的 `readonly`/`visibility`/`parent`/`cascade` 需 `album.mount`(否则 403),无该权限时 `cascade` 不触及挂载子孙 |
-| POST `/albums/:code/order` | album.manage | `{order(整数 ≥1)}` | **设置文件夹序号**(`albums.ts#setAlbumOrder`):该文件夹取 `order`,**同一父相册下序号 ≥ order 的其它文件夹全部 +1**(事务内完成);非法值 400 `order_invalid`;返回相册详情。置顶用 `PATCH /albums/:code {pinned:bool}`。文件夹排序固定为 置顶 → 序号 → 名称,卡片/列表模式一致,**与底栏的文件筛选/排序(`sort`/`order`)无关**(那些只作用于具体文件) |
+| POST `/albums/:code/order` | album.manage | `{order(整数 ≥1)}` | **设置文件夹序号**(`albums.ts#setAlbumOrder`):把该文件夹放到同级第 `order` 位,其它兄弟顺次让位,序号保持连续 1..N(事务内完成);`order` 超过 N 自动取 N;非整数或 <1 → 400 `order_invalid`;返回相册详情。`PATCH sortOrder` 与创建时的 `sortOrder` 走同一逻辑;移动到别的父相册时序号清零,自动接在新同级末尾。置顶用 `PATCH /albums/:code {pinned:bool}`。文件夹排序固定为 置顶 → 序号 → 名称,卡片/列表模式一致,**与底栏的文件筛选/排序(`sort`/`order`)无关**(那些只作用于具体文件) |
 | DELETE `/albums/:code` | album.manage | `media=move\|delete`(默认 move)、`purge=0\|1` | 挂载相册需 `album.mount`,只解除登记(`purge=1` 才删磁盘文件);**`purge=1`,或受管相册的 `media=delete`(物理删光文件)另需 `media.purge`**(否则 403,请改用 `media=move`);看不见的相册 404 |
 | POST `/albums/:code/scan` | album.mount | `recursive=1`、`wait=0\|1` | 重新扫描挂载相册(含 WebDAV 相册);`wait=1` 同步返回 `{added,removed,updated,albumsCreated}` |
 
-相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,pinned,counts{...},lastScanAt,createdAt}`。
+相册 DTO:`{code,name,description,parent,kind,storage,rootPath,visibility,effectivePublic,coverId,sortOrder,siblings(同级文件夹总数,序号上限),pinned,counts{...},lastScanAt,createdAt}`。
 
 ### 8.4 媒体
 

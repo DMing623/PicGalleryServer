@@ -72,12 +72,18 @@ function albumCmp(a: AlbumRow, b: AlbumRow): number {
   return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || a.sortOrder - b.sortOrder || collator.compare(a.name, b.name);
 }
 
+/** 同级序号比较:已有序号(>0)按序号从小到大,未分配(<=0)排在最后;相同时按名称、id 兜底 */
+function orderCmp(a: AlbumRow, b: AlbumRow): number {
+  return (a.sortOrder > 0 ? 0 : 1) - (b.sortOrder > 0 ? 0 : 1) || a.sortOrder - b.sortOrder || collator.compare(a.name, b.name) || a.id.localeCompare(b.id);
+}
+
 /**
- * 给「还没有序号」(sort_order<=0)的文件夹补默认初始序号:在其同级里接在已有最大序号之后,
- * 多个未分配的按名称顺序依次编号。老数据(全是 0)首次加载即得到 1..N;新建/扫描出的文件夹自动排到末尾。
- * 补号失败不影响读取(内存里仍按补号结果排序,下次加载重试)。
+ * 把每个同级分组的序号规整为连续的 1..N(N = 该分组的文件夹数):
+ * - 未分配(sort_order<=0)的新建 / 扫描出 / 移入的文件夹接在末尾(多个时按名称顺序);
+ * - 删除、移走文件夹留下的空档、序号重复、超出文件夹总数的大序号,加载树时都会自动收拢;
+ * - 只回写发生变化的行;补号失败不影响读取(内存里仍按规整结果排序,下次加载重试)。
  */
-async function assignInitialOrder(rows: AlbumRow[]): Promise<void> {
+async function normalizeOrders(rows: AlbumRow[]): Promise<void> {
   const ids = new Set(rows.map((r) => r.id));
   const groups = new Map<string | null, AlbumRow[]>();
   for (const r of rows) {
@@ -85,25 +91,24 @@ async function assignInitialOrder(rows: AlbumRow[]): Promise<void> {
     (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
   }
   for (const g of groups.values()) {
-    const unset = g.filter((r) => r.sortOrder <= 0);
-    if (!unset.length) continue;
-    unset.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
-    let next = g.reduce((m, r) => Math.max(m, r.sortOrder), 0);
-    for (const r of unset) {
-      next += 1;
+    g.sort(orderCmp);
+    for (let i = 0; i < g.length; i++) {
+      const r = g[i];
+      const want = i + 1;
+      if (r.sortOrder === want) continue;
       try {
-        await db.update(albums).set({ sortOrder: next }).where(eq(albums.id, r.id));
+        await db.update(albums).set({ sortOrder: want }).where(eq(albums.id, r.id));
       } catch (e) {
-        console.error("[albums] 补默认序号失败", e);
+        console.error("[albums] 规整文件夹序号失败", e);
       }
-      r.sortOrder = next;
+      r.sortOrder = want;
     }
   }
 }
 
 const treeCache = asyncCache<Tree>(10_000, async () => {
   const rows = await db.select().from(albums);
-  await assignInitialOrder(rows);
+  await normalizeOrders(rows);
   rows.sort(albumCmp);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const byCode = new Map(rows.map((r) => [r.code, r]));
@@ -278,6 +283,8 @@ export async function albumDtos(
       effectivePublic: t.publicIds.has(a.id),
       coverId: coverOf(a),
       sortOrder: a.sortOrder,
+      /** 同级文件夹总数(序号的有效范围是 1..siblings) */
+      siblings: (t.children.get(parent?.id ?? null) ?? []).length,
       pinned: a.pinned,
       counts: {
         media: own.media, images: own.images, videos: own.videos, size: own.size,
@@ -493,6 +500,13 @@ async function relocateManagedAlbum(t: Tree, a: AlbumRow, nextParentId: string |
   if (blockUpdated) invalidateBlocklist();
 }
 
+/** 新建时若指定了序号(≥1),按「插入到第 n 位」处理;失败不影响创建结果 */
+async function applyCreateOrder(code: string, order: unknown): Promise<void> {
+  const n = Number(order);
+  if (order === undefined || order === null || order === "" || !Number.isInteger(n) || n < 1) return;
+  await setAlbumOrder(code, n).catch((e) => console.error("[albums] 新建后设置序号失败", e));
+}
+
 export async function createManaged(input: {
   name: unknown; parent?: string | null; visibility?: unknown; description?: unknown; storage?: unknown; sortOrder?: unknown;
 }) {
@@ -509,7 +523,7 @@ export async function createManaged(input: {
   const row: typeof albums.$inferInsert = {
     id: randomId(14), code, name: cleanName(input.name), parentId: parent?.id ?? null, kind: "managed", storage,
     visibility: cleanVisibility(input.visibility), description: typeof input.description === "string" ? input.description.slice(0, ALBUM_NOTE_MAX) : "",
-    sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
+    sortOrder: 0, // 先接在同级末尾;若指定了序号,入库后再按「插入到第 n 位」处理
   };
   const relDir = storage === "local" ? managedRelDir(t.byId, { code, parentId: parent?.id ?? null }) : null;
   const dir = relDir ? path.join(config.dataDir, relDir) : null;
@@ -522,6 +536,7 @@ export async function createManaged(input: {
     throw e;
   }
   invalidateAlbums();
+  await applyCreateOrder(code, input.sortOrder);
   return code;
 }
 
@@ -625,7 +640,6 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
   if (patch.name !== undefined) set.name = cleanName(patch.name);
   if (patch.description !== undefined) set.description = String(patch.description).slice(0, ALBUM_NOTE_MAX);
   if (patch.visibility !== undefined) set.visibility = cleanVisibility(patch.visibility);
-  if (patch.sortOrder !== undefined) set.sortOrder = Number(patch.sortOrder) || 0;
   if (patch.pinned !== undefined) set.pinned = patch.pinned === true || patch.pinned === "true" || patch.pinned === 1;
   if (patch.readonly !== undefined) set.readonly = !!patch.readonly;
   if (patch.cover !== undefined) {
@@ -646,6 +660,8 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
       await relocateManagedAlbum(t, a, nextParentId);
     }
     set.parentId = nextParentId;
+    // 换了父相册:序号清零,加载时自动接在新同级的末尾(旧同级的空档也会自动收拢)
+    if (nextParentId !== (a.parentId ?? null)) set.sortOrder = 0;
   }
   await db.update(albums).set(set).where(eq(albums.id, a.id));
   // 可见性变更时,同步子孙(便于“整树公开/私有”);用 cascade=true 触发
@@ -655,26 +671,33 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
     if (ids.length) await db.update(albums).set({ visibility: set.visibility! }).where(inArray(albums.id, ids));
   }
   invalidateAlbums();
+  // 显式给了序号:走统一的「插入到第 n 位」逻辑(超出同级总数自动取最后一位)
+  const wantOrder = Number(patch.sortOrder);
+  if (patch.sortOrder !== undefined && Number.isInteger(wantOrder) && wantOrder >= 1) await setAlbumOrder(code, wantOrder);
 }
 
 /**
- * 设置文件夹在同级中的序号:该文件夹取 `order`,同级里序号 ≥ order 的其它文件夹一律 +1(把原位置的让出来)。
+ * 设置文件夹在同级中的序号(1..N,N = 同级文件夹总数):该文件夹被放到第 `order` 位,
+ * 其它同级文件夹顺次让位,序号始终保持连续;`order` 超过 N 时自动取 N(最后一位)。
  * 只影响同一父相册下的兄弟文件夹;置顶状态不变。
  */
 export async function setAlbumOrder(code: string, order: unknown) {
   const n = Number(order);
-  if (!Number.isInteger(n) || n < 1 || n > 1_000_000) throw E.badRequest("序号必须是 1 ~ 1000000 的整数", "order_invalid");
+  if (!Number.isInteger(n) || n < 1) throw E.badRequest("序号必须是不小于 1 的整数", "order_invalid");
   const t = await loadTree();
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
   const pid = a.parentId && t.byId.has(a.parentId) ? a.parentId : null;
-  const shift = (t.children.get(pid) ?? []).filter((x) => x.id !== a.id && x.sortOrder >= n).map((x) => x.id);
-  await db.transaction(async (tx) => {
-    for (let i = 0; i < shift.length; i += 500) {
-      await tx.update(albums).set({ sortOrder: sql`${albums.sortOrder} + 1` }).where(inArray(albums.id, shift.slice(i, i + 500)));
-    }
-    await tx.update(albums).set({ sortOrder: n, updatedAt: new Date() }).where(eq(albums.id, a.id));
-  });
+  const list = (t.children.get(pid) ?? []).filter((x) => x.id !== a.id).sort(orderCmp);
+  list.splice(Math.min(n, list.length + 1) - 1, 0, a);
+  const changes = list.map((r, i) => ({ r, want: i + 1 })).filter((x) => x.r.sortOrder !== x.want);
+  if (changes.length) {
+    await db.transaction(async (tx) => {
+      for (const { r, want } of changes) {
+        await tx.update(albums).set(r.id === a.id ? { sortOrder: want, updatedAt: new Date() } : { sortOrder: want }).where(eq(albums.id, r.id));
+      }
+    });
+  }
   invalidateAlbums();
 }
 
@@ -1625,10 +1648,11 @@ async function createDavChild(t: Tree, parent: AlbumRow, input: { name: unknown;
     id: randomId(14), code, name, parentId: parent.id, kind: "managed", storage: "webdav", rootPath,
     visibility: cleanVisibility(input.visibility),
     description: typeof input.description === "string" ? input.description.slice(0, ALBUM_NOTE_MAX) : "",
-    sortOrder: Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0,
+    sortOrder: 0, // 先接在同级末尾;若指定了序号,入库后再按「插入到第 n 位」处理
     readonly: parent.readonly,
   });
   invalidateAlbums();
+  await applyCreateOrder(code, input.sortOrder);
   return code;
 }
 

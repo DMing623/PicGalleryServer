@@ -322,7 +322,7 @@ async function sAlbums() {
   ok(r.status === 400 || (r.status === 201 && r.data.name.length <= 200), "超长名称被拒绝或截断", String(r.status));
   if (r.status === 201) await admin.del(`/albums/${r.data.code}`);
 
-  // 文件夹序号 / 置顶:默认初始序号按创建顺序递增;设置序号后同级 ≥ 该序号的其它文件夹 +1;置顶排最前
+  // 文件夹序号 / 置顶:默认初始序号按创建顺序递增;序号始终连续 1..N(超出总数自动取 N,删除后自动收拢);置顶排最前
   r = await admin.post("/albums", { name: "排序父-" + tag });
   const op = r.data;
   const kids = [];
@@ -331,15 +331,21 @@ async function sAlbums() {
   eq(await order(), "序C:1,序A:2,序B:3", "新建文件夹获得默认初始序号(按创建顺序 1,2,3)");
   r = await admin.post(`/albums/${kids[2].code}/order`, { order: 1 });
   eq(r.status, 200, "POST /albums/:code/order");
-  eq(await order(), "序B:1,序C:2,序A:3", "设为 1 号:原 1、2 号依次 +1");
+  eq(await order(), "序B:1,序C:2,序A:3", "设为 1 号:原 1、2 号依次顺延");
+  eq((await admin.get(`/albums?parent=${op.code}`)).data.albums[0].siblings, 3, "DTO 带同级文件夹总数 siblings");
+  r = await admin.post(`/albums/${kids[2].code}/order`, { order: 99 });
+  eq(r.status, 200, "序号超过文件夹总数 → 自动取最后一位");
+  eq(await order(), "序C:1,序A:2,序B:3", "设为 99:放到最后(序号不超过文件夹数目),其余依次前移");
   r = await admin.post(`/albums/${kids[2].code}/order`, { order: 0 });
   eq(r.status, 400, "序号 0 → 400");
   r = await admin.patch(`/albums/${kids[0].code}`, { pinned: true });
   eq(r.status, 200, "PATCH pinned");
-  eq((await order()).split(",")[0], "序C:2*", "置顶文件夹排在最前");
+  eq((await order()).split(",")[0], "序C:1*", "置顶文件夹排在最前");
+  await admin.del(`/albums/${kids[1].code}`);
+  eq(await order(), "序C:1*,序B:2", "删除中间文件夹后序号自动收拢为连续");
   r = await guest.post(`/albums/${kids[0].code}/order`, { order: 1 });
   ok(r.status === 401 || r.status === 403, "游客不能改序号", String(r.status));
-  for (const k of kids) await admin.del(`/albums/${k.code}`);
+  for (const k of [kids[0], kids[2]]) await admin.del(`/albums/${k.code}`);
   await admin.del(`/albums/${op.code}`);
 
   // 游客可见性
