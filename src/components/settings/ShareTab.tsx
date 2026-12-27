@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { deferWhileScrolling } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { EXPIRY_CHOICES, type JobDto, absUrl, copyText, jobActive, jobFraction } from "@/lib/jobs";
 import { useApp } from "../AppProvider";
@@ -190,11 +190,11 @@ export default function ShareTab({ active }: { active: boolean }) {
     if (!active) return;
     void load();
     const tick = deferWhileScrolling(() => document.visibilityState === "visible" && void load());
-    const t = setInterval(tick, anyRunning ? 1000 : 6000);
+    const t = visibleInterval(tick, anyRunning ? 1000 : 6000);
     const onJobs = () => void load();
     window.addEventListener("pgs:jobs", onJobs);
     return () => {
-      clearInterval(t);
+      clearVisibleInterval(t);
       window.removeEventListener("pgs:jobs", onJobs);
     };
   }, [active, anyRunning, load]);

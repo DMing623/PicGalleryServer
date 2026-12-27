@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { useApp } from "./AppProvider";
 import { DISCLAIMER_SECTIONS } from "./Disclaimer";
 import Markdown from "./Markdown";
+import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 
 /**
  * 顶部栏通知铃铛 + 通知面板。
@@ -113,12 +114,12 @@ export default function NoticeBell() {
 
   useEffect(() => {
     loadUnread();
-    const t = setInterval(loadUnread, 60_000);
+    const t = visibleInterval(loadUnread, 60_000);
     const h = () => loadUnread();
     window.addEventListener("pgs:notices", h);
     document.addEventListener("visibilitychange", h);
     return () => {
-      clearInterval(t);
+      clearVisibleInterval(t);
       window.removeEventListener("pgs:notices", h);
       document.removeEventListener("visibilitychange", h);
     };

@@ -3,7 +3,7 @@
 
 import { memo, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import AlbumPickerDialog from "./AlbumPickerDialog";
+import { LazyAlbumPickerDialog as AlbumPickerDialog } from "./lazy";
 import { navigateApp } from "./AppProvider";
 
 /** 会话级相册名缓存(相册重命名/删除时由 `pgs:albums` 事件触发刷新) */

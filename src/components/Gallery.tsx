@@ -5,14 +5,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { seedFavs } from "@/lib/favstore";
-import { keepStable } from "@/lib/perf";
-import AlbumPickerDialog from "./AlbumPickerDialog";
+import { isLite } from "@/lib/perf-tier";
+import { clearVisibleInterval, keepStable, visibleInterval } from "@/lib/perf";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 import { FavHeart } from "./Favorites";
-import PackDialog from "./PackDialog";
 import SelectionBall from "./SelectionBall";
-import Viewer from "./Viewer";
+import { LazyAlbumPickerDialog as AlbumPickerDialog, LazyPackDialog as PackDialog, LazyViewer as Viewer } from "./lazy";
 
 export interface MediaItem {
   id: string;
@@ -44,6 +43,8 @@ const MM = 96 / 25.4;
 
 /** 窗口化:视口上下各多渲染 N 个视口高度;滚动位置按 STEP 像素量化,避免每个像素都重渲染 */
 const OVERSCAN_VIEWPORTS = 1.5;
+/** 省电档:预渲染范围缩小到 ±0.8 屏,低内存手机上同时存活的 <img> 与解码位图更少 */
+const OVERSCAN_LITE = 0.8;
 const WINDOW_STEP = 240;
 
 interface Tile {
@@ -764,7 +765,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       }
       const vh = window.innerHeight;
       const rel = window.scrollY - boxDocTop.current; // 视口顶部相对容器顶部(零同步布局回流)
-      const margin = vh * OVERSCAN_VIEWPORTS;
+      const margin = vh * (isLite() ? OVERSCAN_LITE : OVERSCAN_VIEWPORTS);
       const top = Math.floor((rel - margin) / WINDOW_STEP) * WINDOW_STEP;
       const bottom = Math.ceil((rel + vh + margin) / WINDOW_STEP) * WINDOW_STEP;
       setWin((p) => (p.top === top && p.bottom === bottom ? p : { top, bottom }));
@@ -801,10 +802,10 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     let n = 0;
     let polling = false;
     const controller = new AbortController();
-    const t = setInterval(async () => {
+    const t = visibleInterval(async () => {
       if (polling || busy.current) return;
       if (!activeRef.current || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
-      if (++n > 40) return clearInterval(t);
+      if (++n > 40) return clearVisibleInterval(t);
       const id = reqId.current;
       polling = true;
       try {
@@ -828,7 +829,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       }
     }, 3000);
     return () => {
-      clearInterval(t);
+      clearVisibleInterval(t);
       controller.abort();
     };
   }, [pending, params, active, listPath, me?.user?.id]);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { dayRangeIso } from "@/lib/tzday";
 import type { AlbumDto } from "./AlbumActions";
-import AlbumPickerDialog from "./AlbumPickerDialog";
+import { LazyAlbumPickerDialog as AlbumPickerDialog } from "./lazy";
 import { useApp } from "./AppProvider";
 import { FolderManager, type FolderList } from "./Favorites";
 import Gallery, { type GallerySource } from "./Gallery";

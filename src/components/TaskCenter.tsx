@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
-import { deferWhileScrolling } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
@@ -92,12 +92,12 @@ export default function TaskCenter() {
     window.addEventListener("focus", onEvt);
     document.addEventListener("visibilitychange", onVis);
     const tickBanners = deferWhileScrolling(() => document.visibilityState === "visible" && void loadBanners());
-    const t = setInterval(tickBanners, 20_000);
+    const t = visibleInterval(tickBanners, 20_000);
     return () => {
       window.removeEventListener("pgs:jobs", onEvt);
       window.removeEventListener("focus", onEvt);
       document.removeEventListener("visibilitychange", onVis);
-      clearInterval(t);
+      clearVisibleInterval(t);
     };
   }, [uid, loadBanners, loadJobs]);
 
@@ -106,8 +106,8 @@ export default function TaskCenter() {
   useEffect(() => {
     if (!uid) return;
     const tickJobs = deferWhileScrolling(() => document.visibilityState === "visible" && void loadJobs());
-    const t = setInterval(tickJobs, anyActive ? 2000 : 15_000);
-    return () => clearInterval(t);
+    const t = visibleInterval(tickJobs, anyActive ? 2000 : 15_000);
+    return () => clearVisibleInterval(t);
   }, [uid, anyActive, loadJobs]);
 
   // 出现新横幅时立即刷新任务列表(横幅意味着有任务刚结束)

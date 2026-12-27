@@ -12,14 +12,13 @@ import { KindMenu, SortMenu, type SortState } from "./DockMenus";
 import { FavPickerHost } from "./Favorites";
 import GalleryHome from "./GalleryHome";
 import NoticeBell from "./NoticeBell";
-import PromptLibrary from "./prompts/PromptLibrary";
+import { PerfDockButton } from "./PerfSwitch";
 import { useInstall } from "./Pwa";
 import ScopeChip from "./ScopeChip";
-import SettingsView from "./settings/SettingsView";
-import ImageStudio from "./studio/ImageStudio";
 import TaskCenter from "./TaskCenter";
 import UploadBall from "./UploadBall";
-import UploadDialog from "./UploadDialog";
+import { LazyImageStudio as ImageStudio, LazyPromptLibrary as PromptLibrary, LazySettingsView as SettingsView, LazyUploadDialog as UploadDialog, preloadIdle } from "./lazy";
+import { isLite, startFrameProbe } from "@/lib/perf-tier";
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 
@@ -142,6 +141,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   const [upload, setUpload] = useState(false);
   // 滚动期间暂停无限动画、推迟后台轮询的 setState,让滚动只剩合成器工作(见 lib/perf.ts 与 globals.css)
   useEffect(() => installScrollWatcher(), []);
+  // 启动实测卡顿程度:明显卡顿的设备下次起自动进入省电档(见 lib/perf-tier.ts)
+  useEffect(() => startFrameProbe(), []);
   /** 已挂载的主标签页:SSR 与首屏水合仅挂载当前页,水合完成后空闲预热其余标签页并常驻保活 */
   const [mounted, setMounted] = useState<{ home: boolean; albums: boolean; settings: boolean }>({
     home: false,
@@ -167,14 +168,18 @@ export default function Shell({ children }: { children: ReactNode }) {
     if (appLoading) return;
     const t = setTimeout(() => {
       setMounted((prev) => {
+        // 省电档不预挂载其余标签页(省内存与首屏后的主线程时间),首次点击时再挂载并保活
+        const lite = isLite();
         const next = {
           home: true,
-          albums: true,
-          settings: prev.settings || canSettings,
+          albums: prev.albums || !lite,
+          settings: prev.settings || (canSettings && !lite),
         };
         return next.home === prev.home && next.albums === prev.albums && next.settings === prev.settings ? prev : next;
       });
     }, 150);
+    // 查看器 / 选择相册 / 上传弹窗 / 设置页的代码在空闲时预取(省电档与慢网络自动跳过)
+    preloadIdle("viewer", "picker", "upload", ...(canSettings ? (["settings"] as const) : []));
     return () => clearTimeout(t);
   }, [appLoading, canSettings]);
 
@@ -300,6 +305,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           </>
         )}
         <span className="flex-1" />
+        <PerfDockButton />
         {install.can && <button className="dbtn" onClick={() => void install.install()}>⤓ 安装</button>}
         {me?.user ? (
           <>

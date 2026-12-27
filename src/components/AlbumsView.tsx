@@ -9,7 +9,7 @@ import { bytes } from "@/lib/format";
 import AlbumActions, { type AlbumDto } from "./AlbumActions";
 import AlbumNote from "./AlbumNote";
 import AlbumOrderBar from "./AlbumOrderBar";
-import PackDialog from "./PackDialog";
+import { LazyPackDialog as PackDialog } from "./lazy";
 import ShareDialog, { ShareIcon } from "./ShareDialog";
 import { navigateApp, useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";

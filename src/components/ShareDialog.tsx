@@ -6,6 +6,7 @@ import { api, qs } from "@/lib/api";
 import { copyText } from "@/lib/jobs";
 import { useDialog } from "./DialogProvider";
 import { Sheet } from "./Favorites";
+import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 
 /** 在线分享的前端 DTO(与 server/shares.ts#shareDto 对应) */
 export interface OnlineShare {
@@ -138,8 +139,8 @@ export function OnlineShareList({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     load();
-    const t = setInterval(load, 20_000);
-    return () => clearInterval(t);
+    const t = visibleInterval(load, 20_000);
+    return () => clearVisibleInterval(t);
   }, [active, load]);
 
   return (

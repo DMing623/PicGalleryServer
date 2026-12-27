@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useMemo, useState } from "react";
-import AlbumPickerDialog from "./AlbumPickerDialog";
+import { LazyAlbumPickerDialog as AlbumPickerDialog } from "./lazy";
 
 /** 字段显示所需的最小相册信息(UploadDialog 的 AlbumLite、相册管理的 AlbumDto 都满足) */
 export interface AlbumFieldItem {

@@ -7,6 +7,7 @@ import { DialogProvider } from "@/components/DialogProvider";
 import Disclaimer, { DISCLAIMER_BOOT_SCRIPT } from "@/components/Disclaimer";
 import { PwaRegister } from "@/components/Pwa";
 import Splash from "@/components/Splash";
+import { PERF_BOOT_SCRIPT } from "@/lib/perf-tier";
 import { themeBarColors, themeCss } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
@@ -53,6 +54,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <meta id="pgs-tc-light" name="theme-color" content={bar.light} media="(prefers-color-scheme: light)" />
         <meta id="pgs-tc-dark" name="theme-color" content={bar.dark} media="(prefers-color-scheme: dark)" />
         <style id="pgs-theme" dangerouslySetInnerHTML={{ __html: themeCss(s.theme) }} />
+        {/* 设备性能分级(低配手机 / 小窗自动进入省电档,页面隐藏时暂停动画):首屏前同步执行,避免先按完整效果绘制再降级 */}
+        <script dangerouslySetInnerHTML={{ __html: PERF_BOOT_SCRIPT }} />
         {/* 已同意过免责声明的访客:首屏前就标记,避免弹窗闪现 */}
         <script dangerouslySetInnerHTML={{ __html: DISCLAIMER_BOOT_SCRIPT }} />
       </head>
