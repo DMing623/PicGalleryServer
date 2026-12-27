@@ -193,8 +193,8 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode
 const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: boolean }) {
   const href = `/albums/${a.code}`;
   return (
-    <div className="panel cv-row flex items-center gap-1 overflow-hidden rounded-xl p-2">
-    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="flex min-w-0 flex-1 items-center gap-3">
+    <div className="panel cv-row overflow-hidden rounded-xl p-2">
+    <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="flex min-w-0 items-center gap-3">
       <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -217,7 +217,7 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
       </div>
       <span className="muted shrink-0 pr-1" aria-hidden>›</span>
     </Link>
-    {showManage && <AlbumOrderBar a={a} compact />}
+    {showManage && <AlbumOrderBar a={a} inline />}
     </div>
   );
 });
