@@ -255,7 +255,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
    * st 是可变的权威副本;store 是同内容的浅拷贝状态,仅用来触发重新排版。
    */
   const st = useRef<WinStore>(emptyStore());
-  const [store, setStore] = useState<WinStore>(() => st.current);
+  const [store, setStore] = useState<WinStore>(emptyStore);
   const syncStore = useCallback(() => setStore({ ...st.current }), []);
   const commitItems = useCallback(
     (next: MediaItem[]) => {
