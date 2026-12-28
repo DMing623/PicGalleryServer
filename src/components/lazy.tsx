@@ -21,6 +21,7 @@ export const LazyPackDialog = dynamic(() => import("./PackDialog"), { ssr: false
 export const LazyUploadDialog = dynamic(() => import("./UploadDialog"), { ssr: false });
 export const LazySettingsView = dynamic(() => import("./settings/SettingsView"), { ssr: false, loading: Skeleton });
 export const LazyImageStudio = dynamic(() => import("./studio/ImageStudio"), { ssr: false, loading: Skeleton });
+export const LazySimilarDialog = dynamic(() => import("./similar/SimilarDialog"), { ssr: false });
 export const LazyPromptLibrary = dynamic(() => import("./prompts/PromptLibrary"), { ssr: false, loading: Skeleton });
 
 type Loader = () => Promise<unknown>;

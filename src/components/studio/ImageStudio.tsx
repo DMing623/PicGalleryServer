@@ -7,7 +7,7 @@ import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, RESOLUTIONS, type ImageGenCo
 import { api } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
 import { PromptPicker, SaveToLibrary } from "../prompts/dialogs";
-import { takeStudioPrompt } from "../prompts/handoff";
+import { takeStudioPrompt, takeStudioRef } from "../prompts/handoff";
 import { navigateApp, useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 import { Switch } from "../settings/ui";
@@ -97,6 +97,12 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     if (!restored || !active) return;
     const handoff = takeStudioPrompt();
     if (handoff) set(handoff);
+    // 详情页「图生图」:这张图(无水印高清预览)作为参考图,等待输入提示词后生成
+    const ref = takeStudioRef();
+    if (ref) {
+      set({ fixedRefs: [ref] });
+      window.dispatchEvent(new CustomEvent("pgs:favtoast", { detail: `已将「${ref.name}」设为参考图,输入提示词后即可图生图` }));
+    }
   }, [restored, active, set]);
 
   const [library, setLibrary] = useState<"" | "pick" | "save">("");
