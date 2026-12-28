@@ -646,4 +646,9 @@ html[data-perf="lite"] .splash-skip-btn { background: rgba(255, 255, 255, .14); 
 /* 本会话已看过启动页:刷新 / 再次进入时不再先绘制一遍启动页(原先要等脚本水合后才移除) */
 html[data-splash-seen] .splash-root { display: none !important; }
 html[data-perf="lite"] .animate-pulse { animation: none; }
+/* 7) 高清预览加载圈:持续旋转要每帧重绘,省电档改成只动 opacity 的慢速呼吸(仅合成器线程,不占主线程),仍能看出「加载中」 */
+@keyframes hd-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+html[data-perf="lite"] .hd-spinner { animation: hd-pulse 1.4s ease-in-out infinite; border-color: rgba(255,255,255,.55); }
+/* 8) Tailwind 的 transition-* 工具类(颜色 / 透明度 / 位移等过渡)一并关闭:弹窗淡入、按钮反馈直接到位 */
+html[data-perf="lite"] [class~="transition"], html[data-perf="lite"] [class*="transition-"] { transition: none !important; }
 html[data-perf="lite"] .blur-md { filter: none; }

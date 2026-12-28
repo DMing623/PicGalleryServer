@@ -2,6 +2,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isLite } from "@/lib/perf-tier";
+import { isConstrainedConn, type ConnLike } from "@/lib/perf-boot";
 import type { MediaItem } from "./Gallery";
 
 /**
@@ -23,8 +25,20 @@ export interface HdState {
 
 /** 按屏幕分辨率选择请求宽度(服务端会吸附到 1280/1600/1920/2560 档位,并受 HD_WIDTH 上限约束) */
 function wantWidth(): number {
-  const dpr = Math.min(3, window.devicePixelRatio || 1);
-  return Math.round(Math.max(window.innerWidth * dpr, window.innerHeight * dpr * 0.75));
+  const constrained = isConstrained();
+  const dpr = Math.min(constrained ? 1.5 : 3, window.devicePixelRatio || 1);
+  // 以查看器舞台的真实尺寸计算(桌面端打开 420px 详情面板后舞台比窗口窄,不必多请求一档分辨率);取不到时退回窗口尺寸
+  const stages = document.querySelectorAll<HTMLElement>(".viewer-stage");
+  const st = stages.length ? stages[stages.length - 1] : null;
+  const w = st && st.clientWidth > 0 ? st.clientWidth : window.innerWidth;
+  const h = st && st.clientHeight > 0 ? st.clientHeight : window.innerHeight;
+  return Math.round(Math.max(w * dpr, h * dpr * 0.75));
+}
+
+/** 省电档 / 省流量 / 低带宽:不预加载相邻图,也只保留当前这一张的 Blob URL */
+function isConstrained(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return isLite() || isConstrainedConn((navigator as Navigator & { connection?: ConnLike }).connection);
 }
 
 async function errorOf(res: Response): Promise<string> {
@@ -127,10 +141,10 @@ export function useHd(items: MediaItem[], index: number) {
   const state: HdState | null = curId ? states[curId] ?? { status: "loading" } : null;
   const curStatus = state?.status;
 
-  // 只保留 当前 + 前一张 + 后一张:释放窗口外的 Blob URL
+  // 只保留 当前 + 前一张 + 后一张(受限环境只保留当前):释放窗口外的 Blob URL
   useEffect(() => {
     const keep = new Set<string>();
-    for (const i of [index - 1, index, index + 1]) {
+    for (const i of isConstrained() ? [index] : [index - 1, index, index + 1]) {
       const it = items[i];
       if (it && it.kind === "image") keep.add(it.id);
     }
@@ -144,7 +158,7 @@ export function useHd(items: MediaItem[], index: number) {
 
   // 当前图就绪后,预加载相邻 2 张
   useEffect(() => {
-    if (curStatus !== "ready") return;
+    if (curStatus !== "ready" || isConstrained()) return;
     const t = setTimeout(() => {
       for (const i of [index + 1, index - 1]) {
         const it = items[i];
