@@ -7,7 +7,7 @@ import { Segmented, SetCard, SetRow } from "./settings/ui";
 const WHY: Record<string, string> = {
   manual: "手动选择",
   saveData: "浏览器开启了「省流量」",
-  network: "网络较慢(2G/3G)",
+  network: "网络带宽较低(下行 ≤ 0.7 Mbps 或延迟 ≥ 270 ms,低于 4G 档)",
   memory: "设备内存 ≤ 4GB",
   cpu: "CPU 核心数 ≤ 4",
   "reduced-motion": "系统开启了「减少动态效果」",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { offloadDerived } from "../storage/derived-remote";
+import { similarInvalidate } from "../similar";
 import { execFile } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
@@ -302,6 +303,7 @@ export async function processMedia(id: string): Promise<void> {
       .set({ ...patch, meta, status: "ready", error: null, attempts: 0, processingStartedMs: null, searchText: buildSearchText(row.filename, meta) })
       .where(eq(media.id, id));
     clearForce(id); // 成功:这次手动重试的放宽标记用完即弃
+    similarInvalidate(id); // 内容可能变化:旧指纹作废,索引器稍后重算(「找相似」)
     // WebDAV 媒体:连接配置了「派生文件放 WebDAV」时,上传缩略图/预览图并删除本地副本(失败保留本地)
     if (row.storage === "webdav") await offloadDerived(id, row.storage, row.storageKey, (v) => derivedPath(id, v)).catch(() => undefined);
   } catch (e) {

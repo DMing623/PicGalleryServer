@@ -21,6 +21,7 @@ export const LazyPackDialog = dynamic(() => import("./PackDialog"), { ssr: false
 export const LazyUploadDialog = dynamic(() => import("./UploadDialog"), { ssr: false });
 export const LazySettingsView = dynamic(() => import("./settings/SettingsView"), { ssr: false, loading: Skeleton });
 export const LazyImageStudio = dynamic(() => import("./studio/ImageStudio"), { ssr: false, loading: Skeleton });
+export const LazySimilarDialog = dynamic(() => import("./similar/SimilarDialog"), { ssr: false });
 export const LazyPromptLibrary = dynamic(() => import("./prompts/PromptLibrary"), { ssr: false, loading: Skeleton });
 
 type Loader = () => Promise<unknown>;
@@ -31,7 +32,7 @@ const LOADERS: Record<string, Loader> = {
   settings: () => import("./settings/SettingsView"),
 };
 
-/** 空闲时预取;省电档 / 省流量 / 2G·3G 直接跳过 */
+/** 空闲时预取;省电档 / 省流量 / 带宽低于 4G 档(下行 ≤ 0.7 Mbps)直接跳过 */
 export function preloadIdle(...names: Array<keyof typeof LOADERS>): void {
   if (typeof window === "undefined") return;
   const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;

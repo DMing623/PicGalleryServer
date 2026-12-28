@@ -10,6 +10,7 @@ import AlbumsView from "./AlbumsView";
 import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } from "./AppProvider";
 import { KindMenu, SortMenu, type SortState } from "./DockMenus";
 import { FavPickerHost } from "./Favorites";
+import SimilarHost from "./SimilarHost";
 import GalleryHome from "./GalleryHome";
 import NoticeBell from "./NoticeBell";
 import { PerfDockButton } from "./PerfSwitch";
@@ -327,6 +328,8 @@ export default function Shell({ children }: { children: ReactNode }) {
       <TaskCenter />
 
       {me?.user && <FavPickerHost />}
+
+      <SimilarHost />
     </div>
   );
 }

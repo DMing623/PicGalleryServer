@@ -1,6 +1,8 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { sendRefToStudio } from "./prompts/handoff";
+import { openSimilar } from "./similar/state";
 import { FavHeart } from "./Favorites";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
@@ -124,7 +126,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function Viewer({
-  items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore,
+  items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore, inSimilar = false,
 }: {
   items: MediaItem[];
   index: number;
@@ -136,6 +138,8 @@ export default function Viewer({
   /** 备注保存后静默同步列表里的「有备注」标记(不刷新列表、不触发重新加载) */
   onNoteChanged?: (id: string, hasNote: boolean) => void;
   hasMore: boolean;
+  /** 在「相似图片」弹窗内打开:键盘事件只由这一层响应(弹窗下方的详情页暂停) */
+  inSimilar?: boolean;
 }) {
   const dlg = useDialog();
   const { can, me } = useApp();
@@ -258,6 +262,7 @@ export default function Viewer({
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (!inSimilar && document.documentElement.hasAttribute("data-pgs-similar")) return; // 相似图弹窗在上层时,下方的详情页不响应键盘
       if (noteOpenRef.current) return; // 备注弹窗打开时,Esc / 方向键由弹窗自己处理
       const t = (e.target as HTMLElement)?.tagName;
       if (t === "TEXTAREA" || t === "INPUT" || t === "SELECT") return;
@@ -274,7 +279,7 @@ export default function Viewer({
       window.removeEventListener("keydown", h);
       document.body.style.overflow = "";
     };
-  }, [onClose, prev, next, panel]);
+  }, [onClose, prev, next, panel, inSimilar]);
 
   useEffect(() => {
     const h = () => setFull(!!document.fullscreenElement);
@@ -657,7 +662,15 @@ export default function Viewer({
             className="viewer-panel absolute inset-x-0 bottom-0 top-[14vh] z-10 flex flex-col overflow-hidden rounded-t-2xl text-[var(--fg)] lg:static lg:inset-auto lg:w-[420px] lg:shrink-0 lg:rounded-none"
           >
             <div className="flex items-center gap-2 border-b border-line/50 px-4 py-2">
-              <h3 className="flex-1 text-sm font-semibold">图片详情</h3>
+              <h3 className="text-sm font-semibold">图片详情</h3>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                {can("imagegen") && cur.kind === "image" && cur.status === "ready" && (
+                  <button className="btn !px-2 !py-0.5 text-xs" title="以这张图的无水印高清预览作为参考图,跳转到生图工作台" onClick={() => sendRefToStudio({ ref: `m:${cur.id}`, name: cur.filename })}>图生图↗</button>
+                )}
+                {cur.kind === "image" && cur.status === "ready" && (
+                  <button className="btn !px-2 !py-0.5 text-xs" title="按感知哈希查找相似图片(弹窗列出,可翻页)" onClick={() => openSimilar(cur.id, cur.filename)}>找相似↗</button>
+                )}
+              </div>
               <button className="btn !px-2.5 !py-1 text-xs" onClick={() => setPanel(false)}>关闭 ✕</button>
             </div>
             <div className="viewer-scroll min-h-0 flex-1 space-y-4 overflow-y-auto p-4">

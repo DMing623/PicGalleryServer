@@ -20,6 +20,7 @@ import { probeMedia } from "./media/probe";
 import { startCorruptSweeper } from "./media/corrupt";
 import { startJobMaintenance } from "./archive/maintenance";
 import { startMetrics } from "./metrics";
+import { startSimilarIndexer } from "./similar";
 import { enqueue, setProber, setRunner } from "./queue";
 
 /**
@@ -115,6 +116,8 @@ async function init() {
   void purgeExpiredKeys().catch(() => undefined);
   // 疑似损坏文件的自动清理(停止上传满 CORRUPT_AUTO_PURGE_HOURS 小时后)
   startCorruptSweeper();
+  // 相似图指纹索引器(自适应批量 + 压力退避,启动 30 秒后才开始工作)
+  startSimilarIndexer();
   // 后台任务:恢复未完成的解压/打包,定时清扫过期分享与 24 小时未续传的压缩包残留
   await startJobMaintenance();
 
