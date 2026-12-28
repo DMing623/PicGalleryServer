@@ -28,16 +28,34 @@ function subscribe(cb: () => void) {
   };
 }
 
+/**
+ * 本地收藏状态表的容量上限:连续浏览数千张图时表不能无限增长。
+ * 取值远大于任何图库 live 窗口(lib/gallery-window.ts#liveCap ≤ 1280 条 × 数个同时存活的图库视图);
+ * 超出时按插入顺序淘汰最旧的条目——被淘汰的 id 一般早已滚出内存窗口,再次出现时由服务端列表的 `fav` 字段重新校准。
+ */
+export const FAV_MAP_CAP = 4000;
+
+function trimMap() {
+  if (map.size <= FAV_MAP_CAP) return;
+  let drop = map.size - FAV_MAP_CAP;
+  for (const k of map.keys()) {
+    map.delete(k);
+    if (--drop <= 0) break;
+  }
+}
+
 /** 用服务端返回的列表项校准本地状态 */
 export function seedFavs(items: ReadonlyArray<{ id: string; fav?: boolean }>) {
   let changed = false;
   for (const it of items) {
     const v = !!it.fav;
     if (map.get(it.id) !== v) {
+      map.delete(it.id); // 重新插入 = 视为最近使用
       map.set(it.id, v);
       changed = true;
     }
   }
+  trimMap();
   if (changed) emit();
 }
 
@@ -54,7 +72,9 @@ export function favNow(id: string, fallback?: boolean): boolean {
 }
 
 export function setFavLocal(id: string, v: boolean) {
+  map.delete(id);
   map.set(id, v);
+  trimMap();
   emit();
 }
 

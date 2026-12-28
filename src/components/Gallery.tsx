@@ -6,6 +6,7 @@ import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { seedFavs } from "@/lib/favstore";
 import { isLite } from "@/lib/perf-tier";
+import { dropFromPages, emptyStore, evictHead, evictTail, layoutAll, liveCap, segmentsOf, visibleRange, type WinStore } from "@/lib/gallery-window";
 import { clearVisibleInterval, keepStable, visibleInterval } from "@/lib/perf";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
@@ -46,17 +47,6 @@ const OVERSCAN_VIEWPORTS = 1.5;
 /** 省电档:预渲染范围缩小到 ±0.8 屏,低内存手机上同时存活的 <img> 与解码位图更少 */
 const OVERSCAN_LITE = 0.8;
 const WINDOW_STEP = 240;
-
-interface Tile {
-  it: MediaItem;
-  idx: number;
-  ar: number;
-  /** 相对于列顶部的位置与高度(列宽 / 宽高比,与 CSS aspect-ratio 的结果一致) */
-  top: number;
-  h: number;
-}
-
-type Segment = { kind: "tile"; t: Tile } | { kind: "gap"; key: string; h: number };
 
 /**
  * 固定列数:
@@ -148,57 +138,6 @@ const MasonryTile = memo(function MasonryTile({
     </div>
   );
 });
-
-/**
- * 利用列内瓦片纵向坐标严格递增的单调性,通过二分查找在 O(log N) 时间内定位可见区间,
- * 将不可见的上下区域分别合并为单个等高占位块,保持列高与布局完全不变。
- */
-function segmentsOf(col: Tile[], winTop: number, winBottom: number): Segment[] {
-  const n = col.length;
-  if (n === 0) return [];
-
-  // 二分查找第一个满足 t.top + t.h >= winTop 的索引
-  let lo = 0;
-  let hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (col[mid].top + col[mid].h < winTop) lo = mid + 1;
-    else hi = mid;
-  }
-  const firstVis = lo;
-
-  // 二分查找最后一个满足 t.top <= winBottom 的索引
-  lo = firstVis;
-  hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (col[mid].top <= winBottom) lo = mid + 1;
-    else hi = mid;
-  }
-  const lastVis = lo - 1;
-
-  if (firstVis > lastVis) {
-    const first = col[0];
-    const last = col[n - 1];
-    return [{ kind: "gap", key: `g${first.it.id}`, h: last.top + last.h - first.top }];
-  }
-
-  const segs: Segment[] = [];
-  if (firstVis > 0) {
-    const first = col[0];
-    const last = col[firstVis - 1];
-    segs.push({ kind: "gap", key: `gt-${first.it.id}`, h: last.top + last.h - first.top });
-  }
-  for (let i = firstVis; i <= lastVis; i++) {
-    segs.push({ kind: "tile", t: col[i] });
-  }
-  if (lastVis < n - 1) {
-    const first = col[lastVis + 1];
-    const last = col[n - 1];
-    segs.push({ kind: "gap", key: `gb-${first.it.id}`, h: last.top + last.h - first.top });
-  }
-  return segs;
-}
 
 function sameMediaRow(a: MediaItem, b: MediaItem): boolean {
   return (
@@ -311,6 +250,30 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
   const [bulkBusy, setBulkBusy] = useState(false);
   const [moving, setMoving] = useState(false);
   const itemsRef = useRef<MediaItem[]>([]);
+  /**
+   * 长列表数据窗口(lib/gallery-window.ts):items 只保留最多 liveCap() 条完整条目,被淘汰的页只留游标 + 宽高比。
+   * st 是可变的权威副本;store 是同内容的浅拷贝状态,仅用来触发重新排版。
+   */
+  const st = useRef<WinStore>(emptyStore());
+  const [store, setStore] = useState<WinStore>(() => st.current);
+  const syncStore = useCallback(() => setStore({ ...st.current }), []);
+  const commitItems = useCallback(
+    (next: MediaItem[]) => {
+      itemsRef.current = next;
+      setItems(next);
+      syncStore();
+    },
+    [syncStore],
+  );
+  const resetStore = useCallback(() => {
+    st.current = emptyStore();
+    itemsRef.current = [];
+    setItems([]);
+    syncStore();
+  }, [syncStore]);
+  const layoutRef = useRef<ReturnType<typeof layoutAll<MediaItem>> | null>(null);
+  const winRef = useRef({ top: -1e9, bottom: 1e9 });
+  const openRef = useRef<number | null>(null);
   const selectingRef = useRef(false);
   /** 删除确认框打开期间,Esc 只关闭确认框,不退出多选 */
   const confirmingRef = useRef(false);
@@ -362,18 +325,68 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     return () => window.removeEventListener("keydown", h);
   }, [selecting, moving, open, exitSelect]);
 
+  /** 当前视口 / 查看器占用的 live 下标区间(淘汰页时避开) */
+  const protectRange = useCallback(() => {
+    const v = visibleRange(layoutRef.current, winRef.current.top, winRef.current.bottom);
+    const o = openRef.current;
+    return { min: o === null ? v.min : Math.min(v.min, o), max: o === null ? v.max : Math.max(v.max, o) };
+  }, []);
+
+  /** 超过上限时按页淘汰离视口最远的一端;返回新的 items(open 下标同步平移) */
+  const evictSide = useCallback(
+    (list: MediaItem[], side: "head" | "tail"): MediaItem[] => {
+      const memGB = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+      const cap = liveCap({ lite: isLite(), memGB });
+      const r = protectRange();
+      if (side === "head") {
+        const cut = evictHead(list, st.current, cap, r.min - 8);
+        if (!cut) return list;
+        setOpen((o) => (o === null ? o : Math.max(0, o - cut)));
+        openRef.current = openRef.current === null ? null : Math.max(0, openRef.current - cut);
+        return list.slice(cut);
+      }
+      const t = evictTail(list, st.current, cap, r.max + 8);
+      if (t.keep >= list.length) return list;
+      cursorRef.current = t.nextCursor;
+      setCursor(t.nextCursor);
+      return list.slice(0, t.keep);
+    },
+    [protectRange],
+  );
+
   const fetchPage = useCallback(
     async (reset: boolean) => {
       if (busy.current && !reset) return;
+      if (!reset && !cursorRef.current) return;
       const { id, signal } = startRequest();
       busy.current = true;
       setLoading(true);
+      const reqCursor = reset ? null : cursorRef.current;
       try {
-        const page = await api<Page>(`${listPath}${qs({ ...params, cursor: reset ? undefined : cursorRef.current })}`, { signal });
+        const page = await api<Page>(`${listPath}${qs({ ...params, cursor: reqCursor ?? undefined })}`, { signal });
         if (id !== reqId.current) return;
         seedFavs(page.items);
         setError("");
-        setItems((prev) => (reset ? page.items : [...prev, ...page.items]));
+        if (reset) {
+          st.current = { ...emptyStore(), livePages: [{ cursor: null, n: page.items.length }] };
+          commitItems(page.items);
+        } else {
+          const S = st.current;
+          const cur = itemsRef.current;
+          const have = new Set(cur.map((x) => x.id));
+          const fresh = page.items.filter((x) => !have.has(x.id));
+          // 正在重新加载此前被淘汰的尾部页:从尾部占位里扣掉已加载的条数
+          const t = S.tailPages[0];
+          if (t) {
+            const used = Math.min(t.n, page.items.length);
+            S.tailAr.splice(0, used);
+            t.n -= used;
+            t.cursor = page.nextCursor;
+            if (t.n <= 0) S.tailPages.shift();
+          }
+          S.livePages.push({ cursor: reqCursor, n: fresh.length });
+          commitItems(evictSide(cur.concat(fresh), "head"));
+        }
         cursorRef.current = page.nextCursor;
         setCursor(page.nextCursor);
       } catch (e) {
@@ -385,7 +398,45 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         }
       }
     },
-    [params, listPath, startRequest],
+    [params, listPath, startRequest, commitItems, evictSide],
+  );
+
+  /** 向上滚回到被淘汰的头部:按当初记录的游标重新拉取最近一页并接到最前面(同时淘汰最远的尾部) */
+  const loadHead = useCallback(async () => {
+    const S0 = st.current;
+    if (busy.current || !S0.headPages.length) return;
+    const hp = S0.headPages[S0.headPages.length - 1];
+    const { id, signal } = startRequest();
+    busy.current = true;
+    try {
+      const page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, hp.n + 8), cursor: hp.cursor ?? undefined })}`, { signal });
+      if (id !== reqId.current) return;
+      seedFavs(page.items);
+      const S = st.current;
+      const cur = itemsRef.current;
+      const have = new Set(cur.map((x) => x.id));
+      const fresh = page.items.filter((x) => !have.has(x.id));
+      S.headPages.pop();
+      S.headAr.length = Math.max(0, S.headAr.length - hp.n);
+      S.livePages.unshift({ cursor: hp.cursor, n: fresh.length });
+      setOpen((o) => (o === null ? o : o + fresh.length));
+      openRef.current = openRef.current === null ? null : openRef.current + fresh.length;
+      commitItems(evictSide(fresh.concat(cur), "tail"));
+    } catch (e) {
+      if (id === reqId.current) setError((e as Error).message);
+    } finally {
+      if (id === reqId.current) busy.current = false;
+    }
+  }, [params, listPath, startRequest, commitItems, evictSide]);
+
+  /** 删除 / 移走若干条目:同步扣减页账目,保持 livePages 与 items 一致 */
+  const removeIds = useCallback(
+    (gone: Set<string>) => {
+      const cur = itemsRef.current;
+      dropFromPages(cur, st.current, gone);
+      commitItems(cur.filter((x) => !gone.has(x.id)));
+    },
+    [commitItems],
   );
 
   /** 后端解析「全选范围」所用的筛选条件(与列表查询同一组参数) */
@@ -535,8 +586,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       // 记录已删除(即使源文件删除失败,记录也已移除);全部从当前列表移除
       if (wasAll) void fetchPage(true);
       else {
-        const gone = new Set((body as { ids: string[] }).ids);
-        setItems((prev) => prev.filter((x) => !gone.has(x.id)));
+        removeIds(new Set((body as { ids: string[] }).ids));
       }
       setSelected(new Set());
       setSelAll(false);
@@ -578,7 +628,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     const failed = r.results.filter((x) => !x.ok);
     // 已移走的文件从当前相册的列表中移除(它们现在属于别的相册)
     if (wasAll) void fetchPage(true);
-    else setItems((prev) => prev.filter((x) => !okIds.has(x.id)));
+    else removeIds(okIds);
     setSelAll(false);
     setScopeTotal(null);
     setSelected(new Set(failed.map((x) => x.id)));
@@ -609,11 +659,11 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     if (appLoading) return;
     cursorRef.current = null;
     busy.current = false;
-    setItems([]);
+    resetStore();
     setCursor(null);
     void fetchPage(true);
     return cancelView;
-  }, [fetchPage, appLoading, me?.user?.id, cancelView]);
+  }, [fetchPage, appLoading, me?.user?.id, cancelView, resetStore]);
 
   /**
    * 静默刷新:外部变更(上传完成、截图入库、相册操作等)后在后台重新拉取「已加载的这一段」,
@@ -625,21 +675,36 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     const { id, signal } = startRequest(); // 使在途的普通分页请求作废,避免旧数据覆盖
     busy.current = true;
     try {
-      const want = Math.min(2000, Math.max(params.limit, itemsRef.current.length));
+      // 只对账「内存里保留的这一段」:从 live 窗口第一页的游标开始(窗口已淘汰过头部时不会回到列表最前面),
+      // 条数不超过 liveCap,所以静默刷新本身也不会让内存随浏览量增长
+      const memGB = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+      const want = Math.min(liveCap({ lite: isLite(), memGB }), Math.max(params.limit, itemsRef.current.length));
+      const startCursor = st.current.livePages[0]?.cursor ?? null;
       const acc: MediaItem[] = [];
-      let cur: string | null = null;
+      const pages: Array<{ cursor: string | null; n: number }> = [];
+      let cur: string | null = startCursor;
+      let first = true;
       for (let guard = 0; guard < 40 && acc.length < want; guard++) {
-        const page: Page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: cur ?? undefined })}`, { signal });
+        const reqCur: string | null = first ? startCursor : cur;
+        first = false;
+        const page: Page = await api<Page>(`${listPath}${qs({ ...params, limit: Math.min(200, want - acc.length), cursor: reqCur ?? undefined })}`, { signal });
         if (id !== reqId.current) return;
         acc.push(...page.items);
+        pages.push({ cursor: reqCur, n: page.items.length });
         cur = page.nextCursor;
         if (!cur) break;
       }
       if (id !== reqId.current) return;
       seedFavs(acc);
-      setItems((prev) => keepStable(prev, acc));
-      cursorRef.current = cur;
-      setCursor(cur);
+      st.current.livePages = pages.length ? pages : [{ cursor: startCursor, n: 0 }];
+      const merged = keepStable(itemsRef.current, acc);
+      itemsRef.current = merged;
+      setItems(merged);
+      syncStore();
+      if (!(st.current.tailPages.length && cur === null)) {
+        cursorRef.current = cur;
+        setCursor(cur);
+      }
       setError("");
     } catch {
       /* 静默刷新失败不打扰用户,下一次变更或手动刷新会再试 */
@@ -649,12 +714,11 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
         setLoading(false);
       }
     }
-  }, [appLoading, params, listPath, startRequest]);
+  }, [appLoading, params, listPath, startRequest, syncStore]);
   const silentRef = useRef(silentRefresh);
   useEffect(() => {
     silentRef.current = silentRefresh;
   }, [silentRefresh]);
-  const openRef = useRef<number | null>(null);
   useEffect(() => {
     openRef.current = open;
   }, [open]);
@@ -834,27 +898,32 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     };
   }, [pending, params, active, listPath, me?.user?.id]);
 
-  /** 瀑布流分列:每张图放进当前最矮的列,所有列等宽;图片按真实宽高比显示;同时算出每张图在列内的位置(供窗口化) */
-  const columns = useMemo(() => {
+  /**
+   * 瀑布流分列:每张图放进当前最矮的列,所有列等宽;图片按真实宽高比显示;同时算出每张图在列内的位置(供窗口化)。
+   * 被淘汰的头 / 尾部条目只以宽高比参与排版(lib/gallery-window.ts#layoutAll),整体版面与全量在内存时完全一致。
+   */
+  const layout = useMemo(() => {
     const colW = Math.max(40, (width - MM * 2 - MM * (cols - 1)) / cols);
-    const heights = new Array<number>(cols).fill(0);
-    const out: Tile[][] = Array.from({ length: cols }, () => []);
-    items.forEach((it, idx) => {
-      const raw = it.width && it.height ? it.width / it.height : 1;
-      const ar = Math.min(3, Math.max(0.35, raw));
-      let c = 0;
-      for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 0.5) c = i;
-      const h = colW / ar;
-      out[c].push({ it, idx, ar, top: heights[c], h });
-      heights[c] += h + MM;
-    });
-    return out;
-  }, [items, cols, width]);
+    return layoutAll(items, store, cols, colW, MM);
+  }, [items, store, cols, width]);
+
+  useEffect(() => {
+    layoutRef.current = layout;
+    winRef.current = win;
+  }, [layout, win]);
 
   const columnSegments = useMemo(
-    () => columns.map((col) => segmentsOf(col, win.top, win.bottom)),
-    [columns, win.top, win.bottom],
+    () => layout.cols.map((col, c) => segmentsOf(col, win.top, win.bottom, layout.headGap[c], layout.tailGap[c], MM)),
+    [layout, win.top, win.bottom],
   );
+
+  // 滚动进入被淘汰区域:向上 → 重新加载头部页;向下 → 继续加载(尾部页被淘汰时哨兵在占位块之后,需要由滚动位置驱动)
+  useEffect(() => {
+    if (!active || appLoading) return;
+    const S = st.current;
+    if (S.headPages.length && win.top < layout.liveTop) void loadHead();
+    else if (S.tailPages.length && win.bottom > layout.liveBottom) void fetchPage(false);
+  }, [win, layout, active, appLoading, loadHead, fetchPage]);
 
   return (
     <div>
@@ -944,10 +1013,11 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
           setIndex={(i) => {
             setOpen(i);
             if (i >= items.length - 6 && cursorRef.current) void fetchPage(false);
+            if (i < 6 && st.current.headPages.length) void loadHead();
           }}
           onClose={() => setOpen(null)}
           onRemoved={(id) => {
-            setItems((p) => p.filter((x) => x.id !== id));
+            removeIds(new Set([id]));
             setOpen(null);
             window.dispatchEvent(new Event("pgs:albums"));
           }}
