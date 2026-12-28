@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { favChanged, favToast, unfav, useFav, toggleFav } from "@/lib/favstore";
+import { STOP_BUBBLE, useModalLock } from "@/lib/modal-lock";
 import { useDialog } from "./DialogProvider";
 
 export interface FolderInfo {
@@ -51,6 +52,8 @@ export function FavHeart({ id, name, fav, className = "" }: { id: string; name: 
 /** 居中毛玻璃弹窗外壳(Portal 到 body;点击蒙版关闭) */
 export function Sheet({ title, onClose, children, footer, z = 250, wide = false }: { title: React.ReactNode; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; z?: number; wide?: boolean }) {
   const [shown, setShown] = useState(false);
+  const overlay = useRef<HTMLDivElement>(null);
+  useModalLock(overlay);
   useEffect(() => {
     const id = requestAnimationFrame(() => setShown(true));
     const h = (e: KeyboardEvent) => {
@@ -66,7 +69,7 @@ export function Sheet({ title, onClose, children, footer, z = 250, wide = false 
     };
   }, [onClose]);
   const node = (
-    <div className="fixed inset-0 grid place-items-center p-3" style={{ zIndex: z }} role="dialog" aria-modal="true">
+    <div ref={overlay} {...STOP_BUBBLE} className="fixed inset-0 grid place-items-center p-3" style={{ zIndex: z }} role="dialog" aria-modal="true">
       <div
         className="absolute inset-0 transition-opacity duration-200"
         style={{ background: "color-mix(in srgb, var(--fg) 32%, transparent)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", opacity: shown ? 1 : 0 }}

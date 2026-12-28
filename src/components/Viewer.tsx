@@ -5,6 +5,7 @@ import { sendRefToStudio } from "./prompts/handoff";
 import { openSimilar } from "./similar/state";
 import { FavHeart } from "./Favorites";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useBodyLock } from "@/lib/modal-lock";
 import { api } from "@/lib/api";
 import { bytes, dateTime } from "@/lib/format";
 import { useApp } from "./AppProvider";
@@ -126,7 +127,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function Viewer({
-  items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore, inSimilar = false,
+  items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore,
 }: {
   items: MediaItem[];
   index: number;
@@ -257,12 +258,14 @@ export default function Viewer({
     return () => clearTimeout(t);
   }, [d, load]);
 
+  const isTop = useBodyLock(); // 背景滚动锁走引用计数(不再直接改 body.style),并登记到浮层栈
+
   const prev = useCallback(() => index > 0 && setIndex(index - 1), [index, setIndex]);
   const next = useCallback(() => index < items.length - 1 && setIndex(index + 1), [index, items.length, setIndex]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!inSimilar && document.documentElement.hasAttribute("data-pgs-similar")) return; // 相似图弹窗在上层时,下方的详情页不响应键盘
+      if (!isTop()) return; // 浮层栈:上层有确认框 / 分享框 / 备注框 / 相似图弹窗时,本详情页不响应键盘
       if (noteOpenRef.current) return; // 备注弹窗打开时,Esc / 方向键由弹窗自己处理
       const t = (e.target as HTMLElement)?.tagName;
       if (t === "TEXTAREA" || t === "INPUT" || t === "SELECT") return;
@@ -274,12 +277,8 @@ export default function Viewer({
       else if (e.key === "i" || e.key === "I") setPanel((p) => !p);
     };
     window.addEventListener("keydown", h);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", h);
-      document.body.style.overflow = "";
-    };
-  }, [onClose, prev, next, panel, inSimilar]);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose, prev, next, panel, isTop]);
 
   useEffect(() => {
     const h = () => setFull(!!document.fullscreenElement);
@@ -852,10 +851,11 @@ export default function Viewer({
                 </section>
               )}
 
-              {d?.canEdit && (
+              {d && (d.canEdit || can("media.delete")) && (
                 <div className="flex flex-wrap gap-2">
-                  <button className="btn !py-1 text-xs" onClick={async () => { await api(`/media/${d.id}/reprocess`, { method: "POST" }); await load(true); }}>重新生成缩略图/元数据</button>
-                  <button className="btn btn-danger !py-1 text-xs" onClick={remove}>🗑 删除</button>
+                  {/* 重新生成需要 media.edit;删除需要 media.delete(两者权限独立,与后端路由一致) */}
+                  {d.canEdit && <button className="btn !py-1 text-xs" onClick={async () => { await api(`/media/${d.id}/reprocess`, { method: "POST" }); await load(true); }}>重新生成缩略图/元数据</button>}
+                  {can("media.delete") && <button className="btn btn-danger !py-1 text-xs" onClick={remove}>🗑 删除</button>}
                 </div>
               )}
             </div>

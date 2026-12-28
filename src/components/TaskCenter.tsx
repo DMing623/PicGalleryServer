@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
-import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
@@ -39,7 +39,7 @@ export default function TaskCenter() {
   const loadBanners = useCallback(async () => {
     try {
       const r = await api<{ items: BannerDto[] }>("/banners");
-      setItems(r.items);
+      setItems((prev) => keepStable(prev, r.items));
     } catch {
       /* 网络抖动 */
     }
@@ -48,7 +48,7 @@ export default function TaskCenter() {
   const loadJobs = useCallback(async () => {
     try {
       const r = await api<{ items: JobDto[] }>("/jobs");
-      setJobs(r.items);
+      setJobs((prev) => keepStable(prev, r.items));
       // 首次加载:已结束的任务只记录不刷新;之后从「进行中」变成「完成」的解压任务 → 静默刷新
       if (!handled.current) handled.current = new Set(r.items.filter((j) => !jobActive(j)).map((j) => j.id));
       let refresh = false;
@@ -87,16 +87,13 @@ export default function TaskCenter() {
       void loadBanners();
       void loadJobs();
     };
-    const onVis = () => document.visibilityState === "visible" && onEvt();
     window.addEventListener("pgs:jobs", onEvt);
     window.addEventListener("focus", onEvt);
-    document.addEventListener("visibilitychange", onVis);
-    const tickBanners = deferWhileScrolling(() => document.visibilityState === "visible" && void loadBanners());
+    const tickBanners = deferWhileScrolling(() => loadBanners()); // 切回标签页由 visibleInterval 自己补跑,不再重复监听 visibilitychange
     const t = visibleInterval(tickBanners, 20_000);
     return () => {
       window.removeEventListener("pgs:jobs", onEvt);
       window.removeEventListener("focus", onEvt);
-      document.removeEventListener("visibilitychange", onVis);
       clearVisibleInterval(t);
     };
   }, [uid, loadBanners, loadJobs]);
@@ -105,7 +102,7 @@ export default function TaskCenter() {
   const anyActive = active.length > 0;
   useEffect(() => {
     if (!uid) return;
-    const tickJobs = deferWhileScrolling(() => document.visibilityState === "visible" && void loadJobs());
+    const tickJobs = deferWhileScrolling(() => loadJobs()); // 返回 Promise:慢响应时不并发叠加
     const t = visibleInterval(tickJobs, anyActive ? 2000 : 15_000);
     return () => clearVisibleInterval(t);
   }, [uid, anyActive, loadJobs]);

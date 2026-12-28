@@ -3,6 +3,8 @@
 
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useBodyLock } from "@/lib/modal-lock";
+import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 
 /** 与 layout.tsx 头部内联脚本共用的存储键(脚本在首屏前判断是否已同意,避免已同意用户闪现弹窗) */
 export const DISCLAIMER_KEY = "pgs-disclaimer";
@@ -111,13 +113,11 @@ function DisclaimerInner({ immediate }: { immediate: boolean }) {
 
   useEffect(() => {
     if (!ready || gone) return;
-    document.body.style.overflow = "hidden";
-    const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
-    return () => {
-      clearInterval(t);
-      document.body.style.overflow = "";
-    };
+    // 倒计时只在页面可见时走(后台标签页不再每秒 setState)
+    const t = visibleInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearVisibleInterval(t);
   }, [ready, gone]);
+  useBodyLock(ready && !gone && !accepted);
 
   if (gone) return null;
   const can = atBottom && left === 0;
@@ -131,7 +131,6 @@ function DisclaimerInner({ immediate }: { immediate: boolean }) {
     }
     document.documentElement.setAttribute("data-disc", "ok");
     setAccepted(true);
-    document.body.style.overflow = "";
     setTimeout(() => setGone(true), 450);
   }
 

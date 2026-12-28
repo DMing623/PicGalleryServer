@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PAGE, arOf, dropFromPages, emptyStore, evictHead, evictTail, layoutAll, liveCap, segmentsOf, visibleRange } from "../../src/lib/gallery-window.ts";
+import { PAGE, arOf, dropFromPages, emptyStore, evictHead, evictTail, layoutAll, liveCap, reconcileTail, segmentsOf, silentWant, visibleRange } from "../../src/lib/gallery-window.ts";
 
 const mk = (n, seed = 1) => {
   let s = seed;
@@ -117,4 +117,37 @@ test("5000 张连续浏览:live 条目数始终 ≤ 上限,版面数据线性且
   assert.ok(peak <= cap + PAGE, `peak=${peak}`);
   assert.equal(st.headAr.length + items.length, 5000);
   assert.equal(st.headPages.length * PAGE + items.length, 5000);
+});
+
+test("silentWant:有被淘汰的尾部时只重取 live 条数,不把尾部条目拉回 live", () => {
+  const st = emptyStore();
+  assert.equal(silentWant(st, 30, 80, 400), 80); // 没有尾部:至少取一页
+  assert.equal(silentWant(st, 500, 80, 400), 400); // 受 liveCap 限制
+  st.tailPages.push({ cursor: "t0", n: 80 });
+  assert.equal(silentWant(st, 30, 80, 400), 30); // 有尾部:不抬高到 80
+  assert.equal(silentWant(st, 500, 80, 400), 400);
+  assert.equal(silentWant(st, 0, 80, 400), 1);
+});
+
+test("reconcileTail:条数与游标都对得上才保留尾部,否则清空占位", () => {
+  const mkStore = () => {
+    const st = emptyStore();
+    st.livePages.push({ cursor: null, n: 100 });
+    st.tailPages.push({ cursor: "t0", n: 2 }, { cursor: "t1", n: 1 });
+    st.tailAr.push(1, 1, 1);
+    return st;
+  };
+  const ok = mkStore();
+  assert.equal(reconcileTail(ok, 100, 100, "t0"), true);
+  assert.equal(ok.tailPages.length, 2);
+  assert.equal(ok.tailAr.length, 3);
+  const deleted = mkStore(); // 批量删除后 live 变少
+  assert.equal(reconcileTail(deleted, 90, 100, "t9"), false);
+  assert.deepEqual([deleted.tailPages.length, deleted.tailAr.length], [0, 0]);
+  const moved = mkStore(); // 条数相同但边界游标变了(中间有新增 + 删除)
+  assert.equal(reconcileTail(moved, 100, 100, "other"), false);
+  assert.equal(moved.tailAr.length, 0);
+  const ended = mkStore(); // 尾部已被删光
+  assert.equal(reconcileTail(ended, 100, 100, null), false);
+  assert.equal(reconcileTail(emptyStore(), 5, 5, null), false); // 无尾部:调用方照常更新游标
 });

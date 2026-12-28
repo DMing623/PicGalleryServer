@@ -8,6 +8,7 @@ import { useApp } from "./AppProvider";
 import { DISCLAIMER_SECTIONS } from "./Disclaimer";
 import Markdown from "./Markdown";
 import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /**
  * 顶部栏通知铃铛 + 通知面板。
@@ -107,7 +108,7 @@ export default function NoticeBell() {
   /* ---------- 未读数 ---------- */
   const loadUnread = useCallback(() => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-    api<{ unread: number }>("/notices/unread")
+    return api<{ unread: number }>("/notices/unread")
       .then((r) => setUnread(r.unread))
       .catch(() => undefined);
   }, []);
@@ -117,11 +118,9 @@ export default function NoticeBell() {
     const t = visibleInterval(loadUnread, 60_000);
     const h = () => loadUnread();
     window.addEventListener("pgs:notices", h);
-    document.addEventListener("visibilitychange", h);
     return () => {
-      clearVisibleInterval(t);
+      clearVisibleInterval(t); // 切回标签页时 visibleInterval 自己会补跑一次,不再重复监听 visibilitychange
       window.removeEventListener("pgs:notices", h);
-      document.removeEventListener("visibilitychange", h);
     };
   }, [loadUnread]);
 
@@ -146,11 +145,8 @@ export default function NoticeBell() {
   useEffect(() => {
     if (!open) return;
     void loadAll();
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = "";
-    };
   }, [open, loadAll]);
+  useBodyLock(open);
 
   useEffect(() => {
     if (!open) return;

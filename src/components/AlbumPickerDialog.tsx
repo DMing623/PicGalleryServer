@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import type { AlbumDto } from "./AlbumActions";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /**
  * 通用「选择目标相册」对话框(文件管理器式可展开文件树,背景毛玻璃蒙版,确定 / 取消两个按钮)。
@@ -62,13 +63,9 @@ export default function AlbumPickerDialog({
   const [err, setErr] = useState("");
   const [shown, setShown] = useState(false);
 
+  useBodyLock();
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     setShown(true);
-    return () => {
-      document.body.style.overflow = prev;
-    };
   }, []);
 
   useEffect(() => {

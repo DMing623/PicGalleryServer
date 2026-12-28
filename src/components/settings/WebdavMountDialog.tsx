@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import type { AlbumDto } from "../AlbumActions";
 import AlbumField from "../AlbumField";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /** 挂载 WebDAV:填写地址与账号 → 验证连接 → 浏览并点选远端目录 → 挂载并扫描 */
 export default function WebdavMountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose: () => void; onDone: () => void }) {
@@ -30,13 +31,9 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState(false);
 
+  useBodyLock();
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     setShown(true);
-    return () => {
-      document.body.style.overflow = prev;
-    };
   }, []);
 
   useEffect(() => {

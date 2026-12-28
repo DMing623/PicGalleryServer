@@ -157,7 +157,14 @@ function go(href: string, mode: "push" | "replace") {
   const nextSearch = u.search.replace(/^\?/, "");
   const curPath = clientLoc?.pathname ?? window.location.pathname;
   const curSearch = clientLoc?.search ?? window.location.search.replace(/^\?/, "");
-  if (u.pathname === curPath && nextSearch === curSearch) return;
+  if (u.pathname === curPath && nextSearch === curSearch) {
+    // 同页只改 hash(如已在 /settings 时跳 /settings#other):写入历史并通知监听者(pushState 不会触发 hashchange)
+    if (u.hash !== window.location.hash) {
+      window.history[mode === "push" ? "pushState" : "replaceState"](null, "", u.pathname + u.search + u.hash);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+    return;
+  }
   if (mode === "push") scrollMemory.set(curPath, window.scrollY);
   pendingEchoes.push(locKey(u.pathname, nextSearch));
   if (pendingEchoes.length > 20) pendingEchoes.shift();

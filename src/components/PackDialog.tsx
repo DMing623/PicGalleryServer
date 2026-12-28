@@ -8,6 +8,7 @@ import { bytes } from "@/lib/format";
 import { EXPIRY_CHOICES, type JobDto, absUrl, copyText, jobFraction } from "@/lib/jobs";
 import { navigateApp } from "./AppProvider";
 import PasswordDialog from "./PasswordDialog";
+import { useBodyLock } from "@/lib/modal-lock";
 
 export type PackTarget = { mode: "files"; ids: string[] } | { mode: "album"; code: string; name: string; hasChildren: boolean };
 
@@ -29,13 +30,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
   const [copied, setCopied] = useState(false);
   const jobId = useRef<string | null>(null);
 
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
+  useBodyLock();
 
   const running = !!job && (job.status === "queued" || job.status === "running");
   useEffect(() => {

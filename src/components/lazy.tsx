@@ -10,6 +10,7 @@
  *  - preloadIdle():首屏稳定后在浏览器空闲时预取(只下载、不执行渲染),点开时几乎无等待;
  *    省电档 / 省流量 / 慢网络下不预取,真正点击时再加载。
  */
+import { isConstrainedConn, type ConnLike } from "@/lib/perf-boot";
 import dynamic from "next/dynamic";
 import { isLite } from "@/lib/perf-tier";
 
@@ -35,8 +36,8 @@ const LOADERS: Record<string, Loader> = {
 /** 空闲时预取;省电档 / 省流量 / 带宽低于 4G 档(下行 ≤ 0.7 Mbps)直接跳过 */
 export function preloadIdle(...names: Array<keyof typeof LOADERS>): void {
   if (typeof window === "undefined") return;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-  if (isLite() || conn?.saveData || /^(slow-2g|2g|3g)$/.test(conn?.effectiveType ?? "")) return;
+  const conn = (navigator as Navigator & { connection?: ConnLike }).connection;
+  if (isLite() || isConstrainedConn(conn)) return;
   const run = () => {
     for (const n of names) void LOADERS[n]?.().catch(() => undefined);
   };

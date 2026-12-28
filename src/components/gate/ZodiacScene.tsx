@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { isLite } from "@/lib/perf-tier";
 import { SIGNS, type Sign } from "@/lib/zodiac";
 
 /**
@@ -328,9 +329,12 @@ const ZodiacScene = forwardRef<ZodiacSceneHandle, Props>(function ZodiacScene({ 
       if (!slot) return;
       const now = performance.now();
       const { w, h } = sizeRef.current;
-      spawn(makeFx(i, slot, sign, w, h, now));
+      // 省电档:粒子特效只保留一小部分,且不跑 Web Animations 的缩放 / 旋转(它们不受 CSS animation:none 控制)
+      const lite = isLite();
+      const fx = makeFx(i, slot, sign, w, h, now);
+      spawn(lite ? fx.slice(0, 8) : fx);
       const fig = figs.current[i];
-      if (fig) {
+      if (fig && !lite) {
         const a = SIGN_ANIMS[i];
         fig.animate(a.kf, { duration: a.ms, easing: "cubic-bezier(.3,.7,.3,1)" });
       }

@@ -6,7 +6,8 @@
  *  - installScrollWatcher():在 window 上以 capture + passive 监听所有滚动(含弹窗内部容器),
  *    滚动开始时给 <html> 设置 data-scrolling,停止 160ms 后移除。CSS 据此暂停无限动画(见 globals.css)。
  *  - deferWhileScrolling(fn):包装轮询回调;滚动中不执行,滚动结束后补跑一次(去重),轮询不会丢。
- *  - keepStable(prev, next):数据没变就返回旧引用(数组逐项复用),避免轮询返回相同数据时整列表重渲染。
+ *  - keepStable(prev, next, eq?):数据没变就返回旧引用(数组逐项复用),避免轮询返回相同数据时整列表重渲染;
+ *    默认用递归结构比较(不做 JSON 序列化,无临时字符串分配),热点列表可传入显式字段比较函数。
  */
 
 import { isLite } from "./perf-tier";
@@ -54,73 +55,112 @@ export function installScrollWatcher(): void {
   );
 }
 
-/** 滚动中不执行 fn,滚动结束后补跑一次;同一个 fn 在一次滚动期间只会补跑一次 */
-export function deferWhileScrolling<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+/** 滚动中不执行 fn,滚动结束后补跑一次;同一个 fn 在一次滚动期间只会补跑一次(补跑时返回值被忽略) */
+export function deferWhileScrolling<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R | undefined {
   const pending = () => fn(...(lastArgs as A));
   let lastArgs: unknown[] = [];
   return (...args: A) => {
-    if (!scrolling) {
-      fn(...args);
-      return;
-    }
+    if (!scrolling) return fn(...args);
     lastArgs = args;
     afterQueue.add(pending);
+    return undefined;
   };
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+/** 递归结构比较(JSON 语义:忽略值为 undefined 的键),不分配临时字符串 */
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  try {
-    return JSON.stringify(a) === JSON.stringify(b);
-  } catch {
-    return false;
+  const aa = Array.isArray(a);
+  if (aa !== Array.isArray(b)) return false;
+  if (aa) {
+    const x = a as unknown[];
+    const y = b as unknown[];
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i++) if (!deepEqual(x[i], y[i])) return false;
+    return true;
   }
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  let n = 0;
+  for (const k in x) {
+    if (x[k] === undefined) continue;
+    n++;
+    if (!deepEqual(x[k], y[k])) return false;
+  }
+  let m = 0;
+  for (const k in y) if (y[k] !== undefined) m++;
+  return n === m;
 }
 
 /** 内容相同则返回旧引用;数组按下标逐项复用未变化的元素(配合 memo 的卡片 / 行不会重渲染) */
-export function keepStable<T>(prev: T, next: T): T {
+export function keepStable<T>(prev: T, next: T, eq: (a: unknown, b: unknown) => boolean = deepEqual): T {
   if (Array.isArray(prev) && Array.isArray(next)) {
     let allSame = prev.length === next.length;
     const merged = next.map((item, i) => {
-      if (i < prev.length && deepEqual(prev[i], item)) return prev[i];
+      if (i < prev.length && eq(prev[i], item)) return prev[i];
       allSame = false;
       return item;
     });
     return (allSame ? prev : merged) as T;
   }
-  return deepEqual(prev, next) ? prev : next;
+  return eq(prev, next) ? prev : next;
 }
 
 /**
  * 「只在页面可见时才跑」的定时器,替代后台轮询里的 setInterval:
- *  - 页面不可见(切到后台 / 小窗被盖住 / 锁屏)时完全停表,不唤醒 CPU;重新可见时立刻补跑一次再继续;
+ *  - 页面不可见(切到后台 / 小窗被盖住 / 锁屏)时完全停表,不唤醒 CPU;重新可见时立刻补跑一次再继续
+ *    (业务组件不要再自己监听 visibilitychange 重复加载);
  *  - 省电档下周期自动翻倍;
- *  - 用 setTimeout 链而不是 setInterval,上一轮回调没结束(同步抛错除外)不会叠加。
+ *  - 用 setTimeout 链而不是 setInterval;回调返回 Promise 时等它结束(最多 30 秒)后才排下一轮,
+ *    慢接口不会并发重叠、响应也不会乱序。
  * 返回句柄,用 clearVisibleInterval 取消。
  */
 const vTimers = new Map<number, () => void>();
 let vSeq = 0;
-export function visibleInterval(fn: () => void, ms: number): number {
+const V_MAX_WAIT_MS = 30_000;
+export function visibleInterval(fn: () => unknown, ms: number): number {
   const id = ++vSeq;
   let t: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  let busy = false;
   const arm = () => {
     if (stopped || t !== null) return;
     t = setTimeout(run, isLite() ? ms * 2 : ms);
   };
   const run = () => {
     t = null;
-    if (stopped || document.hidden) return; // 暂停,等 visibilitychange 唤醒
+    if (stopped || busy || document.hidden) return; // 暂停,等 visibilitychange 唤醒
+    let r: unknown;
     try {
-      fn();
+      r = fn();
     } catch {
       /* 单次失败不影响后续 */
+    }
+    if (r && typeof (r as Promise<unknown>).then === "function") {
+      busy = true;
+      let done = false;
+      const fin = () => {
+        if (done) return;
+        done = true;
+        busy = false;
+        arm();
+      };
+      const guard = setTimeout(fin, V_MAX_WAIT_MS);
+      (r as Promise<unknown>).then(
+        () => (clearTimeout(guard), fin()),
+        () => (clearTimeout(guard), fin()),
+      );
+      return;
     }
     arm();
   };
   const onVis = () => {
-    if (stopped || document.hidden || t !== null) return;
+    if (stopped || document.hidden || busy) return;
+    if (t !== null) {
+      clearTimeout(t);
+      t = null;
+    }
     run();
   };
   document.addEventListener("visibilitychange", onVis);

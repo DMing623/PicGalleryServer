@@ -7,6 +7,7 @@ import { duration as fmtDuration } from "@/lib/format";
 import { remainText } from "./ShareDialog";
 import ZoomStage from "./ZoomStage";
 import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /**
  * 在线分享页(/v/<token>):只读浏览一个相册(含子相册)或单个文件的高清预览。
@@ -259,14 +260,7 @@ function Lightbox({ token, items, index, setIndex, onClose, single }: { token: s
     return () => window.removeEventListener("keydown", h);
   }, [onClose, prev, next]);
 
-  useEffect(() => {
-    if (single) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [single]);
+  useBodyLock(!single);
 
   if (!cur) return null;
   return (

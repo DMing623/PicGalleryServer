@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { STOP_BUBBLE, useModalLock } from "@/lib/modal-lock";
 
 /**
  * 内置对话框:取代浏览器原生 alert / confirm / prompt 与原生表单验证气泡。
@@ -85,6 +86,8 @@ function Modal({ item, onDone }: { item: Item; onDone: () => void }) {
   const [err, setErr] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  useModalLock(overlay); // 背景滚动锁 + 浮层栈 + 焦点陷阱 / 还原;Viewer 等下层页面据此不响应键盘
 
   const finish = useCallback(
     (v: string | null) => {
@@ -130,7 +133,7 @@ function Modal({ item, onDone }: { item: Item; onDone: () => void }) {
   if (item.kind === "check") {
     const o = item.o;
     return (
-      <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && finish(null)}>
+      <div ref={overlay} {...STOP_BUBBLE} className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && finish(null)}>
         <div role="dialog" aria-modal="true" className="glass-strong fade-in w-full max-w-sm rounded-2xl p-5 shadow-2xl">
           {title && <h3 className="mb-1.5 break-all text-base font-semibold">{title}</h3>}
           {o.message && <div className="mb-3 whitespace-pre-wrap break-all text-sm leading-relaxed">{o.message}</div>}
@@ -151,7 +154,7 @@ function Modal({ item, onDone }: { item: Item; onDone: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && finish(null)}>
+    <div ref={overlay} {...STOP_BUBBLE} className="fixed inset-0 z-[300] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(e) => e.target === e.currentTarget && finish(null)}>
       <div role="dialog" aria-modal="true" className="glass-strong fade-in w-full max-w-sm rounded-2xl p-5 shadow-2xl">
         {title && <h3 className="mb-1.5 break-all text-base font-semibold">{title}</h3>}
         {item.kind === "choose" ? (

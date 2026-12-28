@@ -166,7 +166,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (inflight) return;
       inflight = true;
-      api<Status>("/status")
+      return api<Status>("/status")
         .then((r) => alive && setS(r))
         .catch((e) => alive && setMsg(e.message))
         .finally(() => {
@@ -175,22 +175,14 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
     });
     const loadCorruptVisible = deferWhileScrolling(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void loadCorrupt();
+      return loadCorrupt();
     });
     void load();
     void loadCorrupt();
-    const onVis = () => {
-      if (document.visibilityState !== "hidden") {
-        void load();
-        void loadCorrupt();
-      }
-    };
-    document.addEventListener("visibilitychange", onVis);
     const t = visibleInterval(load, 3000);
     const t2 = visibleInterval(loadCorruptVisible, 10000);
     return () => {
       alive = false;
-      document.removeEventListener("visibilitychange", onVis);
       clearVisibleInterval(t);
       clearVisibleInterval(t2);
     };

@@ -6,7 +6,7 @@ import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { seedFavs } from "@/lib/favstore";
 import { isLite } from "@/lib/perf-tier";
-import { dropFromPages, emptyStore, evictHead, evictTail, layoutAll, liveCap, segmentsOf, visibleRange, type WinStore } from "@/lib/gallery-window";
+import { dropFromPages, emptyStore, evictHead, evictTail, layoutAll, liveCap, reconcileTail, segmentsOf, silentWant, visibleRange, type WinStore } from "@/lib/gallery-window";
 import { clearVisibleInterval, keepStable, visibleInterval } from "@/lib/perf";
 import { useApp, useAppLocation } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
@@ -149,7 +149,16 @@ function sameMediaRow(a: MediaItem, b: MediaItem): boolean {
     a.color === b.color &&
     a.duration === b.duration &&
     a.hasNote === b.hasNote &&
-    a.filename === b.filename
+    a.filename === b.filename &&
+    a.id === b.id &&
+    a.kind === b.kind &&
+    a.size === b.size &&
+    a.sortAt === b.sortAt &&
+    a.album === b.album &&
+    !!a.fav === !!b.fav &&
+    a.createdAt === b.createdAt &&
+    a.thumbUrl === b.thumbUrl &&
+    a.previewUrl === b.previewUrl
   );
 }
 
@@ -680,7 +689,8 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       // 只对账「内存里保留的这一段」:从 live 窗口第一页的游标开始(窗口已淘汰过头部时不会回到列表最前面),
       // 条数不超过 liveCap,所以静默刷新本身也不会让内存随浏览量增长
       const memGB = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-      const want = Math.min(liveCap({ lite: isLite(), memGB }), Math.max(params.limit, itemsRef.current.length));
+      const liveBefore = itemsRef.current.length;
+      const want = silentWant(st.current, liveBefore, params.limit, liveCap({ lite: isLite(), memGB }));
       const startCursor = st.current.livePages[0]?.cursor ?? null;
       const acc: MediaItem[] = [];
       const pages: Array<{ cursor: string | null; n: number }> = [];
@@ -699,11 +709,13 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       if (id !== reqId.current) return;
       seedFavs(acc);
       st.current.livePages = pages.length ? pages : [{ cursor: startCursor, n: 0 }];
-      const merged = keepStable(itemsRef.current, acc);
+      // 有被淘汰的尾部时对账其页账目(条数 / 游标对不上就丢弃占位),避免版面重复计入与分页游标错位
+      const tailKept = reconcileTail(st.current, acc.length, liveBefore, cur);
+      const merged = keepStable(itemsRef.current, acc, (a, b) => sameMediaRow(a as MediaItem, b as MediaItem));
       itemsRef.current = merged;
       setItems(merged);
       syncStore();
-      if (!(st.current.tailPages.length && cur === null)) {
+      if (!tailKept) {
         cursorRef.current = cur;
         setCursor(cur);
       }
@@ -871,11 +883,15 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
     const t = visibleInterval(async () => {
       if (polling || busy.current) return;
       if (!activeRef.current || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
-      if (++n > 40) return clearVisibleInterval(t);
+      // 处理很久的大文件:前 40 次(约 2 分钟)全速,之后放慢到每 4 轮查一次,但只要还有处理中的项就不停止
+      if (++n > 40 && n % 4 !== 0) return;
+      // 直接按「处理中」项的 id 查最新状态(不再盲查前 80 条:排序 / 滚动很深时 pending 项不在第一页也能刷新)
+      const ids = itemsRef.current.filter((i) => i.status === "pending").map((i) => i.id).slice(0, 100);
+      if (!ids.length) return;
       const id = reqId.current;
       polling = true;
       try {
-        const page = await api<Page>(`${listPath}${qs({ ...params, limit: 80 })}`, { signal: controller.signal });
+        const page = await api<Page>(`/media${qs({ ids: ids.join(","), limit: ids.length })}`, { signal: controller.signal });
         if (controller.signal.aborted || id !== reqId.current) return;
         const map = new Map(page.items.map((i) => [i.id, i]));
         setItems((prev) => {

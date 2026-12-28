@@ -34,20 +34,11 @@ export default function SimilarDialog({ session, onPage, onClose }: { session: S
   const [viewing, setViewing] = useState<number | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
-  useModalLock(overlay);
+  const isTop = useModalLock(overlay); // 浮层栈:其下的详情页只在自己位于最上层时才响应键盘
   const onPageRef = useRef(onPage);
   useEffect(() => {
     onPageRef.current = onPage;
   });
-
-  // 打开期间让其下的详情页暂停键盘响应(Viewer 检查此标记),并在内层详情页关闭后恢复滚动锁
-  useEffect(() => {
-    document.documentElement.setAttribute("data-pgs-similar", "1");
-    return () => document.documentElement.removeAttribute("data-pgs-similar");
-  }, []);
-  useEffect(() => {
-    if (viewing === null) document.body.style.overflow = "hidden";
-  }, [viewing]);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -82,14 +73,14 @@ export default function SimilarDialog({ session, onPage, onClose }: { session: S
   // 列表界面按 Esc 关闭;详情页打开时 Esc 只关详情页
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || viewing !== null) return;
+      if (e.key !== "Escape" || viewing !== null || !isTop()) return;
       const t = (e.target as HTMLElement)?.tagName;
       if (t === "INPUT" || t === "TEXTAREA") return;
       onClose();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [viewing, onClose]);
+  }, [viewing, onClose, isTop]);
 
   const items = data?.items ?? [];
   const st = data?.state;

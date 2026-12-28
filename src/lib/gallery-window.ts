@@ -203,6 +203,27 @@ export function dropFromPages(items: Array<{ id: string }>, store: WinStore, gon
   }
 }
 
+/**
+ * 静默刷新要重新拉取多少条。已淘汰过尾部(tailPages 非空)时只重取「当前 live 条数」:
+ * 多取会把本属于尾部占位的条目拉回 live,而 tailAr 仍按它们计版面,造成重复计入与页账目错位。
+ */
+export function silentWant(store: Pick<WinStore, "tailPages">, liveCount: number, limit: number, cap: number): number {
+  return store.tailPages.length ? Math.max(1, Math.min(cap, liveCount)) : Math.min(cap, Math.max(limit, liveCount));
+}
+
+/**
+ * 静默刷新拿到新的 live 段后对账尾部占位:仅当「条数没变且下一页游标仍等于尾部首页游标」时尾部仍然有效;
+ * 否则(期间有批量删除 / 新增)丢弃尾部占位(它们在 live 下方,用户滚到那里时会按新游标重新翻页)。
+ * 返回 true = 尾部保留(调用方不要改动「下一页游标」);false = 尾部已清空,调用方应把游标设为 nextCursor。会原地修改 store。
+ */
+export function reconcileTail(store: WinStore, fetched: number, liveBefore: number, nextCursor: string | null): boolean {
+  if (!store.tailPages.length) return false;
+  if (fetched === liveBefore && nextCursor !== null && nextCursor === store.tailPages[0].cursor) return true;
+  store.tailPages = [];
+  store.tailAr = [];
+  return false;
+}
+
 /** 单列的分段渲染:二分定位 [winTop, winBottom] 内的瓦片,其余合并为等高占位;头 / 尾被淘汰区也是占位 */
 export type Segment<T> = { kind: "tile"; t: Tile<T> } | { kind: "gap"; key: string; h: number };
 
