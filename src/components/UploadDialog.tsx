@@ -9,6 +9,7 @@ import { IMAGE_EXT, VIDEO_EXT } from "@/server/media/types";
 import { useApp } from "./AppProvider";
 import AlbumField from "./AlbumField";
 import { useArchiveUpload } from "./ArchiveUpload";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /** 浏览器没识别出 MIME(f.type 为空)时,按服务端支持的全部扩展名兜底(与 detectKind 同源) */
 const LOCAL_EXT_RE = new RegExp(`\\.(${[...Object.keys(IMAGE_EXT), ...Object.keys(VIDEO_EXT)].join("|")})$`, "i");
@@ -405,13 +406,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     api<{ albums: AlbumLite[] }>("/albums").then((r) => setAlbums(r.albums)).catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
+  useBodyLock();
 
   // 后台任务提交成功的提示 8 秒后自动收起(失败提示保留到手动关闭)
   useEffect(() => {

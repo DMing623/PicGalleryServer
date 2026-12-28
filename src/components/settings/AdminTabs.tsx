@@ -14,6 +14,7 @@ import DirTree from "../DirTree";
 import { useDialog } from "../DialogProvider";
 import WebdavConnections from "./WebdavConnections";
 import WebdavMountDialog from "./WebdavMountDialog";
+import { useBodyLock } from "@/lib/modal-lock";
 
 /* ============ 相册管理 + 目录挂载 ============ */
 
@@ -41,13 +42,9 @@ function MountDialog({ albums, onClose, onDone }: { albums: AlbumDto[]; onClose:
   }
 
   // 弹窗打开期间锁定页面滚动,避免背景跟着滑
+  useBodyLock();
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     setMounted(true);
-    return () => {
-      document.body.style.overflow = prev;
-    };
   }, []);
 
   // Esc 关闭
@@ -201,14 +198,10 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     const h = deferWhileScrolling(() => {
-      if (typeof document === "undefined" || document.visibilityState !== "hidden") void load();
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") return load();
     });
-    document.addEventListener("visibilitychange", h);
-    const t = visibleInterval(h, 5000);
-    return () => {
-      document.removeEventListener("visibilitychange", h);
-      clearVisibleInterval(t);
-    };
+    const t = visibleInterval(h, 5000); // 切回标签页时自动补跑一次,不再重复监听 visibilitychange
+    return () => clearVisibleInterval(t);
   }, [load, active]);
 
   const byCode = useMemo(() => new Map(albums.map((a) => [a.code, a])), [albums]);
@@ -578,7 +571,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active) return;
     const tick = deferWhileScrolling(() => {
-      if (document.visibilityState === "visible") void load();
+      return load();
     });
     const t = visibleInterval(tick, 60_000);
     return () => clearVisibleInterval(t);

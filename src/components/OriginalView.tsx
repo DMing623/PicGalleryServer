@@ -4,6 +4,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
+import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 import ZoomStage, { type StageGeom, type View } from "./ZoomStage";
 
 /**
@@ -96,8 +97,8 @@ export default function OriginalView({
   const preparing = info?.state === "preparing";
   useEffect(() => {
     if (!preparing) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
+    const t = visibleInterval(() => setNow(Date.now()), 1000); // 后台标签页停表
+    return () => clearVisibleInterval(t);
   }, [preparing]);
 
   const again = () => {

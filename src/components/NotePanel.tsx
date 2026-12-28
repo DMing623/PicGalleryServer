@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "@/lib/jobs";
+import { STOP_BUBBLE, useModalLock } from "@/lib/modal-lock";
 
 /**
  * 详情页的「备注」:不再作为基本信息表格里的一行(备注很长时手机上表格会被撑得难以阅读),而是独立成项:
@@ -128,6 +129,8 @@ export function NoteModal({
   onClose: () => void;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  useModalLock(overlay);
   const cbs = useRef({ editing, suspendKeys, onCancelEdit, onSave, onClose });
   useEffect(() => {
     cbs.current = { editing, suspendKeys, onCancelEdit, onSave, onClose };
@@ -166,6 +169,8 @@ export function NoteModal({
   const near = draft.length > NOTE_MAX - 200;
   return createPortal(
     <div
+      ref={overlay}
+      {...STOP_BUBBLE}
       className="fixed inset-0 z-[200] flex items-center justify-center px-3"
       style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 12px)", paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 12px)" }}
       role="dialog"

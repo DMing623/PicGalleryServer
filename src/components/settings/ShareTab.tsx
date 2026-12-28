@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
+import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
 import { EXPIRY_CHOICES, type JobDto, absUrl, copyText, jobActive, jobFraction } from "@/lib/jobs";
 import { useApp } from "../AppProvider";
@@ -176,7 +176,7 @@ export default function ShareTab({ active }: { active: boolean }) {
   const load = useCallback(async () => {
     try {
       const r = await api<{ items: JobDto[] }>("/shares");
-      setItems(r.items);
+      setItems((prev) => keepStable(prev, r.items));
       setError("");
     } catch (e) {
       setError((e as Error).message);
@@ -189,7 +189,7 @@ export default function ShareTab({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     void load();
-    const tick = deferWhileScrolling(() => document.visibilityState === "visible" && void load());
+    const tick = deferWhileScrolling(() => load()); // 返回 Promise:任务运行时 1s 周期也不会并发叠加
     const t = visibleInterval(tick, anyRunning ? 1000 : 6000);
     const onJobs = () => void load();
     window.addEventListener("pgs:jobs", onJobs);

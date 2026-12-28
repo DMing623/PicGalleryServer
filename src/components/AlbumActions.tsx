@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { favToast } from "@/lib/favstore";
 import { useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
+import { useBodyLock } from "@/lib/modal-lock";
 
 export interface AlbumDto {
   code: string;
@@ -59,13 +60,9 @@ function MoveAlbumDialog({
   const [err, setErr] = useState("");
   const [mounted, setMounted] = useState(false);
 
+  useBodyLock();
   useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     setMounted(true);
-    return () => {
-      document.body.style.overflow = prev;
-    };
   }, []);
 
   useEffect(() => {
