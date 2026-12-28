@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { memo, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
@@ -188,6 +188,14 @@ export default function Shell({ children }: { children: ReactNode }) {
   useIsoLayoutEffect(() => {
     window.scrollTo(0, getSavedScrollY(pathname));
   }, [pathname]);
+
+  // 同一路径下搜索 / 类型筛选 / 排序 / 清空筛选只改 query:列表会重置到第一页,滚动位置也要回到顶部,否则停在旧的滚动高度
+  const lastLoc = useRef({ pathname, search });
+  useIsoLayoutEffect(() => {
+    const p = lastLoc.current;
+    lastLoc.current = { pathname, search };
+    if (p.pathname === pathname && p.search !== search) window.scrollTo(0, 0);
+  }, [pathname, search]);
 
   const urlQuery = sp.get("q") ?? "";
   const kind = sp.get("kind") ?? "";

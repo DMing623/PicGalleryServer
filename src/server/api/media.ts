@@ -34,6 +34,7 @@ route("GET", "/media", "public", async (ctx) => {
     kind: ctx.q.get("kind"),
     recursive: boolParam(ctx.q.get("recursive"), false),
     cursor: ctx.q.get("cursor"),
+    ids: ctx.q.get("ids") === null ? null : ctx.q.get("ids")!.split(",").map((x) => x.trim()).filter((x) => /^[a-z0-9]{6,32}$/i.test(x)).slice(0, 200),
     offset: ctx.q.get("offset") === null ? undefined : intParam(ctx.q.get("offset"), 0, 0, 100000),
     withTotal: boolParam(ctx.q.get("total"), false),
     limit: intParam(ctx.q.get("limit"), 60, 1, 200),

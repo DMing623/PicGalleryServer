@@ -82,6 +82,8 @@ export interface ListOptions {
   recursive?: boolean;
   cursor?: string | null;
   limit?: number;
+  /** 只返回这些 id(≤200,仍受相册可见性约束;图库轮询「处理中」文件的最新状态用,不必盲查前 N 条) */
+  ids?: string[] | null;
   order?: "asc" | "desc";
   from?: string | null;
   to?: string | null;
@@ -155,6 +157,11 @@ export async function listMedia(o: ListOptions) {
   if (from) conds.push(sql`${tcol} >= ${from}`);
   if (to) conds.push(sql`${tcol} <= ${to}`);
   pushCommonFilters(conds, o);
+  if (o.ids) {
+    const ids = o.ids.slice(0, 200);
+    if (!ids.length) return { items: [], nextCursor: null };
+    conds.push(inArray(media.id, ids));
+  }
 
   const asc_ = o.order === "asc";
   const bySize = o.sort === "size";

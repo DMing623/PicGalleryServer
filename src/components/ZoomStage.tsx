@@ -231,7 +231,8 @@ export default function ZoomStage({
     }
   }
 
-  function up(e: React.PointerEvent) {
+  /** cancelled=true:浏览器 / 系统接管了手势(pointercancel),只清理状态,不做点按 / 双击 / 横滑翻页判定(此时坐标不可信) */
+  function up(e: React.PointerEvent, cancelled = false) {
     const g = gest.current;
     const had = ptrs.current.delete(e.pointerId);
     if (!had) return;
@@ -245,6 +246,10 @@ export default function ZoomStage({
     const wasPan = g.kind === "pan";
     g.kind = "none";
     setGrabState(false);
+    if (cancelled) {
+      lastTap.current = { t: 0, x: 0, y: 0 };
+      return;
+    }
     if (!wasPan) return;
     const dx = e.clientX - g.sx;
     const dy = e.clientY - g.sy;
@@ -271,8 +276,8 @@ export default function ZoomStage({
       style={{ cursor: zoomable ? (zoomed ? (grabbing ? "grabbing" : "grab") : "zoom-in") : "default" }}
       onPointerDown={down}
       onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
+      onPointerUp={(e) => up(e)}
+      onPointerCancel={(e) => up(e, true)}
       onContextMenu={(e) => e.preventDefault()}
     >
       {fit > 0 && (

@@ -98,12 +98,23 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   // 地址栏 #分类 或 #分类/小节:刷新 / 分享链接后停留在同一分区(兼容旧版单级标签);页面重新显示时也同步一次
   useEffect(() => {
     if (!pageActive) return;
-    let h = decodeURIComponent(location.hash.replace(/^#/, ""));
-    h = LEGACY[h] ?? h;
-    if (!h) return;
-    const [g, s] = h.split("/");
-    setTab(g);
-    if (s) setSubSel((prev) => ({ ...prev, [g]: s }));
+    const apply = () => {
+      let h = "";
+      try {
+        h = decodeURIComponent(location.hash.replace(/^#/, ""));
+      } catch {
+        /* 非法编码的 hash 忽略 */
+      }
+      h = LEGACY[h] ?? h;
+      if (!h) return;
+      const [g, s] = h.split("/");
+      setTab(g);
+      if (s) setSubSel((prev) => ({ ...prev, [g]: s }));
+    };
+    apply();
+    // 同页 hash 导航(navigateApp("/settings#other"))与浏览器前进 / 后退都要切换分区
+    window.addEventListener("hashchange", apply);
+    return () => window.removeEventListener("hashchange", apply);
   }, [pageActive]);
 
   useEffect(() => {
