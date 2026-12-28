@@ -7,7 +7,7 @@
  * 用法:
  *   node scripts/test-matrix.mjs                         # 两种数据库全跑
  *   node scripts/test-matrix.mjs --drivers sqlite        # 只跑 SQLite
- *   node scripts/test-matrix.mjs --only e2e,cli          # 只跑指定套件(e2e|cli|hd|imagegen|webdav|media|restart)
+ *   node scripts/test-matrix.mjs --only e2e,cli          # 只跑指定套件(e2e|cli|hd|imagegen|similar|webdav|media|restart)
  *   node scripts/test-matrix.mjs --static                # 先做 typecheck + lint + build
  *   node scripts/test-matrix.mjs --keep                  # 结束后保留 /tmp/pgs-run-* 以便排查
  *
@@ -27,7 +27,7 @@ import { Client, ROOT, resetPgDb, startServer } from "./lib/harness.mjs";
 const { values: a } = parseArgs({
   options: {
     drivers: { type: "string", default: "postgres,sqlite" },
-    only: { type: "string", default: "e2e,cli,hd,imagegen,webdav,media,restart" },
+    only: { type: "string", default: "e2e,cli,hd,imagegen,similar,webdav,media,restart" },
     static: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     "e2e-only": { type: "string", default: "" },
@@ -122,6 +122,10 @@ for (const driver of a.drivers.split(",")) {
     if (suites.has("imagegen")) {
       const code = await run(process.execPath, ["scripts/test-imagegen.mjs"], { ...common, DATA_DIR: dataDir });
       results.push({ name: `${label}:imagegen`, ok: code === 0 });
+    }
+    if (suites.has("similar")) {
+      const code = await run(process.execPath, ["scripts/test-similar.mjs"], { ...common, DATA_DIR: dataDir });
+      results.push({ name: `${label}:similar`, ok: code === 0 });
     }
     if (suites.has("webdav")) {
       const code = await run(process.execPath, ["scripts/test-webdav.mjs"], { ...common });

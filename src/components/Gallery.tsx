@@ -47,6 +47,8 @@ const OVERSCAN_VIEWPORTS = 1.5;
 /** 省电档:预渲染范围缩小到 ±0.8 屏,低内存手机上同时存活的 <img> 与解码位图更少 */
 const OVERSCAN_LITE = 0.8;
 const WINDOW_STEP = 240;
+/** 淘汰页时与视口 / 查看器当前图至少保持的条目数(≥ 4 行×8 列),避免刚淘汰就又要加载回来 */
+const EVICT_MARGIN = 40;
 
 /**
  * 固定列数:
@@ -339,13 +341,13 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       const cap = liveCap({ lite: isLite(), memGB });
       const r = protectRange();
       if (side === "head") {
-        const cut = evictHead(list, st.current, cap, r.min - 8);
+        const cut = evictHead(list, st.current, cap, r.min - EVICT_MARGIN);
         if (!cut) return list;
         setOpen((o) => (o === null ? o : Math.max(0, o - cut)));
         openRef.current = openRef.current === null ? null : Math.max(0, openRef.current - cut);
         return list.slice(cut);
       }
-      const t = evictTail(list, st.current, cap, r.max + 8);
+      const t = evictTail(list, st.current, cap, r.max + EVICT_MARGIN);
       if (t.keep >= list.length) return list;
       cursorRef.current = t.nextCursor;
       setCursor(t.nextCursor);

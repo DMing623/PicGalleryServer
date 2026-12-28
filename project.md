@@ -101,6 +101,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsGuard` | `server/hd/guard.ts` | HD 限流窗口、批量访问检测、封禁表、最近 300 条安全事件 | 重启即清零(封禁解除);`logs/security.log` 落盘保留 |
 | `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
+| `__pgsSimilar` | `server/similar/index.ts` | 内存指纹索引 `idx`(≤预算:内存上限的 3%,8~96MB,每图 24 字节)、排名缓存 `rank`(≤40 条,90 秒)、图片/已建指纹计数缓存、后台索引器定时器与自适应批量 `ix`、代数 `gen` | 重启后清空;指纹本身在表 `pgs_media_phash`,首次「找相似」时按需重建内存索引;多实例各自建索引、各自跑索引器(重复计算同一批图片,结果一致) |
 | `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack / fetch 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
@@ -134,6 +135,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
 │    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
+│    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
+│    test-similar.mjs(找相似端到端:上传合成图与变体 → 索引 → 排名 / 分页 / 可见性 / 错误码)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/bench-ui.mjs  bench/lib.mjs  bench/README.md
@@ -160,7 +163,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(13 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(14 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
@@ -173,6 +176,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ perf-tier.ts                省电档的客户端 API:`isLite()`、`getPerfPref/setPerfPref`(localStorage `pgs-perf`=auto/lite/full)、`usePerfTier()`、`startFrameProbe()`(启动 6 秒实测长任务阻塞与帧间隔,明显卡顿则缓存 7 天自动省电)
    │   ├─ perf.ts                     滚动流畅度工具:`visibleInterval/clearVisibleInterval`(页面不可见时停表、省电档周期×2的后台轮询定时器)、installScrollWatcher(滚动中给 <html> 置 data-scrolling)、deferWhileScrolling(轮询回调滚动中不执行、结束后补跑)、keepStable(数据未变保持引用)
    │   ├─ favstore.ts                 收藏状态的前端共享仓库(模块级 Map + `useSyncExternalStore`):瓦片/查看器的「♥」读同一份状态,乐观更新失败回滚;`toggleFav / unfav / seedFavs`;事件 `pgs:favchanged / pgs:favpick / pgs:favtoast`
+   │   ├─ gallery-window.ts           图库长列表「数据窗口」纯逻辑(前后端无关,有单测):live 条目上限 `liveCap`(按设备档位 400~1280)、被淘汰页只留 `PageMeta{cursor,n}` + 每项一个宽高比、`layoutAll`(头 / live / 尾统一排版,版面与全量在内存时逐像素一致)、`evictHead/evictTail`(按整页淘汰,避开视口与查看器)、`segmentsOf`、`dropFromPages`
+   │   ├─ phash.ts                    感知哈希纯函数:32×32 灰度 DCT、zigzag 去直流、**每 64 位一个频带块各自中位数二值化**(前缀可比较:64/128/256 位互相按公共前缀比距离)、`hamming`、`maxRatio(bits)`、`pickBlocks(图片数, 内存上限)`
    │   ├─ tzday.ts                    按 IANA 时区做「日历日」换算的纯函数(前后端共用):`dayRangeIso`(YYYY-MM-DD 闭区间→UTC ISO 区间)、`zonedDayStartMs`、`ymdOfInstant`;时间线以站点时区的整天为最小单位
    │   ├─ gate-games.ts               入口小游戏纯逻辑(前后端共用,无 IO):2048 / 贪吃蛇 / 钓鱼的确定性规则、四档难度表 `gameParams`、种子随机数 `rngOf`、**服务端重放核验 `verifyGame(game, level, seed, log)`**(规则改动会让进行中的挑战失效)
    │   ├─ zodiac.ts                   黄道十二宫定义 `SIGNS`(名称/符号/主色/示意星点与连线)、暗号序列校验 `validSequence`(3~8 个 0~11);入口场景与设置页「入口」编辑器共用
@@ -210,6 +215,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ api/imagegen.ts             /imagegen/*(§8.16)
    │   ├─ prompts/                    Prompt 记录服务端(§6.18):store.ts(按账户读写 .md)、transfer.ts(ZIP 导出 / 导入)
    │   ├─ api/prompts.ts              /prompts*(§8.17)
+   │   ├─ similar/index.ts            「找相似」服务(§6.19):指纹计算与存储、内存索引(粗筛 64 位前缀 → 完整哈希精排)、流式扫描降级、自适应后台索引器
+   │   ├─ api/similar.ts              /media/:id/similar(§8.18)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
@@ -299,6 +306,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    └─ components/                     前端组件(全部 "use client",除特别说明)
        ├─ AppProvider.tsx             上下文:me(user/perms/site/features)、can(perm)、reload() + 零延迟客户端路由与滚动记忆(navigateApp/replaceAppUrl/useAppLocation)
        ├─ lazy.tsx                    按需加载(code splitting,借鉴 Astro 岛屿思路):`LazyViewer / LazyAlbumPickerDialog / LazyPackDialog / LazyUploadDialog / LazySettingsView / LazyImageStudio / LazyPromptLibrary`(`next/dynamic`,`ssr:false`)与 `preloadIdle()`(空闲预取,省电档 / 省流量 / 带宽低于 4G 档 跳过)
+       ├─ SimilarHost.tsx             「相似图片」弹窗宿主(挂在 Shell):状态来自 sessionStorage(`similar/state.ts`),刷新不丢,仅手动点 ✕ 关闭;生图页不显示;按需加载弹窗
+       ├─ similar/                    state.ts(会话状态 `pgs-similar`、`openSimilar`、事件 `pgs:similar`)、SimilarDialog.tsx(分页缩略图网格 + 相似度角标;内层 `Viewer`(`inSimilar`)关闭只回到弹窗;打开期间设置 `<html data-pgs-similar>`,下方详情页暂停键盘)
        ├─ PerfSwitch.tsx              显示效果(自动 / 省电 / 完整)开关:底栏 ⚡/✦ 小按钮 `PerfDockButton` 与 设置 → 外观 的 `PerfSettingsCard`;仅写本机 localStorage
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
        ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
@@ -507,6 +516,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_shares**(在线分享,区别于 `pgs_jobs` 的打包下载分享):`id`(PK) `token`(唯一,24 字节随机 base64url) `kind`(`album|media`) `album_id` / `media_id`(二选一) `title`(创建时名称快照) `created_by` `created_by_name` `created_at` `expires_at`(必填) `views` `last_view_at`;索引 `token`(唯一)、`(kind, album_id, media_id)`、`expires_at`。过期后记录保留 3 天(管理列表显示「已过期」),随后由每分钟清扫 `purgeExpiredShares` 删除。
 
+**pgs_media_phash**(「找相似」感知哈希,每张图片一行):`media_id`(PK) `bits`(64/128/256;**0 = 无法计算**,不再重试) `hash`(`bits/4` 位十六进制,每 16 字符一个 64 位频带块) `computed_at`。由 `server/similar` 后台索引器写入;媒体被重新处理(`processMedia` 成功)时删除旧行让其重算;孤儿行每小时在索引器空闲时清理。
+
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
 ## 6. 服务端模块黑盒契约
@@ -697,6 +708,16 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - **导出**:复用 `archive/zipwrite.ts#writeZip`;每棵分支树一个文件夹(内含 `.md`),根目录 `prompts.xml` 用嵌套 `<prompt>` 表达关系。
 - **导入**:`.zip`(XML 优先,包内 XML 未引用的 `.md` 也导入)或单个 `.md`;`overwrite` 整库替换(先写后删),`merge` 不删除也不改写已有正文,同 ID 内容冲突另存为分支,重复导入结果不变。上限:文件 20MB、单条目 512KB、解压总量 64MB、每账户 2000 条、正文 32000 字、标签 20 个 × 30 字。
 - **生图页联动**:提示词框下「从记录导入 / 保存到记录」(覆盖原条目、作为分支、新建独立);草稿字段 `promptId` 记住来源,清空文本框即解除。记录页「去生图」经 `components/prompts/handoff.ts`(sessionStorage)交接,只填提示词,其它生图参数不动。
+
+### 6.19 `similar/*`(找相似:感知哈希)
+
+- **算法(`lib/phash.ts`)**:thumb 小图 → 32×32 灰度 → 二维 DCT → 按 zigzag(低频→高频)去直流取系数,**每 64 个系数为一块,各块用本块中位数二值化**。因每块阈值只依赖自己,哈希的前 k 块就是完整的 64k 位 pHash:64 / 128 / 256 位的哈希可按公共前缀互相比较,所以位数随库规模 / 内存变化**无需迁移或重算旧数据**。参考 pHash.org / ImageHash(DCT + 中位数)与 Meta PDQ 的思路,做了「分块前缀」「粗筛 + 精排」「按环境分档降级」三点改造。
+- **位数选择** `pickBlocks(图片数, 内存上限)`:≤15 万张 256 位;≤100 万张 128 位;更大 64 位;内存上限 <384MB 强制 64 位、<768MB 最多 128 位。判定阈值 `maxRatio(bits)`:64 位 0.22、128 位 0.24、256 位 0.26(距离 / 位数;无关图片约 0.5)。
+- **索引器(后台,`startSimilarIndexer`,启动 30 秒后开始;媒体处理完成会唤醒)**:只读 thumb(WebDAV 外置派生图用 `fetchRemoteDerived`),不碰原文件。游标 `afterId` 轮询「status=ready 且无指纹」的图片;**AIMD 自适应批量**(4~48,定时器被拖慢 >250ms 即减半);转码队列忙 / 压力 elevated 时每批 ≤4 且间隔 5~10 秒;压力 high / critical 暂停 30 秒并释放内存索引;出错指数退避(≤2 分钟);无法解码的写 `bits=0` 不再重试,缩略图暂缺的下一轮再试;扫完一轮睡 5 分钟并清孤儿行。
+- **查询 `rankSimilar(id)`** 三档:① **memory**(首选):内存索引每图 24 字节(8 字节 64 位前缀 + 16 字节定长 id),预算 = 内存上限 3%(夹在 8~96MB,典型 1GB 容器≈百万级),先按 64 位前缀汉明距离 ≤22 粗筛(每距离桶 ≤400),再取候选的完整哈希精排;② **stream**(降级):图片多到放不进预算 / 压力 high 时不建索引,从库里按主键分页(每页 4000)流式比较,常数内存,时间预算 2.5s(high 时 1.2s),超时 `partial=true`;③ **busy**:压力 critical 直接返回提示,不做任何计算。排名结果缓存 90 秒(仅缓存全局排名,**可见性过滤每次请求都重做**)。结果最多 200 张。
+- **可见性**:`GET /media/:id/similar` 先 `getVisible` 校验基准图,再用 `media/service.ts#visibleMediaByIds` 对整份排名做相册可见性过滤后分页,游客 / 低权限账户看不到私有相册的相似图。按用户 / IP 每分钟 60 次限流。
+- **前端**:详情页(`Viewer.tsx`)「图片详情」标题右侧两个按钮:**图生图↗**(需 `imagegen` 权限;`prompts/handoff.ts#sendRefToStudio` 写 sessionStorage 后跳 `/studio`,`ImageStudio` 把 `m:<id>` 设为唯一参考图——服务端用其**无水印高清预览**,不发送原图)与 **找相似↗**(`similar/state.ts#openSimilar`)。弹窗见 §13。
+
 
 ## 7. 关键流程
 
@@ -1142,6 +1163,13 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | PATCH `/prompts/:id` | 修改 `{title?, content?, tags?, expectedUpdatedAt?}`;版本不符返回 409 |
 | DELETE `/prompts/:id` | 删除;`branches=all` 连同分支,缺省分支上移一层 |
 
+### 8.18 找相似(定义在 `server/api/similar.ts`,公开接口,可见性同文件详情,流程见 §6.19)
+
+| 接口 | 说明 |
+|---|---|
+| GET `/media/:id/similar` | 按感知哈希查找相似图片;参数 `page`(默认 1,越界回落到最后一页)、`size`(6~60,默认 24)。返回 `{items[含 similarity(0~100)/distance], total, page, pages, size, state{tier: memory\|stream\|busy, partial, indexed, total, bits, pressure, note?}}`;仅图片(视频 400)、基准图不可见 404、频繁 429 |
+
+
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
 视频:`mp4 m4v mov webm mkv avi wmv flv 3gp mpg mpeg ts`(封面/元数据依赖 ffmpeg/ffprobe,浏览器能否播放取决于编码)。
@@ -1217,6 +1245,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 常量 | 值 | 位置 | 影响 |
 |---|---|---|---|
 | `sequentialRead` | true(派生图) | `media/derive.ts` | 流式读取降低常规格式峰值 |
+| 找相似(`server/similar`) | 内存索引预算 = 内存上限 3%(8~96MB),每图 24B;粗筛阈值 64 位前缀距离 ≤22,候选 ≤400,结果 ≤200;流式扫描每页 4000、预算 2.5s(压力 high 1.2s);排名缓存 90s、≤40 条;接口 60 次/分钟;索引器批量 4~48(AIMD)、启动延迟 30s、空闲 5 分钟轮询 | `server/similar/index.ts`、`lib/phash.ts` | 无环境变量:全部按内存上限 / 图片数 / 压力状态自动分档 |
+| 图库长列表数据窗口 | live 条目上限:省电档或 ≤2GB 内存 400、≤4GB 640、默认 880、≥8GB 1280(按 80 一页淘汰);淘汰时与视口 / 查看器当前图保持 ≥40 条;收藏状态表 `favstore` ≤4000 条(旧的先丢) | `lib/gallery-window.ts#liveCap`、`Gallery.tsx#EVICT_MARGIN`、`lib/favstore.ts#FAV_MAP_CAP` | — |
 | `sharp.cache` | false | `media/derive.ts` 模块加载时 | 关闭 libvips 操作缓存(线程数由 `SHARP_CONCURRENCY` 控制) |
 | preview / thumb WebP 质量 | 84 / 84;thumb 高度上限 = 2×`THUMB_WIDTH` | `media/derive.ts#makeDerived` | — |
 | HEIC→JPEG 质量 | 0.92 | `media/derive.ts#heicToJpeg` | 中间 JPEG 体积 |
@@ -1318,6 +1348,8 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改视频截图(时间点/文件名规则/抽帧参数/取消/保存相册) | 服务端 `server/media/frame.ts`(`runFfmpeg` 参数、`frameFilename`、`FRAME_TTL_MS`)+ `api/media.ts#/media/:id/frame`、`/media/frame/:token[/save]`;前端 `components/VideoFrameCapture.tsx`(按钮、蒙版、取消)、挂载点 `components/Viewer.tsx` 顶栏、相册选择 `components/AlbumPickerDialog.tsx` |
 | 改在线分享页(`/v/<token>`)的相册瀑布流 | `components/ShareView.tsx#ShareMasonry/shareCols`(JS 分列:最矮列优先、按真实宽高比;手机恒 2 列,其余按内容区宽度 3/4/5 列);样式复用 `app/globals.css` 的 `.masonry/.masonry-col/.mtile`,**不要改回 CSS `column-width`**(手机浏览器上会退化成一行一个) |
 | 改图库布局 | `components/Gallery.tsx#columns`(分列算法,最矮列优先)、`app/globals.css` 的 `.masonry/.mtile`;列数由 `cols` 状态按视口宽度决定 |
+| 改图库长列表内存 / 淘汰策略(连续浏览数千张) | 纯逻辑 `lib/gallery-window.ts`(`liveCap`、`evictHead/evictTail`、`layoutAll`、`dropFromPages`,同步 `scripts/unit/gallery-window.test.mjs`);接线在 `components/Gallery.tsx`(`st` 数据窗口 ref + `store` 状态、`fetchPage` 追加后淘汰头部、`loadHead` 回滚加载头部、`removeIds`、`silentRefresh` 只对账 live 段、滚动驱动加载的 effect);收藏状态表上限 `lib/favstore.ts#FAV_MAP_CAP` |
+| 改找相似(算法 / 阈值 / 降级 / 弹窗 / 按钮) | 算法与阈值 `lib/phash.ts`(同步 `scripts/unit/phash.test.mjs`);索引、查询、降级与索引器 `server/similar/index.ts`;接口 `server/api/similar.ts`(列表 DTO 在 `media/service.ts#visibleMediaByIds`);表 `pgs_media_phash`(`schema.ts` + `bootstrap.ts` 双 DDL);前端按钮 `components/Viewer.tsx`(「图片详情」标题右侧)、弹窗 `components/similar/*` + `SimilarHost.tsx`(挂在 `Shell.tsx`);图生图交接 `components/prompts/handoff.ts#sendRefToStudio` + `ImageStudio.tsx` 的交接 effect;测试 `scripts/test-similar.mjs` |
 | 改图库首页的展示方式(上传时间 / 相册 / 收藏夹、右下角视图球、顶部状态条、记忆上次选择) | `components/GalleryHome.tsx`(`HomeView`、`pickMode`、`STORE_KEY`;传给 `Gallery` 的 `source`)、`components/ViewBall.tsx`(三个功能球)、`components/Gallery.tsx#GallerySource`(`source` 决定请求路径与参数:upload→`GET /media?by=upload&from&to`,album→`GET /media?album&recursive`,fav→`GET /favorites/media`)、挂载点 `Shell.tsx`(`<GalleryHome>`、首页也有「回到顶部」);样式复用 `app/globals.css` 的 `.selball*`、`.subbar` |
 | 改时间线(日历/区间/按天统计/时区换算) | 前端 `components/TimelinePicker.tsx`(日历、快捷项)、`lib/tzday.ts`(日→UTC 区间换算,夏令时按当天真实偏移);服务端 `media/service.ts#mediaDays`(每天计数)与 `listMedia` 的 `by=upload`、路由 `api/media.ts#/media-days`;「一天」以站点时区(设置→系统状态→时区)为准 |
 | 改收藏夹(收藏按钮 / 归类面板 / 分类管理 / 用户隔离) | 数据 `db/schema.ts` 的 `favFolders/favorites` + `bootstrap.ts` 双 DDL;服务端 `server/favorites.ts`(分类与收藏读写)、`media/service.ts#listFavoriteMedia`(列表)、路由 `api/favorites.ts`;前端 `lib/favstore.ts`(共享状态 + 乐观更新)、`components/Favorites.tsx`(`FavHeart / FavPickerHost / FolderManager`)、瓦片按钮在 `Gallery.tsx#MasonryTile`、查看器按钮在 `Viewer.tsx` 顶栏;样式 `.favbtn / .favcircle`;所有查询必须带 `user_id` 条件 |
@@ -1389,6 +1421,9 @@ node cli/pgs.mjs reprocess | regenerate-derived
 - **静默保存与静默刷新**:备注保存 = 乐观更新本地详情与缓存、立刻切回浏览态,PATCH 在后台提交,返回后只对账本详情;**不再派发 `pgs:changed`**(那会让图库清空重载、查看器被关再闪回),列表里的「有备注」点由 `onNoteChanged` 就地更新。Gallery 收到 `pgs:changed`(上传完成、截图入库、相册操作等)时走 `silentRefresh`:后台重新拉取已加载的那一段,一次性对账替换(`keepStable` 保留未变项引用),不清空、不 loading、不动滚动位置;查看器打开期间先记账,关闭后再刷新。
 - 登录态与权限来自 `AppProvider`(`/auth/me`)。页面是否展示管理控件只做体验层判断,**真正的授权永远在服务端 `route()` 的 access 参数**。
 - 图库(`Gallery.tsx`):**固定列数等宽瀑布流 + 二分视口窗口化**(每张图放入当前最矮的列,高度由 `aspect-ratio` 精确计算,宽高比钳制在 0.35~3;按列内单调递增高度通过二分查找只渲染视口 ±1.5 屏内的 Memo 瓦片,上下不可见区域合并为等高透明占位块,使万级图库滚动时 DOM 节点数与图片解码内存近似常数);游标分页每页 80 条,`IntersectionObserver`(`rootMargin` 1200px)触底加载;存在 `pending` 项时每 3 秒请求一次前 80 项并仅在字段变化时刷新状态,最多发起 40 次(无跳过时约 2 分钟)。分页或轮询未完成时跳过该轮,视图切换或卸载时取消旧列表请求,静默刷新替换在途分页;旧响应不写入收藏状态,全选任务不跨查询继续。
+- **图库长列表数据窗口(v1.6.26)**:DOM 窗口化只控制了节点数,`items` 数组曾随滚动无限增长。现在 `Gallery` 内存里只保留最多 `liveCap()` 条完整条目(按页淘汰,默认 880、省电 / ≤2GB 内存 400、≥8GB 1280);被淘汰的页只留 `{cursor,n}` + 每项 1 个宽高比数字,`layoutAll` 把「头部压缩段 + live + 尾部压缩段」一起排版,所以列高、滚动条、滚动位置与全量在内存时完全一致,被淘汰区在列里是等高占位块。向下加载后淘汰最远的头部,向上滚回占位区时(`win.top < liveTop`)用记录的游标重新拉该页并淘汰最远的尾部;查看器打开时 `open` 下标随淘汰同步平移,且当前图 ±40 条内不淘汰;删除 / 移动走 `removeIds` 同步页账目;静默刷新只对账 live 段(从 live 第一页的游标起)。收藏状态表 `favstore` 上限 4000 条。
+- **详情页「图生图↗」「找相似↗」与相似图弹窗(v1.6.26)**:`Viewer` 的「图片详情」标题右侧两个小按钮(仅图片;图生图需 `imagegen` 权限)。「找相似」打开 `SimilarDialog`(Portal,z-120,宿主 `SimilarHost` 挂在 `Shell`):分页缩略图网格(24/页,相似度角标),点缩略图在弹窗内再叠一层 `Viewer`(`inSimilar`,z-130),**它的 ✕ 只回到弹窗**,不回相册 / 图库;从图库正常进入的详情页不受影响(弹窗打开期间下方详情页暂停键盘响应,弹窗关闭后恢复)。弹窗状态(基准图、页码)存 `sessionStorage["pgs-similar"]`,**刷新页面不丢,只有点右上角 ✕(或列表界面按 Esc)才清除**;点蒙版不关闭。生图页不显示弹窗。
+- **提示词框「一键清空」(v1.6.26)**:生图页提示词文本框下按钮行第一个按钮「🗑 一键清空」(文本为空时置灰),同时解除 `promptId` 来源关联与「已保存」提示。
 - **入口页 / 分享页 / 登录页的外壳规则**:入口页(`GatePage`)、`/login`、`/v/*` 都不渲染 `Shell`;`Splash` / `Disclaimer` 只在「已通过入口」时挂载(根布局把 `blocked` 传给它们),且不出现在登录页与分享页(分享页的免责声明立即弹出)。入口页的星座背景**不得**出现任何提示(光标、文案、高亮);所有星座点击一视同仁地播放各自动画。`api()` 收到 `403 gate_required`(通行证过期 / 被撤销)会刷新一次页面以回到入口页。
 - 启动页每个标签页会话只显示一次(`sessionStorage["pgs-splash"]`),支持点击「跳过」或按 `Esc`/`Space` 立即关闭;内置模式针对可替换 `title`/`subtitle` 自动计算视觉宽度权重并做逐字 3D 快门翻转揭示、12 层纵深挤出与镜面反射;`url` 模式按扩展名选择 `<img>`/`<video>`/`<iframe sandbox="allow-scripts">`。
 
