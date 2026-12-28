@@ -11,7 +11,7 @@
  *      data-hidden="1"            页面不可见(后台标签 / 被切走)时存在,CSS 暂停一切动画
  *    并暴露 window.__pgsPerf = { pref, apply, setPref, markProbe }。
  *  - 用户偏好存 localStorage["pgs-perf"]:auto(默认,自动判断)/ lite(强制省电)/ full(强制完整)。
- *  - 自动判断依据:数据流量节省、2G/3G 网络、deviceMemory ≤ 4GB、CPU 核数 ≤ 4、系统「减少动态效果」、
+ *  - 自动判断依据:数据流量节省、网络带宽低于 4G 档(effectiveType 为 3g 及以下:下行 ≤ 0.7 Mbps 或 RTT ≥ 270 ms)、deviceMemory ≤ 4GB、CPU 核数 ≤ 4、系统「减少动态效果」、
  *    窗口很小(悬浮小窗)、以及启动后实测卡顿(startFrameProbe,结果缓存 7 天)。
  *  - 档位纯客户端决定,不影响服务端、不影响任何接口与数据。
  */

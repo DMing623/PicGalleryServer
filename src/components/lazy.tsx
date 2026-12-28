@@ -31,7 +31,7 @@ const LOADERS: Record<string, Loader> = {
   settings: () => import("./settings/SettingsView"),
 };
 
-/** 空闲时预取;省电档 / 省流量 / 2G·3G 直接跳过 */
+/** 空闲时预取;省电档 / 省流量 / 带宽低于 4G 档(下行 ≤ 0.7 Mbps)直接跳过 */
 export function preloadIdle(...names: Array<keyof typeof LOADERS>): void {
   if (typeof window === "undefined") return;
   const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
