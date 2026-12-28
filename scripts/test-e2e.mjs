@@ -1208,6 +1208,15 @@ async function sSearch() {
   eq(all.length, full.length, "游标分页取全与一次取全数量一致");
   eq(new Set(all.map((i) => i.id)).size, all.length, "分页无重复项");
   eq(all.map((i) => i.id), full.map((i) => i.id), "分页顺序 = 一次取全顺序");
+  // ids 过滤:只返回指定 id(图库轮询「处理中」文件用);非法 id 被忽略;游客仍受相册可见性约束
+  if (full.length >= 2) {
+    const pick = [full[0].id, full[full.length - 1].id];
+    const byIds = (await q(`ids=${pick.join(",")},bad!id&limit=200`)).items;
+    eq(byIds.map((i) => i.id).sort(), [...pick].sort(), "GET /media?ids= 只返回指定 id");
+    eq((await q("ids=%21%21%21&limit=10")).items.length, 0, "GET /media?ids= 全是非法 id → 空列表");
+    const gids = (await guest.get(`/media?ids=${pick.join(",")}`)).data.items;
+    ok(gids.every((i) => pick.includes(i.id)), "游客按 ids 查询不越权(只会得到可见文件)");
+  }
   const asc = (await q(`album=${st.A.code}&limit=200&order=asc`)).items;
   eq(asc.map((i) => i.id), [...full].reverse().map((i) => i.id), "order=asc 与 desc 严格相反");
   d = await q(`album=${st.A.code}&from=2021-07-19T00:00:00Z&to=2021-07-21T00:00:00Z`);
