@@ -142,6 +142,12 @@ CREATE TABLE IF NOT EXISTS "pgs_shares" (
   "views" integer DEFAULT 0 NOT NULL,
   "last_view_at" timestamp with time zone
 );
+CREATE TABLE IF NOT EXISTS "pgs_media_phash" (
+  "media_id" text PRIMARY KEY NOT NULL,
+  "bits" integer DEFAULT 0 NOT NULL,
+  "hash" text DEFAULT '' NOT NULL,
+  "computed_at" timestamp with time zone DEFAULT now() NOT NULL
+);
 CREATE TABLE IF NOT EXISTS "pgs_fav_folders" (
   "id" text PRIMARY KEY NOT NULL,
   "user_id" text NOT NULL,
@@ -369,6 +375,12 @@ CREATE TABLE IF NOT EXISTS "pgs_shares" (
   "expires_at" text NOT NULL,
   "views" integer DEFAULT 0 NOT NULL,
   "last_view_at" text
+);
+CREATE TABLE IF NOT EXISTS "pgs_media_phash" (
+  "media_id" text PRIMARY KEY NOT NULL,
+  "bits" integer DEFAULT 0 NOT NULL,
+  "hash" text DEFAULT '' NOT NULL,
+  "computed_at" text NOT NULL
 );
 CREATE TABLE IF NOT EXISTS "pgs_fav_folders" (
   "id" text PRIMARY KEY NOT NULL,

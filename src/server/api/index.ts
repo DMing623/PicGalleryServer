@@ -14,5 +14,6 @@ import "./gate";
 import "./shares";
 import "./imagegen";
 import "./prompts";
+import "./similar";
 
 export { dispatch } from "../router";

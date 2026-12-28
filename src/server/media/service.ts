@@ -292,6 +292,23 @@ export async function mediaDays(user: AuthUser | null, month: string, tz: string
   return { month, days, min: iso(mm?.lo), max: iso(mm?.hi) };
 }
 
+/** 按 id 批量取图片列表项(可见性过滤 + 保持传入顺序):「找相似」结果用 */
+export async function visibleMediaByIds(user: AuthUser | null, ids: string[]) {
+  if (!ids.length) return [];
+  const { t, allowed } = await visibleIds(user);
+  if (allowed && !allowed.size) return [];
+  const out = new Map<string, ReturnType<typeof mediaDto>>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const conds: SQL[] = [inArray(media.id, ids.slice(i, i + 200))];
+    if (allowed) conds.push(inArray(media.albumId, [...allowed]));
+    pushCommonFilters(conds, { user, kind: "image" });
+    const rows = await db.select(listCols).from(media).where(and(...conds));
+    const favSet = user ? await favIdsOf(user.id, rows.map((r) => r.id)) : null;
+    for (const r of rows) out.set(r.id, mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false));
+  }
+  return ids.flatMap((id) => (out.has(id) ? [out.get(id)!] : []));
+}
+
 /** 取媒体行并校验可见性 */
 export async function getVisible(id: string, user: AuthUser | null): Promise<Row> {
   const [row] = await db.select().from(media).where(eq(media.id, id)).limit(1);

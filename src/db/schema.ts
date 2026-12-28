@@ -321,3 +321,14 @@ export const shares = pgTable(
   },
   (t) => [uniqueIndex("pgs_shares_token_uq").on(t.token), index("pgs_shares_target_idx").on(t.kind, t.albumId, t.mediaId), index("pgs_shares_expires_idx").on(t.expiresAt)],
 );
+
+/**
+ * 图片感知哈希(「找相似」):每张图片一行。hash = blocks×16 位十六进制(64/128/256 位,每 64 位一个频带块,可按前缀互相比较);
+ * bits = 0 表示无法计算(损坏 / 缺少派生图),不再重试。由 server/similar 后台索引器写入,媒体被重新处理时删除重算。
+ */
+export const mediaPhash = pgTable("pgs_media_phash", {
+  mediaId: text("media_id").primaryKey(),
+  bits: integer("bits").notNull().default(0),
+  hash: text("hash").notNull().default(""),
+  computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+});
