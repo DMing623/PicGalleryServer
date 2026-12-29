@@ -98,7 +98,7 @@ admin 把相册改成 readonly=false → cur1 purge → 200，远端文件被删
 ```
 即：攻击者每请求换一个伪造 IP，用 ~17 万次请求（分钟级）即可拿到 24 小时游客通行证（Cookie 可转发，撤销只能全局 `epoch+1`）。
 
-## A6 [已复现·中] 把 WebDAV 文件「移入其它相册」只改数据库，不动远端；改名同样是纯 DB 改名
+## ✅ [已修复] A6 [已复现·中] 把 WebDAV 文件「移入其它相册」只改数据库，不动远端；改名同样是纯 DB 改名
 `PATCH /media/:id {album}`、`batchAction move`、`renameMediaFile` 只对 `storage === "ext"`/`"local"` 做真实搬迁（`albums.ts:855-860` 甚至对 ext 明确报错「只能移动到其他挂载相册」），**webdav 直接落到「只更新 albumId / 只更新 filename」**。
 
 复现：
@@ -167,7 +167,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 4. ✅ **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
 5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
 6. ✅ **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
-7. **[读码确认]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
+7. ✅ **[已修复]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
 8. ✅ **[已修复]** 取消「运行中的解压」后异常路径（`extract.ts:264` 见 `canceled` 直接 return）不清理 `jobs/<id>/archive.zip`，`maintenance` 各分支都跳过它 → 永久占盘。
 9. **[读码确认]** 解压 `autoSub` 每个唯一目录都 `createManaged` + `loadTree()`（全表 SELECT），5 万空目录的 ZIP 会造成 O(n²) 与 5 万相册行（`MAX_ENTRIES=100_000` 只限条目数）。
 10. **[读码确认]** `runPack` 重算计划后不复查 `MAX_FILES`/磁盘；`doneFiles` 与实际写入数不同源，百分比会失真。
@@ -176,7 +176,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 13. ✅ **[已修复]** `upload.ts` 写流出错时该文件从未 push 进 `files`，`cleanupAll` 清不到 → 半截 `tmp/up-*` 残留到 6h 清扫。
 14. ✅ **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
 15. **[读码确认]** `blocklist.ts` 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
-16. **[读码确认]** `webdav` 文件被「移出」到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
+16. ✅ **[已修复]** `webdav` 文件被「移出」(A6 已改为明确拒绝)到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
 17. **[读码确认]** 分片会话每用户 8 个的检查是「先读目录再判断」（read-then-check），并发 init 可突破；会话只按目录 mtime 6h 清扫，每 6h 传一片即可永久保活。
 
 ---

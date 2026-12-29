@@ -30,7 +30,7 @@ export interface JobDto {
   share: { ready: boolean; expired: boolean; url: string | null; fileName: string | null; fileSize: number; expiresAt: string | null; downloads: number; lastDownloadAt: string | null } | null;
 }
 
-export const jobActive = (j: Pick<JobDto, "status">) => j.status === "downloading" || j.status === "queued" || j.status === "running";
+export const jobActive = (j: Pick<JobDto, "status">) => j.status === "uploading" || j.status === "downloading" || j.status === "queued" || j.status === "running";
 
 /** 进度 0..1:有字节总量按字节,否则按文件数 */
 export function jobFraction(j: JobDto): number {
