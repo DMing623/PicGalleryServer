@@ -18,7 +18,7 @@ export interface AuthUser {
   id: string;
   username: string;
   role: Role;
-  /** 令牌版本:改密码/重置/强制下线时自增,使旧令牌立即失效(issue §1.4) */
+  /** 令牌版本:改密码/重置/强制下线时自增,使旧令牌立即失效 */
   tokenVersion: number;
   /** 当前请求所用会话 id(S6);Basic / 旧令牌没有 */
   sid?: string;
@@ -61,7 +61,7 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
 /**
  * 时序均衡:用户名不存在时也要跑一次 scrypt,避免用户名枚举。
  * 这里复用同一个「随机密码的哈希」,每次失败只消耗 1 次 scrypt
- * (旧实现每次现算 hashPassword,失败路径 = 2 次 scrypt,可被当作 DoS 放大器,见 issue §11.2)。
+ * (旧实现每次现算 hashPassword,失败路径 = 2 次 scrypt,可被当作 DoS 放大器,)。
  */
 let timingHash: Promise<string> | null = null;
 async function timingEqualizer(pw: string): Promise<void> {
@@ -171,7 +171,7 @@ const USER_CACHE_MAX = 2000;
 const BASIC_CACHE_MAX = 1000;
 
 const userCache = new Map<string, { user: AuthUser | null; at: number }>();
-/** key = sha256(username\0password),只缓存成功校验;带条目上限 + 惰性过期(issue §11.1) */
+/** key = sha256(username\0password),只缓存成功校验;带条目上限 + 惰性过期 */
 const basicCache = new Map<string, { id: string; at: number }>();
 
 /** 真 LRU(B3):写入时先删后插以刷新位置,满了淘汰最久未用;读取用 lruGet 命中后重插 */
@@ -221,7 +221,7 @@ function cookieValue(header: string | null, name: string): string | null {
 
 /**
  * 依次尝试: Bearer 令牌 → Basic(用户名密码) → 会话 Cookie。
- * Basic 与登录接口共用同一套失败限流(issue §1.1):任何一次密码校验失败都会计入 IP 与用户名维度。
+ * Basic 与登录接口共用同一套失败限流:任何一次密码校验失败都会计入 IP 与用户名维度。
  */
 export async function authenticate(req: Request, ip = "local"): Promise<AuthUser | null> {
   const header = req.headers.get("authorization");
@@ -302,7 +302,7 @@ export async function syncEnvAdmin(): Promise<void> {
     if (envRow.role !== "admin") patch.role = "admin";
     if (envRow.disabled) patch.disabled = false;
     if (Object.keys(patch).length) {
-      // 改名冲突时拒绝启动,绝不删除已有账户(旧实现会 delete 同名用户,见 issue §1.11)
+      // 改名冲突时拒绝启动,绝不删除已有账户(旧实现会 delete 同名用户,)
       if (patch.username) {
         const [clash] = await db.select({ id: users.id }).from(users).where(eq(users.username, patch.username)).limit(1);
         if (clash && clash.id !== envRow.id) {

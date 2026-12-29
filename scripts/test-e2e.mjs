@@ -1845,8 +1845,8 @@ async function sUrlUpload() {
   eq(r.status, 403, "viewer 提交后台直链下载 → 403");
   r = await admin.post("/jobs/fetch", { urls: [] });
   ok(r.status >= 400 && r.status < 500, "后台直链下载:空列表被拒绝", String(r.status));
-  r = await admin.post("/jobs/fetch", { urls: Array.from({ length: 201 }, (_, i) => `example.com/${i}.jpg`) });
-  ok(r.status >= 400 && r.status < 500, "后台直链下载:超过 200 条被拒绝", String(r.status));
+  r = await admin.post("/jobs/fetch", { urls: Array.from({ length: 2001 }, (_, i) => `example.com/${i}.jpg`) });
+  ok(r.status >= 400 && r.status < 500, "后台直链下载:超过 2000 条被拒绝", String(r.status));
   r = await admin.post("/jobs/fetch", { urls: ["http://127.0.0.1/a.jpg", "http://10.0.0.1/b.jpg"], album: st.A.code });
   ok(r.status === 200 && r.data?.kind === "fetch" && r.data?.progress?.totalFiles === 2, "后台直链下载:创建任务", `${r.status} ${JSON.stringify(r.data || r.err)?.slice(0, 200)}`);
   if (r.data?.id) {

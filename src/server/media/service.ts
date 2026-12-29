@@ -320,7 +320,8 @@ async function mediaDaysUncached(user: AuthUser | null, month: string, tz: strin
   for (let d = 1; d <= n; d++) {
     const s0 = new Date(bounds[d - 1]).toISOString();
     const e0 = new Date(bounds[d]).toISOString();
-    cols[`d${d}`] = sql<number>`CAST(coalesce(sum(CASE WHEN ${col} >= ${s0} AND ${col} < ${e0} THEN 1 ELSE 0 END), 0) AS INTEGER)`;
+    // 必须各自起别名:SQLite 代理按列名取值,同名表达式列会被合并(整个日历变空)
+    cols[`d${d}`] = sql<number>`CAST(coalesce(sum(CASE WHEN ${col} >= ${s0} AND ${col} < ${e0} THEN 1 ELSE 0 END), 0) AS INTEGER)`.as(`d${d}`) as unknown as SQL<number>;
   }
   const monthStart = new Date(bounds[0]).toISOString();
   const monthEnd = new Date(bounds[n]).toISOString();
@@ -368,7 +369,7 @@ export async function canSee(albumId: string | null, user: AuthUser | null): Pro
 }
 
 /**
- * 生成对外链接的基地址(issue §1.9)。
+ * 生成对外链接的基地址。
  * 未配置 PUBLIC_BASE_URL 时用请求头拼,但必须经过 ALLOWED_HOSTS / PUBLIC_BASE_URL 白名单校验,
  * 防止攻击者用伪造 Host 让接口返回指向恶意域名的链接(链接投毒),也防止水印层缓存被刷爆。
  */
@@ -401,7 +402,7 @@ export function hostTrusted(req: Request): boolean {
 }
 
 /**
- * 按角色裁剪元数据(issue §1.7):
+ * 按角色裁剪元数据:
  *  - 登录用户:完整 meta;
  *  - 游客 basic:去掉 GPS、机身序列号、原始段 raw、作者/版权邮箱等敏感字段;
  *  - 游客 none:不返回 meta。
@@ -435,7 +436,7 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   return {
     ...mediaDto(row, album?.code ?? null, user ? (await favIdsOf(user.id, [row.id])).has(row.id) : false),
     // 备注是公开属性:能看到该文件(相册公开,或具备 browse.private)的人都能读到;编辑仍需 media.edit(PATCH 路由 + canEdit)。
-    // 错误信息可能含服务器路径,只给登录用户(issue §11.4)
+    // 错误信息可能含服务器路径,只给登录用户
     note: row.note,
     error: isGuest ? null : row.error,
     meta: isGuest ? guestMetaView((row.meta as MediaMeta | null) ?? null) : ((row.meta as MediaMeta | null) ?? null),
@@ -509,7 +510,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>, us
     if (patch.filename !== undefined) return; // 名称未变化
     throw E.badRequest("没有可更新的字段");
   }
-  // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删(issue §2.2)
+  // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删
   if (set.albumId !== undefined && set.albumId !== row.albumId) {
     assertWebdavMovable(row, set.albumId);
     if (row.storage === "ext") {
@@ -612,7 +613,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
   switch (body.action) {
     case "delete": {
       if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
-      // 物理删除源文件需要更高权限(admin),manager 的"删除"保持"排除/回收站"语义(issue §1.10)
+      // 物理删除源文件需要更高权限(admin),manager 的"删除"保持"排除/回收站"语义
       if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
       const r = await deleteMediaByIds(ids, body.purge === true, { user });
       const bad = new Map(r.failed.map((f: { id: string; error: string }) => [f.id, f.error]));
@@ -629,7 +630,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
         albumId = a.id;
       }
       const rows = await db.select().from(media).where(inArray(media.id, ids));
-      // 逐项结果:某个文件搬失败不影响其它文件,调用方能看到具体原因(issue §2.2)
+      // 逐项结果:某个文件搬失败不影响其它文件,调用方能看到具体原因
       const results: Array<{ id: string; ok: boolean; error?: string }> = [];
       for (const r of rows) {
         try {

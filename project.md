@@ -93,6 +93,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 状态 | 位置 | 内容 | 重启/多实例后果 |
 |---|---|---|---|
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
+| `__pgsLock` / `__pgsAls` | `server/instance-lock.ts`、`server/log.ts` | 单实例锁心跳与冲突信息;请求级 requestId 上下文 | 重启后重新抢锁(45 秒无心跳视为过期) |
 | `__pgsImagegen` | `server/imagegen/tasks.ts` | 生图任务列表(落盘 `DATA_DIR/imagegen/tasks.json`)、各任务的 AbortController、全局并发计数 | 重启后历史任务从文件恢复,未完成的标记「已中断」可手动重试;多实例会互相覆盖记录 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
@@ -118,6 +119,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ project.md                        本文件:**总纲**(文件树 / 路由总表 / 环境变量;§6/§7 为索引)
 ├─ README.md                         用户说明(功能与部署)
 ├─ docs/file.md                      实现说明:逐文件实现、不变量、踩坑点(总纲 §3/§6/§7 指向它)
+├─ docs/openapi.json                  由 gen-api-doc.mjs 生成的粗粒度 OpenAPI
 ├─ docs/api.md                       接口手册:CLI 命令 + 全部 HTTP 接口参数/权限 + agent 配方
 ├─ VERSION                            版本号唯一来源(单行 x.y.z);只有 release 才改,改它并推送 main 才会触发镜像构建
 ├─ LICENSE                            MIT 许可证
@@ -144,6 +146,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限、静默刷新尾部对账)  unit/perf-boot.test.mjs(网络慢判定规则与内联脚本一致)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
 │    test-similar.mjs(找相似端到端:上传合成图与变体 → 索引 → 排名 / 分页 / 可见性 / 错误码)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
+│    gen-api-doc.mjs(接口骨架 / docs/openapi.json 生成)  lib/routes.mjs(路由扫描)  test-mount.mjs  test-share-scope.mjs  test-features.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/bench-ui.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -169,7 +172,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(14 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(15 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
@@ -224,11 +227,16 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ similar/index.ts            「找相似」服务(§6.19):指纹计算与存储、内存索引(粗筛 64 位前缀 → 完整哈希精排)、流式扫描降级、自适应后台索引器
    │   ├─ api/similar.ts              /media/:id/similar(§8.18)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
+   │   ├─ sessions.ts                 登录会话:设备列表 / 踢下线 / 滑动续期
+   │   ├─ audit.ts                    敏感操作审计(logs/audit.log,JSON Lines,5MB 轮转)
+   │   ├─ log.ts                      LOG_FORMAT=json 结构化日志 + requestId 上下文
+   │   ├─ instance-lock.ts            DATA_DIR/.instance.lock 单实例运行时检测
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
    │   ├─ files.ts                    serveMedia():thumb/preview/file/stream 的授权与输出(Range/ETag;无效密钥限流走 clientIp)
    │   ├─ queue.ts                    进程内任务队列:解码前轻量探测(probeLimiter)→ Scheduler 准入 → 重试 3 次指数退避(退避期间登记 `retryTimers`,`idle`/`idleIds` 视为未完成;媒体删除时 `cancelRetry`) + limiter()
    │   ├─ archive/                    压缩包上传解压与打包分享(§6.16):
+   │   │   ├─ import.ts               服务器路径导入的后台任务(kind=import)
    │   │   ├─ jobs.ts                 任务表读写、进程内实时进度 `__pgsJobs`、串行泳道 inLane、密码加密保存 sealSecret、全局横幅 addBanner、任务日志 logs/jobs.log、jobDto
    │   │   ├─ session.ts              压缩包分片上传会话:initArchive(指纹续传)/saveArchiveChunk/completeArchive/cancelUpload/sweepStaleUploads
    │   │   ├─ fetch.ts                直链后台下载(kind=fetch):createFetchJob(校验目标/上限/登记任务)/scheduleFetch/runFetch(泳道 fetch,任务内 2 路并发 downloadToTmp → ingestOne,进度/取消/横幅)/retryFetch(只重试失败链接)
@@ -377,6 +385,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
                                       studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**记住上一次的相册与页码**:点「确定」时写入 localStorage `pgs-studio-ref-last`(只记最近一次),再次打开直接定位到那里,相册已不存在或无权访问时回到「未归类」;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
+
+> `src/components/settings/SessionsCard.tsx`:设置 → 其他里的「登录设备」卡片。
 
 **区域 → 实现说明索引**(§3 的树是文件清单的唯一权威列表;下表只给「去哪看实现」):
 
@@ -529,7 +539,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_notice_reads**(通知已读):`user_id` + `notice_id` 复合主键 `read_at`;索引 `user_id`。存在即已读,「一键已读」= 批量插入缺失行。游客没有账户,服务端对游客不下发站点通知(`GET /notices` 返回空列表,前端也没有 localStorage 已读逻辑)。未读数用 `NOT EXISTS` 统计(不受孤儿已读行影响),`POST /notices/:id/read` 对不存在的通知返回 404。
 
-**pgs_jobs**(后台任务,`kind=extract|pack|fetch`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
+**pgs_jobs**(后台任务,`kind=extract|pack|fetch|import`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
 
 **pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
 
@@ -544,6 +554,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
 > 逐列含义、外键与索引的用途、PG/SQLite 双 DDL 的同步要求见 `docs/file.md` §2.2–§2.3。
+
+**pgs_sessions**(登录会话):`id` `user_id` `ua` `ip` `created_at` `last_seen_at` `expires_at`;删行即踢下线。
+
+**新增列**:`pgs_download_keys.rotated_at`(轮换中的旧密钥);`pgs_shares.password_hash / only_kind / allow_download / download_key_hash`。
 
 ## 6. 服务端模块黑盒契约(索引)
 
@@ -691,8 +705,10 @@ thumb → 32×32 灰度 → DCT → **每 64 个系数一块、各块按本块�
 | 方法 路径 | 权限 | 参数 | 返回 / 说明 |
 |---|---|---|---|
 | POST `/auth/login` | public | body `{username,password}` | `{user,perms,token,expiresInSec}`,并 Set-Cookie;失败 401,按 IP 限流 |
-| POST `/auth/logout` | public | — | 清除 Cookie(令牌是无状态 HMAC,单个令牌无法单独吊销) |
+| POST `/auth/logout` | public | — | 删除当前会话并清除 Cookie |
 | POST `/auth/logout-all` | user | — | 退出所有设备:递增 `tokenVersion`,该账户已签发的全部令牌(Cookie/Bearer/CLI)立即失效 |
+| GET `/auth/sessions` | user | — | 我的登录设备列表 |
+| DELETE `/auth/sessions/:id` | user | — | 单独踢掉某个会话 |
 | GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}}` |
 | POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可);旧密码错误 → 400 `wrong_password`,与登录共用失败限流;成功后令牌失效,响应带 `reloginRequired:true` |
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
@@ -974,6 +990,18 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 接口 | 说明 |
 |---|---|
 | GET `/media/:id/similar` | 按感知哈希查找相似图片;参数 `page`(默认 1,越界回落到最后一页)、`size`(6~60,默认 24)。返回 `{items[含 similarity(0~100)/distance], total, page, pages, size, state{tier: memory\|stream\|busy, partial, indexed, total, bits, pressure, note?}}`;仅图片(视频 400)、基准图不可见 404、频繁 429;`state.indexed/total` 是**全库口径**(含私有相册),仅具备 `browse.private` 的账户返回真实值,其余置 0 |
+
+### 8.19 审计、横幅批量确认、分享解锁与相似扩展(参数见 `docs/api.md`)
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/audit` | status | `limit, day, action` | 审计日志 |
+| POST `/banners/ack-all` | user | `{kind?,before?}` | 全部确认 |
+| POST `/share/:token/unlock` | public | `{password}` | 解锁口令分享 |
+| GET `/share/:token/m/:id/file` | public | `key` | 分享级密钥下载原图(需开启下载) |
+| POST `/similar/by-upload` | user | multipart | 以图搜图(不落库) |
+| GET `/similar/duplicates` | user | `album` | 库内查重 |
+| POST `/similar/rebuild` | status | — | 重建相似索引 |
 
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。

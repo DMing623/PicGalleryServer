@@ -54,14 +54,14 @@ export function hintLocalCopy(id: string, file: string) {
 export function localHintFor(id: string): string | null {
   return localHints.get(id) ?? null;
 }
-/** 丢弃本地副本提示(记录已被删除时调用,避免 Map 与临时文件泄漏,见 issue §2.7) */
+/** 丢弃本地副本提示(记录已被删除时调用,避免 Map 与临时文件泄漏,) */
 export async function dropLocalHint(id: string) {
   const p = localHints.get(id);
   localHints.delete(id);
   if (p) await fs.unlink(p).catch(() => undefined);
 }
 
-/** 解压炸弹防护 + 顺序读(降低内存峰值);不要从原图 clone 两次,见 issue §10.3 */
+/** 解压炸弹防护 + 顺序读(降低内存峰值);不要从原图 clone 两次,*/
 const INPUT_OPTS = inputOptions(config.media.maxInputMp);
 
 /** `opts`:原图输入选项(像素上限随「流式安全 / 手动强制重试」变化,见 limits.ts);第二步以预览图为输入,恒用默认选项 */
@@ -93,7 +93,7 @@ async function makeDerived(id: string, input: string | Buffer, opts: ReturnType<
 }
 
 /**
- * HEIC 解码是最吃内存/CPU 的路径,单独限流(issue §6.1)。
+ * HEIC 解码是最吃内存/CPU 的路径,单独限流。
  * 后台队列的 HEIC 并发已由 queue 的类别池约束(HEIC_CONCURRENCY),不再嵌套占槽等闸门;
  * 这两个闸门只做兜底,并让交互式 HD 的 HEIC 转换有自己的容量,不必排在后台批量任务之后。
  */
@@ -177,7 +177,7 @@ const PROCESS_COLS = {
 export async function processMedia(id: string): Promise<void> {
   const [row] = await db.select(PROCESS_COLS).from(media).where(eq(media.id, id)).limit(1);
   if (!row) {
-    // 记录已被删除:清掉本地副本与 Map 条目,避免泄漏(issue §2.7)
+    // 记录已被删除:清掉本地副本与 Map 条目,避免泄漏
     await dropLocalHint(id);
     return;
   }

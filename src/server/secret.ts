@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * 会话/令牌签名密钥解析(issue §1.3)。
+ * 会话/令牌签名密钥解析。
  *
  * 优先级:
  *  1. 显式配置且非占位值的 SESSION_SECRET;

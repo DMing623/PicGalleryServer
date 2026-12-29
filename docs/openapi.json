@@ -1,0 +1,3851 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "PicGalleryServer API",
+  "version": "v1",
+  "description": "由 scripts/gen-api-doc.mjs 生成;参数与响应细节见 docs/api.md"
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   },
+   "basic": {
+    "type": "http",
+    "scheme": "basic"
+   }
+  }
+ },
+ "security": [
+  {
+   "bearer": []
+  },
+  {
+   "basic": []
+  }
+ ],
+ "paths": {
+  "/api/v1/keys": {
+   "get": {
+    "summary": "GET /keys",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "创建或更新全局密钥(相同密钥重复提交 = 更新有效期;不能与有效期内的单文件密钥相同,409)。 body: {key?, label?, expires: never|24h|custom, ttlHours?}",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "按明文密钥删除: DELETE /keys?key=xxxx(兼容旧写法,已弃用)",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/keys/{id}": {
+   "delete": {
+    "summary": "DELETE /keys/:id",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/keys/revoke": {
+   "post": {
+    "summary": "推荐写法:密钥放 body,避免明文进访问日志",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/keys/verify": {
+   "get": {
+    "summary": "兼容入口(已弃用,B6):query 里的明文密钥会进访问日志;新代码请用 POST /keys/verify",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /keys/verify",
+    "tags": [
+     "keys"
+    ],
+    "x-permission": "keys",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/keys": {
+   "get": {
+    "summary": "单文件临时密钥(只对该文件有效):",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "keys",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /media/:id/keys",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "keys",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/users": {
+   "get": {
+    "summary": "GET /users",
+    "tags": [
+     "users"
+    ],
+    "x-permission": "users",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /users",
+    "tags": [
+     "users"
+    ],
+    "x-permission": "users",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/users/{id}": {
+   "patch": {
+    "summary": "PATCH /users/:id",
+    "tags": [
+     "users"
+    ],
+    "x-permission": "users",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /users/:id",
+    "tags": [
+     "users"
+    ],
+    "x-permission": "users",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/health": {
+   "get": {
+    "summary": "健康检查:",
+    "tags": [
+     "health"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/health/ready": {
+   "get": {
+    "summary": "GET /health/ready",
+    "tags": [
+     "health"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/status": {
+   "get": {
+    "summary": "GET /status",
+    "tags": [
+     "status"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/status/queue": {
+   "get": {
+    "summary": "GET /status/queue",
+    "tags": [
+     "status"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/audit": {
+   "get": {
+    "summary": "审计日志(S2):最近 N 条敏感操作(新→旧)。?limit=1~500(默认 100)&day=YYYY-MM-DD(UTC)&action=media.purge",
+    "tags": [
+     "audit"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/status/corrupt": {
+   "get": {
+    "summary": "GET /status/corrupt",
+    "tags": [
+     "status"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/status/corrupt/purge": {
+   "post": {
+    "summary": "POST /status/corrupt/purge",
+    "tags": [
+     "status"
+    ],
+    "x-permission": "media.delete",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums": {
+   "get": {
+    "summary": "相册分类接口",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /albums",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.manage",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/mount": {
+   "post": {
+    "summary": "POST /albums/mount",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/mount-webdav": {
+   "post": {
+    "summary": "挂载 WebDAV 目录为相册:body { url, username, password, path?, name?, parent?, visibility?, readonly?, scan? }",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/webdav/browse": {
+   "post": {
+    "summary": "验证 WebDAV 连接并列出某目录下的子目录(挂载对话框用):body { url, username, password, path? }",
+    "tags": [
+     "webdav"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/webdav/mounts": {
+   "get": {
+    "summary": "已登记的 WebDAV 连接(不含密码)与派生文件存放位置",
+    "tags": [
+     "webdav"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/webdav/mounts/{id}": {
+   "patch": {
+    "summary": "修改某连接的派生文件(缩略图 / 预览图)存放位置:{ derived: \"local\"|\"webdav\", derivedDir?, migrate? };migrate=true 时把已有本地派生图后台迁到 WebDAV",
+    "tags": [
+     "webdav"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/fs/browse": {
+   "get": {
+    "summary": "GET /fs/browse",
+    "tags": [
+     "fs"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/fs/roots": {
+   "get": {
+    "summary": "自动探测可挂载的起点目录与挂载卷(挂载对话框文件树的根节点)",
+    "tags": [
+     "fs"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/{code}": {
+   "get": {
+    "summary": "GET /albums/:code",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "patch": {
+    "summary": "PATCH /albums/:code",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.manage",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /albums/:code",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.manage",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/{code}/status": {
+   "get": {
+    "summary": "扫描状态(A8):需要登录,游客不能轮询",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/{code}/order": {
+   "post": {
+    "summary": "设置文件夹序号:body { order },同级里序号 ≥ order 的其它文件夹自动 +1",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.manage",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/albums/{code}/scan": {
+   "post": {
+    "summary": "POST /albums/:code/scan",
+    "tags": [
+     "albums"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [
+     {
+      "name": "code",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/login": {
+   "post": {
+    "summary": "POST /auth/login",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/logout": {
+   "post": {
+    "summary": "POST /auth/logout",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/sessions": {
+   "get": {
+    "summary": "我的登录设备(S6)",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/sessions/{id}": {
+   "delete": {
+    "summary": "DELETE /auth/sessions/:id",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/logout-all": {
+   "post": {
+    "summary": "退出所有设备:使该账户已签发的全部令牌(Cookie / Bearer / CLI)立即失效",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/me": {
+   "get": {
+    "summary": "GET /auth/me",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/password": {
+   "post": {
+    "summary": "POST /auth/password",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/site": {
+   "get": {
+    "summary": "GET /site",
+    "tags": [
+     "site"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/branding/icon": {
+   "get": {
+    "summary": "GET /branding/icon",
+    "tags": [
+     "branding"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/settings/icon": {
+   "post": {
+    "summary": "POST /settings/icon",
+    "tags": [
+     "settings"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /settings/icon",
+    "tags": [
+     "settings"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/settings": {
+   "get": {
+    "summary": "GET /settings",
+    "tags": [
+     "settings"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "put": {
+    "summary": "PUT /settings",
+    "tags": [
+     "settings"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/blocklist": {
+   "get": {
+    "summary": "默认最多返回最近 5000 条;更多用 ?limit=(1~20000)&offset= 分页",
+    "tags": [
+     "blocklist"
+    ],
+    "x-permission": "media.delete",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/blocklist/{id}/restore": {
+   "post": {
+    "summary": "POST /blocklist/:id/restore",
+    "tags": [
+     "blocklist"
+    ],
+    "x-permission": "media.delete",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/blocklist/{id}": {
+   "delete": {
+    "summary": "DELETE /blocklist/:id",
+    "tags": [
+     "blocklist"
+    ],
+    "x-permission": "media.purge",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/blocklist/prune": {
+   "post": {
+    "summary": "POST /blocklist/prune",
+    "tags": [
+     "blocklist"
+    ],
+    "x-permission": "media.delete",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/favorites/folders": {
+   "get": {
+    "summary": "分类列表 + 各分类数量 + 全部/未分类数量",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /favorites/folders",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/favorites/folders/{id}": {
+   "patch": {
+    "summary": "PATCH /favorites/folders/:id",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "删除分类:只删标识,文件不受影响;不在其它分类里的收藏退回「未分类」",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/favorites/media": {
+   "get": {
+    "summary": "收藏列表(图库「收藏夹」视图):folder=all|_none|<分类id>,支持 kind/q/order/cursor/limit",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/favorites/remove": {
+   "post": {
+    "summary": "批量取消收藏:{ids[1..2000]}",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/favorites/item/{mediaId}": {
+   "get": {
+    "summary": "某个媒体的收藏状态:{fav, folders[]}",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "mediaId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "put": {
+    "summary": "收藏 / 修改归类:body {folders?: string[]}(缺省保持原归类;[] = 未分类);媒体必须对当前用户可见",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "mediaId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /favorites/item/:mediaId",
+    "tags": [
+     "favorites"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "mediaId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/info": {
+   "get": {
+    "summary": "入口(游客门禁)接口,全部不受门禁限制(见 server/gate.ts):",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/challenge": {
+   "post": {
+    "summary": "POST /gate/challenge",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/solve": {
+   "post": {
+    "summary": "POST /gate/solve",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/sigil": {
+   "post": {
+    "summary": "POST /gate/sigil",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/revoke": {
+   "post": {
+    "summary": "POST /gate/revoke",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/gate/config": {
+   "get": {
+    "summary": "GET /gate/config",
+    "tags": [
+     "gate"
+    ],
+    "x-permission": "settings",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/hd-token": {
+   "get": {
+    "summary": "GET /media/:id/hd-token",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/hd": {
+   "get": {
+    "summary": "GET /media/:id/hd",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/security/events": {
+   "get": {
+    "summary": "GET /security/events",
+    "tags": [
+     "security"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/security/watermark": {
+   "get": {
+    "summary": "GET /security/watermark",
+    "tags": [
+     "security"
+    ],
+    "x-permission": "users",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/original-info": {
+   "get": {
+    "summary": "原图原画预览(仅管理员,perm `original.view` 为 adminOnly;handler 内 requireOriginalView 再判一次,双保险)。",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "original.view",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/original-tile": {
+   "get": {
+    "summary": "GET /media/:id/original-tile",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "original.view",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/original-file": {
+   "get": {
+    "summary": "GET /media/:id/original-file",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "original.view",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/config": {
+   "get": {
+    "summary": "生图工作台接口。全部需要 imagegen 权限(默认仅管理员):按账户隔离配置 / 任务 / 上传参考图,会用该账户自己保存的 API Key 访问外部接口。",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "put": {
+    "summary": "PUT /imagegen/config",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/profiles": {
+   "post": {
+    "summary": "新增 / 更新一个接口配置:{id?, name, baseUrl, apiKey?, clearKey?, models?, activate?}",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/profiles/{id}": {
+   "delete": {
+    "summary": "DELETE /imagegen/profiles/:id",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/models": {
+   "post": {
+    "summary": "获取模型列表;body 可带 profileId(缺省=当前配置)与尚未保存的 {baseUrl, apiKey} 用于测试连通性",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/models/all": {
+   "post": {
+    "summary": "统一模型列表:每个配置一组。配置里手动填了模型名的直接列出;没填的并行向各自接口请求 /models",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/refs": {
+   "post": {
+    "summary": "本地上传参考图(multipart),返回 {refs:[{ref,name}]}",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/refs/{id}": {
+   "get": {
+    "summary": "GET /imagegen/refs/:id",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/tasks": {
+   "get": {
+    "summary": "GET /imagegen/tasks",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /imagegen/tasks",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/tasks/{id}/cancel": {
+   "post": {
+    "summary": "POST /imagegen/tasks/:id/cancel",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/tasks/{id}/retry": {
+   "post": {
+    "summary": "POST /imagegen/tasks/:id/retry",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/imagegen/tasks/{id}": {
+   "delete": {
+    "summary": "DELETE /imagegen/tasks/:id",
+    "tags": [
+     "imagegen"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/archive/init": {
+   "post": {
+    "summary": "POST /jobs/archive/init",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/archive/{id}": {
+   "get": {
+    "summary": "GET /jobs/archive/:id",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/archive/{id}/chunk": {
+   "put": {
+    "summary": "PUT /jobs/archive/:id/chunk",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/archive/{id}/complete": {
+   "post": {
+    "summary": "POST /jobs/archive/:id/complete",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/archive/fetch": {
+   "post": {
+    "summary": "压缩包直链下载:服务器直接下载远端 .zip 到项目目录(显示进度),完成后与本地上传走同一条解压入库流程;body { url, password?, album?, storage?, autoSub?, duplicate?, keepName? }",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/fetch": {
+   "post": {
+    "summary": "提交后台直链下载任务(「后台静默下载」):body { urls[], album?, storage?, duplicate?, keepName?, note? },立即返回任务",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs": {
+   "get": {
+    "summary": "我的任务:进行中 + 最近 5 分钟内结束的(供全局任务托盘与完成后的静默刷新)",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{id}": {
+   "get": {
+    "summary": "GET /jobs/:id",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "取消 / 清除:上传中 = 放弃并删除分片;解压 / 直链下载中 = 中止(已入库的文件保留);已结束 = 删除记录与残留",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{id}/background": {
+   "post": {
+    "summary": "「后台执行」:关闭对话框后继续运行;完成时(打包)用全局横幅提示",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{id}/retry": {
+   "post": {
+    "summary": "POST /jobs/:id/retry",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/pack": {
+   "post": {
+    "summary": "POST /jobs/pack",
+    "tags": [
+     "jobs"
+    ],
+    "x-permission": "share",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/shares": {
+   "get": {
+    "summary": "分享列表:自己创建的(管理员看全部);含实时打包进度;列表里文件夹详情只带前 60 项,完整详情用 GET /jobs/:id",
+    "tags": [
+     "shares"
+    ],
+    "x-permission": "share",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/shares/{id}": {
+   "patch": {
+    "summary": "PATCH /shares/:id",
+    "tags": [
+     "shares"
+    ],
+    "x-permission": "share",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /shares/:id",
+    "tags": [
+     "shares"
+    ],
+    "x-permission": "share",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/banners": {
+   "get": {
+    "summary": "未确认横幅:?limit=1~200(默认 50)&cursor=<上一页 nextCursor>;返回 {items,total,nextCursor}。成功类 24 小时后自动过期",
+    "tags": [
+     "banners"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/banners/ack-all": {
+   "post": {
+    "summary": "全部确认:body 可带 {kind:\"success|error|info\"} 只确认某类、{before:ISO} 只确认该时刻之前的",
+    "tags": [
+     "banners"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/banners/{id}/ack": {
+   "post": {
+    "summary": "POST /banners/:id/ack",
+    "tags": [
+     "banners"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media": {
+   "get": {
+    "summary": "媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}": {
+   "get": {
+    "summary": "GET /media/:id",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "patch": {
+    "summary": "PATCH /media/:id",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /media/:id",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.delete",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/batch": {
+   "post": {
+    "summary": "POST /media/batch",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/frame": {
+   "post": {
+    "summary": "视频截图(原画质无损 PNG 抽帧,见 media/frame.ts):",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/frame/{token}/save": {
+   "post": {
+    "summary": "POST /media/frame/:token/save",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/frame/{token}": {
+   "delete": {
+    "summary": "DELETE /media/frame/:token",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/reprocess": {
+   "post": {
+    "summary": "POST /media/:id/reprocess",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/system/reprocess": {
+   "post": {
+    "summary": "POST /system/reprocess",
+    "tags": [
+     "system"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/system/regenerate-derived": {
+   "post": {
+    "summary": "重新生成全部缩略图/预览图(升级到更高清的无元数据 WebP);不改变状态,生成完成前仍显示旧图",
+    "tags": [
+     "system"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload": {
+   "post": {
+    "summary": "上传(multipart/form-data,文件字段名任意,可多文件)。",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload/init": {
+   "post": {
+    "summary": "body: {filename, size(字节), mime?} → {uploadId, chunkSize, total, size}",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload/{uploadId}": {
+   "get": {
+    "summary": "查询已收到的分片(断点续传)",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "uploadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "放弃分片上传并清理",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "uploadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload/{uploadId}/chunk": {
+   "put": {
+    "summary": "上传一个分片:body 为原始二进制(application/octet-stream),query: index",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "uploadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload/{uploadId}/complete": {
+   "post": {
+    "summary": "合并并入库;参数(query 或 JSON body)同 POST /media/upload;响应格式与之相同",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [
+     {
+      "name": "uploadId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/upload-url": {
+   "post": {
+    "summary": "POST /media/upload-url",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/exists": {
+   "post": {
+    "summary": "批量查询 hash 是否已存在,供客户端做幂等同步(先查后传,)",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "upload",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/import": {
+   "post": {
+    "summary": "服务器本地路径导入(复制): {paths:[...], album|dir|storage, recursive, concurrency, duplicate, note}",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "album.mount",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/stream.mp4": {
+   "get": {
+    "summary": "视频在线播放的带扩展名别名:Cloudflare 等 CDN 只对 .mp4 等静态媒体扩展名启用边缘 Range 状态机,",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/playback": {
+   "get": {
+    "summary": "视频兼容播放状态(浏览器无法直接解码的视频:MKV / HEVC 10-bit / DivX / AC-3 音轨等,见 media/compat.ts):",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/compat": {
+   "get": {
+    "summary": "GET /media/:id/compat",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/compat/pause": {
+   "post": {
+    "summary": "POST /media/:id/compat/pause",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/compat/resume": {
+   "post": {
+    "summary": "POST /media/:id/compat/resume",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "media.edit",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media-timeline": {
+   "get": {
+    "summary": "按时间(月)聚合,供时间轴/日期跳转使用",
+    "tags": [
+     "media-timeline"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media-days": {
+   "get": {
+    "summary": "时间线日历:某月每天的文件数(以天为最小单位)。month=YYYY-MM;by=upload(上传时间)|sort;",
+    "tags": [
+     "media-days"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/thumb": {
+   "get": {
+    "summary": "GET /media/:id/thumb",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/preview": {
+   "get": {
+    "summary": "GET /media/:id/preview",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/file": {
+   "get": {
+    "summary": "GET /media/:id/file",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/stream": {
+   "get": {
+    "summary": "GET /media/:id/stream",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/notices": {
+   "get": {
+    "summary": "站点通知:读取 / 未读数 / 发布 / 编辑 / 删除 / 已读",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "POST /notices",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "notice.publish",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/unread": {
+   "get": {
+    "summary": "GET /notices/unread",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "public",
+    "parameters": [],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/read-all": {
+   "post": {
+    "summary": "POST /notices/read-all",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/{id}/read": {
+   "post": {
+    "summary": "POST /notices/:id/read",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/{id}": {
+   "patch": {
+    "summary": "PATCH /notices/:id",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "notice.publish",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /notices/:id",
+    "tags": [
+     "notices"
+    ],
+    "x-permission": "notice.publish",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/permissions": {
+   "get": {
+    "summary": "权限管理(仅管理员,`perms` 功能固定只属于 admin,不可分配):",
+    "tags": [
+     "permissions"
+    ],
+    "x-permission": "perms",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "put": {
+    "summary": "PUT /permissions",
+    "tags": [
+     "permissions"
+    ],
+    "x-permission": "perms",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /permissions",
+    "tags": [
+     "permissions"
+    ],
+    "x-permission": "perms",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/prompts": {
+   "get": {
+    "summary": "列表:q、tag(可重复)、match=any|all、from/to(创建时间,ISO 或 YYYY-MM-DD)、sort=updated|created|title、order。",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "post": {
+    "summary": "新建:{content, title?, tags?, parentId?}(带 parentId = 建立分支)",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/prompts/export": {
+   "get": {
+    "summary": "导出 ZIP:每棵分支树一个文件夹(内含 .md)+ 根目录 prompts.xml;ids=逗号分隔时只导出这些",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/prompts/import": {
+   "post": {
+    "summary": "导入(multipart:file = .zip 或 .md;mode = merge 智能合并(默认)| overwrite 覆盖整库)",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/prompts/{id}": {
+   "get": {
+    "summary": "GET /prompts/:id",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "patch": {
+    "summary": "修改:{title?, content?, tags?, expectedUpdatedAt?}",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "删除;?branches=all 连同分支一起删,缺省分支上移一层",
+    "tags": [
+     "prompts"
+    ],
+    "x-permission": "imagegen",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/online-shares": {
+   "post": {
+    "summary": "在线分享(见 server/shares.ts)",
+    "tags": [
+     "online-shares"
+    ],
+    "x-permission": "share",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "get": {
+    "summary": "GET /online-shares",
+    "tags": [
+     "online-shares"
+    ],
+    "x-permission": "share",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/online-shares/{id}": {
+   "patch": {
+    "summary": "PATCH /online-shares/:id",
+    "tags": [
+     "online-shares"
+    ],
+    "x-permission": "share",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /online-shares/:id",
+    "tags": [
+     "online-shares"
+    ],
+    "x-permission": "share",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/unlock": {
+   "post": {
+    "summary": "POST /share/:token/unlock",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/file": {
+   "get": {
+    "summary": "原图下载(A5):仅当分享开启了下载,且给出分享级密钥;留审计",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}": {
+   "get": {
+    "summary": "GET /share/:token",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/media": {
+   "get": {
+    "summary": "GET /share/:token/media",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}": {
+   "get": {
+    "summary": "GET /share/:token/m/:id",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/stream": {
+   "get": {
+    "summary": "GET /share/:token/m/:id/stream",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/hd-token": {
+   "get": {
+    "summary": "GET /share/:token/m/:id/hd-token",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/hd": {
+   "get": {
+    "summary": "GET /share/:token/m/:id/hd",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/thumb": {
+   "get": {
+    "summary": "GET /share/:token/m/:id/thumb",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/share/{token}/m/{id}/preview": {
+   "get": {
+    "summary": "GET /share/:token/m/:id/preview",
+    "tags": [
+     "share"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/media/{id}/similar": {
+   "get": {
+    "summary": "找相似(感知哈希,见 server/similar 与 project.md §6.19)。与文件详情同样的可见范围:能看到这张图就能找它的相似图,",
+    "tags": [
+     "media"
+    ],
+    "x-permission": "public",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/similar/by-upload": {
+   "post": {
+    "summary": "以图搜图(A6):multipart 临时图,不落库",
+    "tags": [
+     "similar"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/similar/duplicates": {
+   "get": {
+    "summary": "库内查重与去重建议(A6):每组第一项为建议保留(分辨率最高、体积最大)",
+    "tags": [
+     "similar"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/similar/rebuild": {
+   "post": {
+    "summary": "POST /similar/rebuild",
+    "tags": [
+     "similar"
+    ],
+    "x-permission": "status",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  }
+ }
+}

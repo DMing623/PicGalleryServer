@@ -42,7 +42,7 @@ export function fatalConfigError(): string | null {
 }
 
 /**
- * 启动安全校验(issue §1.3):生产环境不允许用仓库里公开的占位密码上线。
+ * 启动安全校验:生产环境不允许用仓库里公开的占位密码上线。
  * SESSION_SECRET 缺失/占位时会自动生成并持久化(见 secret.ts),这里只拦管理员密码。
  */
 function assertSecureConfig() {
@@ -76,7 +76,7 @@ async function init() {
   setProber(probeMedia, rejectMedia);
   setRunner(processMedia);
 
-  // 恢复上次未处理完的任务:分批入队,避免一次性把几十万 id 塞进内存(issue §2.9)
+  // 恢复上次未处理完的任务:分批入队,避免一次性把几十万 id 塞进内存
   const pending = await db
     .select({ id: media.id, attempts: media.attempts, startedMs: media.processingStartedMs })
     .from(media)

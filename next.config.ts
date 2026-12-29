@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { NextConfig } from "next";
 
-/** 全局安全响应头(issue §1.11):所有路由统一补齐,避免逐个接口遗漏 */
+/** 全局安全响应头:所有路由统一补齐,避免逐个接口遗漏 */
 const SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
@@ -31,11 +31,11 @@ const nextConfig: NextConfig = {
       // 高清预览:任何缓存层(浏览器 / CDN / Nginx)都不得保存
       { source: "/api/v1/media/:id/hd", headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }] },
       { source: "/api/v1/media/:id/hd-token", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
-      // 文件直链:不把带 key 的 URL 通过 Referer 泄给第三方(issue §1.5)
+      // 文件直链:不把带 key 的 URL 通过 Referer 泄给第三方
       { source: "/f/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, noimageindex" }] },
       // 打包分享直链:不进搜索引擎、不泄露 Referer、任何缓存层都不得保存
       { source: "/s/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Cache-Control", value: "private, no-store" }] },
-      // 派生图/原文件接口:禁止搜索引擎索引(issue §11.5)
+      // 派生图/原文件接口:禁止搜索引擎索引
       { source: "/api/v1/media/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, noimageindex" }] },
     ];
   },

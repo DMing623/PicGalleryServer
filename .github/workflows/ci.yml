@@ -1,4 +1,4 @@
-# 代码质量门禁(issue §5.5):类型检查 + ESLint + 构建。
+# 代码质量门禁:类型检查 + ESLint + 构建。
 # 推送 main / PR 时运行;docker-publish.yml 只在构建镜像前跑,不替代这里。
 name: CI
 

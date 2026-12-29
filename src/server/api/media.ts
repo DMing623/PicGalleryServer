@@ -30,7 +30,7 @@ import { route, type Ctx } from "../router";
 /** 媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出 */
 
 route("GET", "/media", "public", async (ctx) => {
-  // 匿名搜索限流:LIKE '%词%' 是相对昂贵的查询,也是便宜的 DoS 入口(issue §6.4)
+  // 匿名搜索限流:LIKE '%词%' 是相对昂贵的查询,也是便宜的 DoS 入口
   if (!ctx.user && ctx.q.get("q")) hit(`search:${ctx.ip}`, config.searchRatePerMin);
   // 只读开关缺权限 → 403,而不是静默忽略(B5/A1):调用方能区分「没有失败文件」与「无权查看」
   const includeFailed = boolParam(ctx.q.get("includeFailed"), false);
@@ -66,7 +66,7 @@ route("PATCH", "/media/:id", "media.edit", async (ctx) => {
 route("DELETE", "/media/:id", "media.delete", async (ctx) => {
   await getVisible(ctx.params.id, ctx.user);
   const purge = boolParam(ctx.q.get("purge"));
-  // 物理删除源文件需要 media.purge(仅 admin);manager 的删除保持"排除/回收站"语义(issue §1.10)
+  // 物理删除源文件需要 media.purge(仅 admin);manager 的删除保持"排除/回收站"语义
   if (purge && !can(ctx.user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
   const r = await deleteMediaByIds([ctx.params.id], purge, { user: ctx.user });
   if (r.failed.length) throw E.conflict(`记录已删除,但源文件删除失败:${r.failed[0].error}`);
@@ -179,7 +179,7 @@ async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string)
     // 写字段缺权限 → 忽略并在响应里列出(A1):调用方能看到 note 没有被写入
     const ignored = param("note") && !can(ctx.user, "media.edit") ? ["note"] : [];
     const body = { target: { album: target.album?.code ?? null, albumName: target.album?.name ?? null, storage: target.storage }, summary, results, ...(ignored.length ? { ignored } : {}) };
-    // 全部失败时返回 ok:false,避免客户端按 ok 判断误以为成功(issue §3.1)
+    // 全部失败时返回 ok:false,避免客户端按 ok 判断误以为成功
     if (!summary.created && !summary.duplicate) {
       return json(
         { ok: false, error: { code: "upload_failed", message: "所有文件都上传失败", details: body } },
@@ -340,7 +340,7 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   return json({ ok: true, data: body });
 });
 
-/** 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传,issue §4.3) */
+/** 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传,) */
 route("POST", "/media/exists", "upload", async (ctx) => {
   const b = await readJson(ctx.req);
   const hashes = Array.isArray(b.hashes) ? b.hashes.map(String).slice(0, 5000) : [];

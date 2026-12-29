@@ -113,7 +113,7 @@ const secret = resolveSessionSecret({
   isBuild,
 });
 
-/** 图片/视频/HEIC 分池并发:默认按 CPU 核数收敛,避免大批量导入时 OOM(issue §6.1) */
+/** 图片/视频/HEIC 分池并发:默认按 CPU 核数收敛,避免大批量导入时 OOM */
 const cpu = Math.max(1, os.availableParallelism?.() ?? os.cpus().length ?? 1);
 
 
@@ -232,7 +232,7 @@ export const config = {
    * 并在扫描结果里给出 truncated 提示,避免"文件明明在却搜不到"的静默丢失。
    */
   scanMaxDepth: int("SCAN_MAX_DEPTH", 32, 1, 128),
-  /** 扫描熔断:一次扫描允许清理的最大消失比例(issue §2.1) */
+  /** 扫描熔断:一次扫描允许清理的最大消失比例 */
   scanPruneMaxRatio: num("SCAN_PRUNE_MAX_RATIO", 0.3, 0, 1),
   /** 扫描熔断:已知记录数低于该值时不做比例熔断(小相册正常删文件) */
   scanPruneMinCount: int("SCAN_PRUNE_MIN_COUNT", 20, 1, 100_000),
@@ -253,7 +253,7 @@ export const config = {
   guestMeta: enumOf("GUEST_META", "basic", ["full", "basic", "none"] as const),
   /** 匿名搜索限流(每 IP 每分钟) */
   searchRatePerMin: int("SEARCH_RATE_PER_MIN", 60, 1, 100_000),
-  /** 无效下载密钥限流(每 IP 每分钟),挡住未认证的 key 校验放大(issue §10.5) */
+  /** 无效下载密钥限流(每 IP 每分钟),挡住未认证的 key 校验放大 */
   keyRatePerMin: int("KEY_RATE_PER_MIN", 30, 1, 100_000),
   /** 数据库连接池 */
   db: {

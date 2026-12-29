@@ -159,7 +159,7 @@ if (!TOKEN && PASS && /^http:\/\//i.test(BASE) && !/^http:\/\/(127\.|localhost|\
 
 const AUTH = TOKEN ? `Bearer ${TOKEN}` : "Basic " + Buffer.from(`${USER}:${PASS}`).toString("base64");
 
-/** 带超时与指数退避重试的请求(429/5xx/网络错误重试,issue §4.3) */
+/** 带超时与指数退避重试的请求(429/5xx/网络错误重试,) */
 async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) {
   // 登录请求自带用户名/密码,不附带 Authorization(避免过期/失效的旧凭据干扰)
   const headers = p === "/auth/login" ? {} : { authorization: AUTH };
@@ -223,7 +223,7 @@ const table = (rows, cols) => {
 };
 
 const EXT = /\.(jpe?g|a?png|gif|webp|avif|bmp|tiff?|heic|heif|hif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|mpe?g|ts)$/i;
-/** 收集文件:损坏的符号链接 / 无权限的文件只跳过,不让整个命令崩溃(issue §4.3) */
+/** 收集文件:损坏的符号链接 / 无权限的文件只跳过,不让整个命令崩溃 */
 function collect(inputs, recursive) {
   const files = [];
   const skipped = [];
@@ -304,7 +304,7 @@ async function upload(inputs) {
     return;
   }
 
-  // 幂等同步:先算本地 hash,批量查询服务端是否已存在,只传缺的(issue §4.3)
+  // 幂等同步:先算本地 hash,批量查询服务端是否已存在,只传缺的
   let pending = files;
   if (flags.duplicate !== "keep" && !flags.dir) {
     // --dir 目标会在服务端创建目录/子相册,预检不能带副作用,直接上传由服务端按相册去重

@@ -252,7 +252,7 @@ function hasSegments(out: unknown): out is Record<string, Seg> {
 }
 
 /**
- * 读取待解析的图片内容(issue §6.1)。
+ * 读取待解析的图片内容。
  * EXIF/XMP/IPTC/ICC 都在文件头部,只需读前面一段;读不到再按需放大到 8MB,
  * 避免每张图都把整文件(手机原片 3~8MB、扫描件几十 MB)读进内存。
  */
@@ -623,7 +623,7 @@ export async function grabVideoFrame(file: string, outPng: string, atSec: number
 /**
  * 生成搜索文本。
  * 注意:这里**不包含管理员备注**——`GET /media?q=` 是公开接口,
- * 若把 note 拼进 search_text,游客就能用关键词逐字探测备注内容(issue §11.3)。
+ * 若把 note 拼进 search_text,游客就能用关键词逐字探测备注内容。
  * 备注搜索改由 listMedia 在登录用户查询时单独匹配 note 列。
  */
 export function buildSearchText(filename: string, meta: MediaMeta | null): string {

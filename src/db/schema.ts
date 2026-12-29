@@ -22,7 +22,7 @@ export const users = pgTable("pgs_users", {
   disabled: boolean("disabled").notNull().default(false),
   /** env = 由环境变量同步的超级管理员, api = 经接口创建 */
   source: text("source").notNull().default("api"),
-  /** 令牌版本:改密码/重置/强制下线时自增,旧令牌立即失效(issue §1.4) */
+  /** 令牌版本:改密码/重置/强制下线时自增,旧令牌立即失效 */
   tokenVersion: integer("token_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
@@ -44,7 +44,7 @@ export const albums = pgTable(
     rootPath: text("root_path"),
     /** public | private */
     visibility: text("visibility").notNull().default("private"),
-    /** 挂载相册是否只读:只读时拒绝上传/移动/物理删除(issue §1.10) */
+    /** 挂载相册是否只读:只读时拒绝上传/移动/物理删除 */
     readonly: boolean("readonly").notNull().default(false),
     coverMediaId: text("cover_media_id"),
     /** 同级文件夹序号(从 1 起;0 = 尚未分配,由 albums.ts#assignInitialOrder 自动补号) */
@@ -69,7 +69,7 @@ export const media = pgTable(
     filename: text("filename").notNull(),
     mime: text("mime").notNull(),
     size: bigint("size", { mode: "number" }).notNull().default(0),
-    /** 源文件修改时间(毫秒):与 size 一起做变更检测,并用于重命名配对(issue §2.3) */
+    /** 源文件修改时间(毫秒):与 size 一起做变更检测,并用于重命名配对 */
     mtimeMs: bigint("mtime_ms", { mode: "number" }),
     /** 处理中断计数:启动恢复时发现「上次处理到一半进程就没了」则 +1,达到 3 次不再自动重试(崩溃回路保护) */
     attempts: integer("attempts").notNull().default(0),
@@ -91,7 +91,7 @@ export const media = pgTable(
     note: text("note").notNull().default(""),
     meta: jsonb("meta"),
     searchText: text("search_text").notNull().default(""),
-    /** 软删除标记:扫描发现文件暂时消失时只打标记,连续缺失超过阈值才真正清理(issue §2.1) */
+    /** 软删除标记:扫描发现文件暂时消失时只打标记,连续缺失超过阈值才真正清理 */
     missingAt: timestamp("missing_at", { withTimezone: true }),
     /** 视频兼容播放派生缓存(转码 MP4)的留存天数:null = 跟随 HD_CACHE_TTL_DAYS 默认值;0 = 永久保留;N = 最近一次访问后保留 N 天 */
     compatRetentionDays: integer("compat_retention_days"),

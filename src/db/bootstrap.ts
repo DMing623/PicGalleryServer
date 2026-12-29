@@ -257,7 +257,7 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" USING btree 
 `;
 
 /**
- * 搜索优化(issue §6.4):
+ * 搜索优化:
  *  - pg_trgm + GIN 索引让 LIKE '%词%' 能走索引,避免全表顺序扫描;
  *  - status 索引基数极低(几乎都是 ready),改成只索引未完成的记录。
  * 这些语句依赖 contrib 扩展,失败不影响启动(只是没有加速)。
@@ -368,7 +368,8 @@ CREATE TABLE IF NOT EXISTS "pgs_download_keys" (
   "last_used_at" text,
   "use_count" integer DEFAULT 0 NOT NULL,
   "media_id" text,
-  "plain_key" text
+  "plain_key" text,
+  "rotated_at" text
 );
 CREATE TABLE IF NOT EXISTS "pgs_settings" (
   "key" text PRIMARY KEY NOT NULL,
@@ -403,7 +404,11 @@ CREATE TABLE IF NOT EXISTS "pgs_shares" (
   "created_at" text NOT NULL,
   "expires_at" text NOT NULL,
   "views" integer DEFAULT 0 NOT NULL,
-  "last_view_at" text
+  "last_view_at" text,
+  "password_hash" text,
+  "only_kind" text,
+  "allow_download" integer DEFAULT 0 NOT NULL,
+  "download_key_hash" text
 );
 CREATE TABLE IF NOT EXISTS "pgs_media_phash" (
   "media_id" text PRIMARY KEY NOT NULL,

@@ -144,6 +144,16 @@ node cli/pgs.mjs status
 | `reprocess` | — | 重处理全部失败任务 |
 | `regenerate-derived` | — | 重新生成全部缩略图/预览图 |
 
+```
+archive upload <file.zip> | archive url <链接> [--album C] [--auto-sub] [--zip-password P] [--wait]
+media wait <id...>            upload ... --wait        import ... --background
+key rotate [id] [--keep-hours 24]
+share create --album C [--share-password P] [--only image|video] [--allow-download]
+similar <本地图片>             dupes [--album C]
+profile add|use|rm <名> | profile list
+backup [--out 清单.json]
+```
+
 ### 1.3 CLI 常用配方
 
 ```bash
@@ -171,6 +181,8 @@ node cli/pgs.mjs key file <id> --ttl 24h
 | `POST /auth/logout` | public | — | 清 Cookie(令牌本身仍有效,如需作废用 logout-all) |
 | `POST /auth/logout-all` | user | — | 令牌版本 +1,该账户全部令牌立即失效 |
 | `GET /auth/me` | public | — | `{user|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}, unread}` |
+| `GET /auth/sessions` | user | — | 我的登录设备 `{sessions:[{id,ua,ip,createdAt,lastSeenAt,current}]}` |
+| `DELETE /auth/sessions/:id` | user | — | 单独踢掉某台设备(该会话令牌立即失效,缓存 ≤15s);不存在 404 |
 | `POST /auth/password` | user | body `{oldPassword,newPassword}` | 改自己的密码(旧密码计入登录限流);env 管理员不可改 |
 | `GET /site` | public | — | 公开站点配置(站点名/主题/启动页/图标/时区/guestBrowse) |
 | `GET /branding/icon` | public | — | 站点图标(带版本,可长缓存) |
@@ -193,6 +205,8 @@ node cli/pgs.mjs key file <id> --ttl 24h
 }
 ```
 `theme.preset` 必须在白名单;`splash.mode=url` 必须 `https://` 且时长 800~20000ms;`gate.level` 1~4、`passHours` 1~168、`games` 非空子集、`sequence` 3~8 个 0~11。
+
+**会话**:登录签发的令牌带会话 id,`POST /auth/logout` 会删除当前会话;Cookie 剩余寿命不足一半时自动续期(滑动续期,`Authorization` 头请求不续期)。门禁通行证按 `GATE_BIND`(ua/ip/off)绑定来源。
 
 ---
 
@@ -260,6 +274,9 @@ node cli/pgs.mjs key file <id> --ttl 24h
 - `reprocess` 需 `media.edit`;`count`/`ids` 任意登录用户(只读,用于"全选"计数与取 id)。
 - 响应:`{affected, purge?, failed?, results?}`;移动是逐项结果,单个失败不影响其它。
 
+**批量动作补充**:`action` 还支持 `note`(`{note}`)、`retention`(`{compatRetentionDays}`)、`download`(`{ids, password?, expireHours?}`,生成打包任务,需 `share` + `original`)、`count`、`ids`;`delete/reprocess/note/retention` 返回逐项 `results:[{id,ok,error?}]`。`scope` 模式一次最多解析 20000 个。
+`GET /media?total=1` 的总数缓存 10 秒(媒体变化时清空)。
+
 ---
 
 ## 5. 上传与导入
@@ -319,9 +336,13 @@ body `{urls: string[] | url: string, album?, dir?, storage?, duplicate?, keepNam
 body `{hashes: string[](≤5000), album?, dir?}` → `{existing:[{hash,id,album}]}`。
 **带上 `album` 或 `dir` 时只比对目标相册**(并发同步的正确用法);都不带 = 全库比对(只判"库里有",不代表目标相册有)。
 
+不带 `album`/`dir` 时只返回你有权查看的相册里的命中。
+
 ### 5.5 服务器路径导入 `POST /media/import`(`album.mount`)
 
 body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), concurrency?, duplicate?, note?}`;单次 ≤20000 个文件;返回 `{target, summary, results:[仅错误前 200 条]}`。符号链接与无权限文件会被跳过。
+
+`background:true`:立即返回 `kind=import` 的任务(进度见 `GET /jobs/:id`,重启后自动恢复;有失败项时写一张横幅),避免大目录导入被反代超时打断。
 
 ### 5.6 视频截图(原画质抽帧)
 
@@ -357,7 +378,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | `GET /media-timeline` | public | — | `{months:[{m:"2026-12",n:42}]}`(按可见范围,5s 缓存) |
-| `GET /media-days` | public | `?month=YYYY-MM`, `?by=upload\|sort`, `?tz=IANA` | `{month,days:{"01":3},min,max}` |
+| `GET /media-days` | public | `?month=YYYY-MM`, `?by=upload\|sort`, `?tz=IANA`, `?album=`, `?recursive=1` | `{month,days:{"01":3},min,max}`;`GET /media-timeline` 同样支持 `album/recursive` |
 
 ---
 
@@ -382,7 +403,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | `GET /keys` | keys | — | 全部密钥(全局 + 单文件,只给 `hint`) |
-| `POST /keys` | keys | body `{key?, label?, expires:"never"\|"24h"\|"custom", ttlHours?}` | 创建/更新**全局**密钥;响应里的 `key` 是唯一一次明文 |
+| `POST /keys` | keys | body `{key?, label?, expires:"never"\|"24h"\|"custom", ttlHours?}` 或 `{rotate:true, id?, keepHours?=24, key?, expires?}` | 创建/更新**全局**密钥;响应里的 `key` 是唯一一次明文。`rotate` = 轮换:旧密钥在 `keepHours`(0~720)窗口内继续有效,`GET /keys` 里 `rotating:true`;有多把全局密钥时必须给 `id` |
 | `DELETE /keys/:id` | keys | — | 按 id 删 |
 | `DELETE /keys?key=<明文>` | keys | — | 按明文删(兼容旧写法,明文会进访问日志,推荐下面的 POST) |
 | `POST /keys/revoke` | keys | body `{key}` | 按明文吊销(推荐) |
@@ -471,7 +492,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| `POST /jobs/fetch` | upload | body `{urls[] \| url, album?, dir?, storage?, duplicate?, keepName?, note?, background?}` | 每任务 ≤ `FETCH_MAX_URLS` 条;每用户进行中 ≤ `FETCH_USER_ACTIVE_MAX`;任务完成/失败都会写一条横幅(`background` 目前不生效,没有关闭参数;批量脚本请自行聚合) |
+| `POST /jobs/fetch` | upload | body `{urls[] \| url, album?, dir?, storage?, duplicate?, keepName?, note?, notify?, batchId?}` | 每任务 ≤ 2000 条;每用户进行中 ≤ 10 个。`notify`:`errors`(默认,仅失败时写一张汇总)\|`summary`(成功失败都汇总)\|`none`\|`each`(逐任务);同一 `batchId`(无则同一目标相册)的未确认横幅合并为一张 |
 
 > 同源同步版本是 `POST /media/upload-url`(§5.3);`/jobs/fetch` 是"关掉页面也继续下"的后台版。
 
@@ -484,6 +505,8 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | `POST /jobs/:id/background` | user | — | 标记后台执行(打包完成用全局横幅提示) |
 | `POST /jobs/:id/retry` | user | — | `fetch` 重试失败链接;`extract` 重试解压(压缩包已被清除 → 409) |
 | `DELETE /jobs/:id` | user | — | 上传中 = 放弃并删分片;解压/下载中 = 中止(已入库文件保留);已结束 = 删记录与残留;`pack` = 删除打包产物 |
+
+- 任务种类 `extract|pack|fetch|import`。`GET /jobs?batch=<batchId>` 返回该批全部直链任务与汇总 `{items,summary:{jobs,active,totalFiles,doneFiles,failed}}`。
 
 ### 12.4 打包分享(ZIP)
 
@@ -504,8 +527,9 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 |---|---|---|---|
 | `GET /banners` | user | — | 当前账户未确认的横幅(打包完成 / 解压失败等) |
 | `POST /banners/:id/ack` | user | — | 确认后永久消失(按账户记录);不存在 404 |
+| `POST /banners/ack-all` | user | body `{kind?, before?}` | 全部确认(仅自己的) |
 
-> 横幅存 `pgs_banners`;只有确认才消失,不随页面刷新消失。已确认记录 30 天后清理。`GET /banners` 固定返回**最多 50 条**未确认记录,没有分页/总数;前端一次显示最早一条,其余以"还有 N 条待确认通知"折叠。
+> 横幅存 `pgs_banners`;只有确认才消失。已确认记录 30 天后清理。`GET /banners?limit=&cursor=` 返回 `{items,total,nextCursor}`;`POST /banners/ack-all` 可带 `{kind?, before?}` 批量确认。
 
 ### 12.6 打包下载直链 `GET /s/[token]/[[...name]]`
 
@@ -520,7 +544,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| `POST /online-shares` | share | body `{kind:"album"\|"media", target:<code\|id>, hours}` | `hours` 必填,5 分钟 ~ 365 天;`_unsorted` 不可分享;文件必须 `status=ready` |
+| `POST /online-shares` | share | body `{kind:"album"\|"media", target:<code\|id>, hours, password?, only?, allowDownload?}` | `hours` 必填,5 分钟 ~ 365 天;`password` 4~32 位;`only`=`image`\|`video`;`allowDownload:true` 时响应多一个**仅返回一次**的 `downloadKey`(分享级,撤销分享即失效);`_unsorted` 不可分享;文件必须 `status=ready` |
 | `GET /online-shares` | share | `?kind=album\|media`, `?target=<code\|id>` | 非 admin 只看自己创建的(≤500 条);DTO 含 `url`、`expiresAt`、`expired`、`views`、`targetMissing` |
 | `PATCH /online-shares/:id` | share | body `{hours}` | 从现在重新计时 |
 | `DELETE /online-shares/:id` | share | — | 立即失效 |
@@ -541,6 +565,9 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 - **分享范围**:根相册 + 其 `visibility=public` 的子孙;**私密子相册连同整棵子树都不分享**,响应只给 `hiddenChildCount/hiddenTotal` 数量,不泄露名称与 code。
 - 文件分享只有高清预览与视频流,**没有原文件下载**,也不含 EXIF/备注/存储路径。
 - 无效/过期令牌统一 **404**(不区分),按 IP 限流。
+
+- 口令分享:未解锁时返回 401 `share_password_required`;`POST /share/:token/unlock {password}` 成功后种下仅限该分享路径的 Cookie(≤12 小时),错误返回 401 `share_password_wrong`,按 IP 限流。
+- `GET /share/:token/m/:id/file?key=<downloadKey>`:下载原文件(仅 `allowDownload` 分享,否则 404;密钥错 403;写审计 `share.download`)。
 
 ---
 
@@ -641,6 +668,10 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 - 返回 `{items:[{…媒体DTO, distance, similarity}], total, page, pages, size, state}`;`state.indexed/total` 对无 `browse.private` 的账户恒为 0(不暴露实例规模)。
 - 限流:每账户/IP 60 次/分钟。
 
+- `POST /similar/by-upload`(user,multipart 一张图,≤40MB,不落库)→ `{items:[…, similarity]}`。
+- `GET /similar/duplicates?album=`(user)→ `{groups:[{keep, items[]}], compared, truncated}`;每组 `keep` 为建议保留项(分辨率最高、体积最大);最多比较 5000 张,缺指纹的就地补算(每次 ≤300)。
+- `POST /similar/rebuild`(status)丢弃内存索引并重试此前无法计算的图片。
+
 ---
 
 ## 19. 系统状态与健康检查(`api/admin.ts`)
@@ -657,6 +688,11 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | `GET /security/watermark` | users | `?code=U-XXXXXX` | 水印短码反查账户 |
 
 - 另有容器级 liveness:`GET /api/health`(不在 `/api/v1` 下)→ `{ok:true,status:"ok"}`;启动期致命配置错误(如生产仍用弱口令)时返回 503 `config_error`。
+
+- `GET /audit?limit=&day=YYYY-MM-DD&action=`(status):敏感操作审计(`DATA_DIR/logs/audit.log`)。
+- `/status` 另含 `capacity{bytesPerDay,daysLeft,level}`、`similar{indexed,total,tier,pausedReason}`、`webdav{inflight,lastError}`;`/health/ready` 另含 `checks.singleInstance`。
+- 未生成的缩略图返回占位 SVG(`x-pgs-state: processing`,弱 ETag,可 304)。
+- WebDAV 相册的派生图默认存本地(首次浏览从远端拉原图一次);`derived:"webdav"` 把派生图也放远端(省本地空间、费带宽)。
 
 ---
 

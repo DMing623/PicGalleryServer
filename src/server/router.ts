@@ -50,7 +50,7 @@ function match(segs: string[], parts: string[]): Record<string, string> | null {
       try {
         params[segs[i].slice(1)] = decodeURIComponent(parts[i]);
       } catch {
-        // 非法的 % 转义:返回 400 而不是 500(issue §3.1)
+        // 非法的 % 转义:返回 400 而不是 500
         throw E.badRequest("路径参数编码无效");
       }
     } else if (segs[i] !== parts[i]) return null;

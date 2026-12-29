@@ -57,10 +57,12 @@ route("POST", "/share/:token/unlock", "public", async (ctx) => {
 /** 原图下载(A5):仅当分享开启了下载,且给出分享级密钥;留审计 */
 route("GET", "/share/:token/m/:id/file", "public", async (ctx) => {
   const s = await open(ctx);
+  // 未开启下载的分享与「不提供原文件」保持一致:404
+  if (!s.row.allowDownload) throw E.notFound("文件不存在");
   const r = await shareMedia(s, ctx.params.id);
   if (!checkShareDownloadKey(s, ctx.q.get("key"))) {
     count(`sharebad:${ctx.ip}`);
-    throw E.forbidden("该分享未开启下载,或下载密钥错误");
+    throw E.forbidden("下载密钥错误");
   }
   audit({ actor: null, ip: ctx.ip, action: "share.download", target: `${s.row.id}:${r.id}`, result: "ok", requestId: ctx.requestId });
   return serveMedia(ctx.req, r.id, "file", null, { shareOk: true, shareDownload: true });

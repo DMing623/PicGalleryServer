@@ -80,7 +80,7 @@ route("POST", "/auth/password", "user", async (ctx) => {
   const np = str(body.newPassword, "newPassword");
   validatePasswordStrength(np);
   await db.update(users).set({ passwordHash: await hashPassword(np) }).where(eq(users.id, row.id));
-  // 改密码后让所有旧令牌失效(issue §1.4)
+  // 改密码后让所有旧令牌失效
   await bumpTokenVersion(row.id);
   return { changed: true, reloginRequired: true };
 });
@@ -106,7 +106,7 @@ route("GET", "/branding/icon", "public", async () => {
 });
 
 route("POST", "/settings/icon", "settings", async (ctx) => {
-  // 边收边截断:图标上限 2MB,不先写完整文件再检查(issue §1.8)
+  // 边收边截断:图标上限 2MB,不先写完整文件再检查
   const { files } = await parseUpload(ctx.req, 2 * 1024 * 1024);
   const f = files[0];
   if (!f) throw E.badRequest("缺少图标文件(multipart 字段名任意)");

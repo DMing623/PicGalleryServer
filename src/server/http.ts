@@ -71,7 +71,7 @@ export function fail(err: unknown, requestId?: string): Response {
   );
 }
 
-/** 读取 JSON 请求体,带体积上限与 Content-Type 校验(issue §1.8) */
+/** 读取 JSON 请求体,带体积上限与 Content-Type 校验 */
 export async function readJson<T = Record<string, unknown>>(req: Request): Promise<T> {
   const limit = Math.max(8 * 1024, config.jsonBodyMaxKb * 1024);
   const declared = Number(req.headers.get("content-length") ?? "");

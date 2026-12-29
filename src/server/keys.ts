@@ -11,7 +11,7 @@ import { E } from "./http";
  */
 
 const hashKey = (k: string) => createHash("sha256").update(k).digest("hex");
-/** 密钥最小长度:挡住低熵爆破(issue §1.5/§10.5) */
+/** 密钥最小长度:挡住低熵爆破 */
 const KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 /** 解析过期参数(全局密钥与单文件密钥共用):never | 24h | custom(+ttlHours) */
@@ -167,7 +167,7 @@ export async function deleteKeyByValue(key: string): Promise<boolean> {
 }
 
 /**
- * 验证密钥。countUse=false 用于 Range 续传请求,避免重复计数。一次往返同时完成校验与计数(issue §1.5)。
+ * 验证密钥。countUse=false 用于 Range 续传请求,避免重复计数。一次往返同时完成校验与计数。
  * mediaId:正在访问的文件。全局密钥对任何文件有效;单文件密钥只对其绑定的文件有效。
  * 不传 mediaId 时只认全局密钥(单文件密钥无法脱离文件验证)。
  */

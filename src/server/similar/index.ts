@@ -395,6 +395,20 @@ export async function rankUploaded(file: string): Promise<Ranked[]> {
 /** 库内查重(A6):指纹距离比 ≤ 4% 的图片归为一组;一次最多比较 5000 张 */
 export async function findDuplicates(albumId: string | null | undefined): Promise<{ groups: string[][]; compared: number; truncated: boolean }> {
   const LIMIT = 5000;
+  // 后台索引器还没补到的图片就地补算(每次最多 300 张),结果不依赖索引进度
+  const missing = await db
+    .select({ id: media.id })
+    .from(media)
+    .leftJoin(mediaPhash, eq(media.id, mediaPhash.mediaId))
+    .where(and(eq(media.kind, "image"), eq(media.status, "ready"), isNull(media.missingAt), isNull(mediaPhash.mediaId), albumId ? eq(media.albumId, albumId) : undefined))
+    .limit(300);
+  if (missing.length && pressure() === "normal") {
+    const blocks = await policyBlocks();
+    for (const m of missing) {
+      const hex = await computeHash(m.id, blocks).catch(() => "");
+      if (hex !== null) await saveHash(m.id, hex).catch(() => undefined);
+    }
+  }
   const rows = await db
     .select({ id: mediaPhash.mediaId, h: mediaPhash.hash })
     .from(mediaPhash)

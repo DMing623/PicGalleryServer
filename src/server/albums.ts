@@ -34,7 +34,7 @@ interface Tree {
   byId: Map<string, AlbumRow>;
   byCode: Map<string, AlbumRow>;
   children: Map<string | null, AlbumRow[]>;
-  /** 游客可见(自身及全部祖先 public)的相册 id 集合,随树一起缓存(issue §6.2) */
+  /** 游客可见(自身及全部祖先 public)的相册 id 集合,随树一起缓存 */
   publicIds: Set<string>;
   at: number;
 }
@@ -53,7 +53,7 @@ export function invalidateAlbums() {
 
 /**
  * 媒体数量变化(每个文件入库都会调用):防抖失效,避免批量上传期间
- * 每个文件都触发一次全表聚合(issue §6.3)。
+ * 每个文件都触发一次全表聚合。
  */
 let statsTimer: NodeJS.Timeout | null = null;
 export function invalidateMediaCaches() {
@@ -573,7 +573,7 @@ function ancestorMountOf(roots: Map<string, AlbumRow>, rootPath: string | null):
 }
 
 /**
- * 挂载路径白名单校验(issue §1.10):
+ * 挂载路径白名单校验:
  *  - 先 realpath,避免用符号链接逃出白名单;
  *  - 白名单为空时不再"完全不限制",而是只允许 DATA_DIR 与约定目录(/photos、/mnt、/media、/srv、/home、/volume1)
  *    以及它们的子目录;确实需要更宽范围请显式配置 ALLOWED_MOUNT_ROOTS。
@@ -594,7 +594,7 @@ export async function assertMountAllowed(abs: string): Promise<string> {
   return real;
 }
 
-/** 检查是否与已挂载目录存在祖先/后代重叠(两棵树会互相抢文件,见 issue §1.10) */
+/** 检查是否与已挂载目录存在祖先/后代重叠(两棵树会互相抢文件,) */
 async function assertNoOverlap(real: string) {
   const rows = await db.select({ rootPath: albums.rootPath, name: albums.name }).from(albums).where(eq(albums.kind, "mounted"));
   for (const r of rows) {
@@ -711,7 +711,7 @@ export async function deleteMediaByIds(
   // 未勾选「同时删除源文件」时,默认把记录移入黑名单(源文件保留在服务器上)
   const block = opts.block ?? !purge;
   const failed: Array<{ id: string; error: string }> = [];
-  // 只读挂载目录里的文件不属于本系统,即使管理员勾了 purge 也不能物理删除(issue §1.10)。
+  // 只读挂载目录里的文件不属于本系统,即使管理员勾了 purge 也不能物理删除。
   // 这里直接整体拒绝,而不是「删记录、留文件」——后者会让用户以为已删除,且下次扫描又把文件重新入库。
   if (purge) {
     const t = await loadTree();
@@ -729,7 +729,7 @@ export async function deleteMediaByIds(
     const chunk = ids.slice(i, i + 500);
     const rows = await db.select().from(media).where(inArray(media.id, chunk));
     if (!rows.length) continue;
-    // 1) 先把「黑名单 + 删除记录」放进同一事务:任何一步失败都不会留下半截状态(issue §2.4)
+    // 1) 先把「黑名单 + 删除记录」放进同一事务:任何一步失败都不会留下半截状态
     await db.transaction(async (tx) => {
       if (block) {
         // 文件优先级低于文件夹:已被整个文件夹屏蔽的路径不再单独写入黑名单
@@ -753,7 +753,7 @@ export async function deleteMediaByIds(
     cancelRetry(chunk); // 退避重试中的已删除媒体不再入队
     await deleteKeysForMedia(chunk).catch(() => undefined); // 该文件的单文件密钥随之失效
     await deleteFavoritesForMedia(chunk).catch(() => undefined); // 各用户收藏夹里指向它的标识随之清除
-    // 2) 事务提交后再动物理文件:失败只记录并返回,不再"静默继续"(issue §2.4)
+    // 2) 事务提交后再动物理文件:失败只记录并返回,不再"静默继续"
     for (const r of rows) {
       if (purge) {
         try {
@@ -832,7 +832,7 @@ function localKey(abs: string): string {
 
 /**
  * 把挂载相册(ext)里的文件真正移动到目标相册所在目录。
- * 返回新的 storageKey/filename;不需要移动时返回 null;移动失败会抛错(issue §2.2)。
+ * 返回新的 storageKey/filename;不需要移动时返回 null;移动失败会抛错。
  *
  * 顺序很重要:先移动文件,成功后才由调用方更新数据库。旧实现先改库后搬文件,
  * 搬失败时库里指向旧目录,下一次扫描会把记录当成"消失"而删掉。
@@ -1139,7 +1139,7 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
       // 受管相册的文件属于本系统自己的数据,删除相册时一并物理删除(不进入黑名单)
       await deleteMediaByIds(rows.map((r) => r.id), true, { user: opts.user, block: false });
     } else {
-      // 媒体移交父相册:受管相册(local)必须真正搬文件,否则目录与归属脱节且永远无法清理(issue §2.6)
+      // 媒体移交父相册:受管相册(local)必须真正搬文件,否则目录与归属脱节且永远无法清理
       const rows = await db.select().from(media).where(eq(media.albumId, a.id));
       for (const r of rows) {
         let storageKey = r.storageKey;
@@ -1251,7 +1251,7 @@ const scanLocks: Set<string> = (g.__pgsScanLocks ??= new Set());
 
 const SKIP_DIR = /^(\.|@eaDir|#recycle|\$RECYCLE\.BIN|System Volume Information|node_modules$|lost\+found)/i;
 
-/** 软删除宽限期:文件连续缺失超过该时长才真正清理记录(issue §2.1) */
+/** 软删除宽限期:文件连续缺失超过该时长才真正清理记录 */
 const MISSING_GRACE_MS = 7 * 86_400_000;
 
 interface ScannedFile {
@@ -1374,7 +1374,7 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
     } else if (old.missingAt) {
       revived.push(old.id);
     } else if (old.size !== f.size || (old.mtimeMs !== null && old.mtimeMs !== f.mtimeMs)) {
-      // 变更检测用 (size, mtime):同尺寸覆盖也能被发现(issue §2.3)
+      // 变更检测用 (size, mtime):同尺寸覆盖也能被发现
       changed.push(old.id);
       await db.update(media).set({ size: f.size, mtimeMs: f.mtimeMs, status: "pending" }).where(eq(media.id, old.id));
     }
@@ -1413,7 +1413,7 @@ async function scanOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: num
     const total = existing.length;
     const ratio = total ? newlyGone.length / total : 0;
     if (total >= config.scanPruneMinCount && ratio > config.scanPruneMaxRatio) {
-      // 目录暂时为空 / 盘没挂上:中止清理,保留全部记录,让管理员确认(issue §2.1)
+      // 目录暂时为空 / 盘没挂上:中止清理,保留全部记录,让管理员确认
       throw new Error(
         `检测到 ${newlyGone.length}/${total} 个文件消失(${Math.round(ratio * 100)}%),已中止清理并保留现有记录。` +
           `若确属预期(如批量删除),请调大 SCAN_PRUNE_MAX_RATIO 或手动删除后再扫描。`,

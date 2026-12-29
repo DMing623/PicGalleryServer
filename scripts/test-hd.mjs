@@ -296,7 +296,7 @@ async function main() {
   section("4. 并发转换合并");
   const cId = await upload(admin, pub.code, await makeImage(3200, 2200), "concurrent.jpg");
   await waitReady(admin, cId);
-  // /status 有 5 秒缓存(issue §6.3),前后两次读取可能命中同一快照而算出 0 差值。
+  // /status 有 5 秒缓存,前后两次读取可能命中同一快照而算出 0 差值。
   // 这里先等缓存过期取基线,再在并发结束后等缓存过期取结果。
   const hdStats = async () => {
     await new Promise((r) => setTimeout(r, 5200));

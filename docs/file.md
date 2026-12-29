@@ -75,6 +75,9 @@
 - 失败限流常量:IP 10 次 / 用户名 20 次 / 10 分钟;`bump()` 在长期攻击时滚动窗口,`FAIL_MAP_MAX=10000`。
 - **已知取舍(不是 bug,但改动时注意)**:`clearLoginFailures` 在任一次成功登录后清掉**整个 IP 桶**,因此"知道一个有效账户"的攻击者可以把 IP 维度重置为 0,跨账户爆破只剩用户名维度(20 次/10 分钟)约束;如需更严,应只清 `(username, ip)` 组合。
 
+**会话(S4–S6 相关)**:`userFromToken` 同时用于 Bearer 与 Cookie;带 `sid` 的令牌要求 `sessions.ts#sessionAlive`(15s 缓存),旧的无 `sid` 令牌仍只看 `tokenVersion`。`renewCookie` 在剩余寿命过半后重签。`bumpTokenVersion` 同时删光会话。
+`sessions.ts`:增删查与 `last_seen_at` 节流(5 分钟)。`audit.ts`:串行追加写,失败只告警。`log.ts`:`setupLogging` 仅在 json 模式改写 console;`router.ts#dispatch` 用 `requestContext.run` 包住整个请求。`instance-lock.ts`:15s 心跳、45s 过期,同机死进程的锁直接接管。
+
 ### 1.5 `src/server/settings.ts`
 
 - 站点设置存 `pgs_settings` 单行 JSON(`key="site"`),`getSite()` 5s 缓存挂在 `globalThis.__pgsSiteCache`(页面与路由 bundle 共享);`patchSite(patch)` 深合并后校验再落库。
@@ -137,6 +140,8 @@
   - 星座暗号:`POST /gate/sigil` 比对点击历史与 `site.gate.sequence`,**无论成败都返回 200 且无线索**,按 IP 限流 90 次/分钟。
   - 全站暗号失败总闸:每小时累计 ≥200 次后窗口内拒绝一切暗号;`/gate/revoke` 自增 `epoch` 使所有旧证立即失效。
 - `isGateExempt(parts)`:`auth/gate/share/branding/site/health` 首段豁免;`/api/v1/media/:id/file?key=` 按 `router.ts` 的特例放行。
+
+通行证载荷含 `o`(来源哈希,`GATE_BIND`),换浏览器(ua)或换网段(ip)需重过门禁;升级前签发的无 `o` 通行证在开启绑定时失效。
 
 ---
 
@@ -252,6 +257,10 @@
 - `baseUrl(req)`:优先 `PUBLIC_BASE_URL`;否则用请求头拼,但必须过 `ALLOWED_HOSTS` 白名单,伪造 Host 时回落到请求自身 host(防链接投毒 / 水印缓存被刷爆);`hostTrusted(req)` 决定能否把 host 作为缓存键。
 - `mediaDays(user, month, tz, by)`:按站点时区把"日历日"换算成 UTC 区间,单条 SQL 聚合每天计数;`mediaTimeline` 按月聚合(5s `keyedAsyncCache`,按可见集合分桶)。
 
+- `resolveScopeIds` 走 `listMedia({idsOnly})`:与列表同一套 where,一次 SQL 取 id(上限 20000)。
+- `total` 经 `async-cache.ts#totalCache` 缓存 10s,`invalidateMediaCaches` 清空。
+- `mediaDays` 的每天一列**必须起别名**:SQLite 代理按列名取值,同名表达式会被合并。
+
 ### 3.7 `src/server/media/upload.ts` / `chunks.ts`
 
 - `parseUpload(req, maxBytes?)`:busboy 流式 multipart,边收边写临时文件并算 SHA-256;文件字段名任意、可多文件;表单单字段进 `fields`(与 query 合并供 `album/dir/storage/...` 使用);受 `MAX_UPLOAD_MB` 与磁盘剩余约束。
@@ -321,6 +330,8 @@
 - Range:支持 `bytes=start-end`、`bytes=start-`、`bytes=-suffix` → 206;非法/越界 416 + `Content-Range: bytes */<size>`;`If-None-Match` → 304、`If-Range` 匹配才 206;`Accept-Ranges: bytes`、`X-Accel-Buffering: no`;`stream` 缓存 `private, max-age=3600, no-transform`,原文件 `private, no-store, no-transform`。
 - 流式输出支持背压,客户端断开(`AbortSignal`/`cancel`)立即 destroy 底层句柄或 S3/WebDAV 流。
 - **安全特例**:`router.ts` 允许 `GET /media/:id/file?key=…` 绕过入口门禁;密钥无效时这里直接 403,**绝不回落成预览图**。
+
+`opts.shareDownload`:分享接口已校验分享级密钥,此时忽略 `?key=`、允许返回原文件。缩略图占位带弱 ETag。
 
 ### 4.2 `src/server/hd/service.ts`
 
@@ -404,6 +415,8 @@
   - 每完成一个文件静默刷新前端相册;**任务完成/失败都会写一条全局横幅**(目前没有关闭参数,`background` 字段未生效;批量脚本需要自行聚合)。
 - `createZipFetchJob(user, {url, password?, album, storage, autoSub, duplicate, keepName})`:校验后登记 `kind=extract, status=downloading`(`params.source="url"`),`downloadArchive` 校验 ZIP 魔数/大小/磁盘 → `jobs/<id>/data.part` → 改名 `archive.zip` → `queued` → `scheduleExtract`;下载失败清理目录、任务 `failed`(`clearedAt` 立即写入,不可重试,需重新提交);每人下载中 ≤3、全站 ≤10。
 
+`batchId` 写进任务参数,用作横幅 `dedupe_key` 与托盘折叠(`lib/jobs.ts#groupBatches`)。`archive/import.ts`:`kind=import`,与 fetch 共用串行泳道,重启时强制 `duplicate=skip` 重跑。
+
 ### 6.4 `src/server/archive/jobs.ts` + `maintenance.ts`
 
 - `jobs.ts`:任务 DTO(`jobDto`)、`paramsOf/patchParams`、`mayTouch(row,user)`(本人或 admin)、实时进度 `live`(2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`、`listBanners/ackBanner`(需点击确认的全局横幅)、`patchJob`。
@@ -442,6 +455,8 @@
 - `rankSimilar(id)` 三档:`memory`(每图 24 字节,预算 = 内存上限 3% 夹在 8~96MB;64 位前缀距离 ≤22 粗筛、每桶 ≤400,再完整哈希精排)、`stream`(放不进预算/压力高时按主键每页 4000 流式比较,2.5s/1.2s 预算,超时 `partial=true`)、`busy`(critical 直接提示);排名缓存 90s、≤40 条,**可见性过滤每次重做**;结果 ≤200。
 - 接口 `GET /media/:id/similar`:先 `getVisible` 校验基准图,再用 `visibleMediaByIds` 对整份排名过滤后分页;游客返回的 `state.indexed/total` 置 0(不暴露实例规模);每用户/IP 每分钟 60 次。
 
+`rankHash` 为库内查询与 `rankUploaded`(临时图)共用;`findDuplicates` 前缀粗筛 ≤4 位、完整距离比 ≤4% 并查集分组;`rebuildSimilarIndex` 清索引并删除 `bits=0` 记录。
+
 ---
 
 ## 8. 密钥 / 黑名单 / 通知 / 收藏
@@ -453,6 +468,8 @@
 - 互斥:`key_hash` 全表唯一;全局密钥不能与有效期内的单文件密钥同值(自定义 → 409;随机撞上 → 重生成);过期单文件密钥先清除。
 - `verifyKey(key, countUse, mediaId?)`:过期惰性删除;全局密钥对任何文件有效,单文件密钥只对绑定文件有效,不传 `mediaId` 只认全局;`countUse` 时累计 `use_count/last_used_at`。
 - `deleteKeysForMedia/purgeExpiredKeys`(每小时,顺带清不存在文件的遗留密钥)、`listKeys`(含 `scope: global|file`、`filename`)、`deleteKeyById/ByValue`。
+
+`rotateKey`:新建一把(继承标签),旧行写 `rotated_at` 并把 `expires_at` 收紧到 `now+keepHours`,过期后走既有清理。
 
 ### 8.2 `src/server/blocklist.ts`
 
@@ -507,6 +524,8 @@
 - `api/prompts.ts`:列表(筛选/标签计数/分支先序)/导出 ZIP/导入/单条 CRUD。
 - `api/similar.ts`:公开,可见性同文件详情,按 IP/用户限流。
 
+`shares.ts`:`open()` 对口令分享检查 `pgs_share_<id>` Cookie(绑定口令哈希);`only` 在 `shareMedia`/`shareList` 过滤(子相册计数仍含全部类型)。
+
 ---
 
 ## 10. 前端(`src/app` / `src/components` / `src/lib`)
@@ -552,6 +571,9 @@
 - 基准:`scripts/bench/*`(内存/HD/队列/扫描/UI),基线 JSON 在 `bench/baseline-*.json`,CI `perf.yml` 手动或每周跑 `--quick --assert`。
 - 部署辅助:`test-docker.sh`、`test-compose.sh`、`bench-docker.sh`、`instabox-test.sh`、`webdav-instabox.sh`、`cleanup-image-versions.py`、`fetch-samples.mjs`。
 - **新增测试必须能被 CI 发现**(`test-unit.mjs` 遍历 `scripts/unit/*.test.mjs`),不依赖外网。
+
+- `gen-api-doc.mjs` / `lib/routes.mjs`:接口骨架、覆盖检查、OpenAPI;`check-docs.mjs` 同时核对 `docs/api.md` 与同名文件记录次数。
+- `test-mount.mjs`(挂载删除语义)、`test-share-scope.mjs`(分享范围/口令/下载)、`test-features.mjs`(会话、轮换、查重、导入、批次等),均已并入 `test-matrix.mjs`。
 
 ---
 

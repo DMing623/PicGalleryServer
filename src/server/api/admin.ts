@@ -55,7 +55,7 @@ route("DELETE", "/keys", "keys", async (ctx) => {
   return ok({ deleted: true }, { headers: DEPRECATED_KEY_HEADERS });
 });
 
-/** 推荐写法:密钥放 body,避免明文进访问日志(issue §1.5) */
+/** 推荐写法:密钥放 body,避免明文进访问日志 */
 route("POST", "/keys/revoke", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
   const k = typeof b.key === "string" ? b.key : "";
@@ -149,7 +149,7 @@ route("PATCH", "/users/:id", "users", async (ctx) => {
     const pw = str(b.password, "password");
     validatePasswordStrength(pw);
     set.passwordHash = await hashPassword(pw);
-    // 管理员重置密码后,该用户的所有旧令牌立即失效(issue §1.4)
+    // 管理员重置密码后,该用户的所有旧令牌立即失效
     set.tokenVersion = (row.tokenVersion ?? 0) + 1;
   }
   if (!Object.keys(set).length) throw E.badRequest("没有可更新的字段");
@@ -174,7 +174,7 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
 /* ---------- 系统 ---------- */
 
 /**
- * 健康检查(issue §3.1/§10.6):
+ * 健康检查:
  *  - /health       liveness:进程活着就返回 ok(供容器 HEALTHCHECK 用,不依赖数据库)
  *  - /health/ready readiness:数据库连通 + DATA_DIR 可写 + 磁盘剩余空间
  */
@@ -378,7 +378,7 @@ async function buildStatus(): Promise<Record<string, unknown>> {
 }
 
 route("GET", "/status", "status", async (ctx) => {
-  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3);同一时刻只允许一个在算,避免请求堆积
+  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒;同一时刻只允许一个在算,避免请求堆积
   let value: Record<string, unknown>;
   if (statusCache && Date.now() - statusCache.at < 5000) value = statusCache.value;
   else {
