@@ -437,7 +437,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
 | `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
 | `media.purge` | 物理删除源文件(含黑名单彻底删除) | admin | ✗ |
-| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册不能改 `readonly`/可见性/层级(需 `album.mount`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
+| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册与 WebDAV 相册(`storage=webdav`)不能改 `readonly`/可见性/层级/级联(需 `album.mount`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
 | `album.mount` | 挂载目录、目录浏览、扫描、服务器路径导入、详情里看存储路径/哈希、移除挂载相册 | admin | ✗ |
 | `notice.publish` | 发布/编辑/删除站点通知 | manager | ✗ |
 | `status` | 系统状态、安全事件 | manager | ✗ |
@@ -582,7 +582,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/全局会话数 ≤200 且**单用户 ≤8**,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
 - `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
 - `ingest.ts`:
-  - `resolveTarget({album,dir,storage})` → `{album,storage,dirKey}`:`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
+  - `resolveTarget({album,dir,storage}, actor)` → `{album,storage,dirKey}`(`actor` = 发起请求的用户 / null 游客 / `"internal"` 仅后台任务复查):非 internal 时目标相册必须对 actor 可见(不可见 = 404,不回显相册名);`dir=` 下新建子目录/子相册需 `album.mount`。`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
   - `ingestOne(file, target, {user,note,duplicate,keepName?})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名(默认同名自动加 `-4位随机` 后缀;`keepName=true` 即上传 UI「保留原文件名」时**绝不改名**,同名已存在 → 该文件返回 409 冲突错误,不覆盖) → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
     - **入库串行化(v1.3.5)**:外层包 `withHashLock(hash:albumId, ...)`,同一 `(hash, 相册)` 的入库互斥,消除"先查后插"的并发竞态(20 路并发同一文件曾入库 2 条)。未加数据库唯一约束,因为 `album_id` 可为 NULL 且历史数据可能已有重复。
   - `collectFiles / copyToTmp`:服务器路径导入使用。
@@ -650,7 +650,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `noteUploadActivity()`:每次入库(含失败)调用,重置自动清理倒计时。
 - **非损坏错误硬性排除**:凡是 `error` 以 `[LIMIT]`(像素或内存估算超限)或 `[INTERRUPTED]`(处理多次中断)开头的记录,属于资源限制或运行中断而非文件损坏,`corruptSummary()`、未指定 `ids` 的 `purgeCorrupt()` 与定时 `sweep()` 均将其排除,**绝不自动物理删除用户原文件**。
 - `corruptSummary(limit)`:返回 `{count, items[≤limit], autoPurgeHours, purgeInSec}`。
-- `purgeCorrupt(ids?)`:受管存储(local/webdav)连源文件删除(不进黑名单);挂载目录(ext)只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 相册管理 → 删除黑名单」恢复或(管理员)彻底删除。
+- `purgeCorrupt(ids?, {physical})`:**仅 local** 且 `physical`(路由里 = 调用者具备 `media.purge`;自动清理恒为 true)才连源文件删除(不进黑名单);WebDAV(用户云盘)、挂载目录(ext)与无 `media.purge` 时一律只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 相册管理 → 删除黑名单」恢复或(管理员)彻底删除。
 - `startCorruptSweeper()`:每 10 分钟检查,若「距上次上传 ≥ `CORRUPT_AUTO_PURGE_HOURS`」则自动清理真正的损坏文件;`0` 关闭。
 
 ### 6.14 `hd/*`(高清预览)
@@ -725,7 +725,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ```
 POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:init → PUT chunk×N → complete,合并后进入同一个 ingestOne
   parseUpload → 临时文件+sha256(体积上限 MAX_UPLOAD_MB,先查剩余磁盘)
-  resolveTarget(album|dir|storage)   ← 目标为只读挂载相册时直接 403
+  resolveTarget(album|dir|storage, actor)   ← 目标相册对 actor 不可见 → 404;目标为只读挂载相册时直接 403
   对每个文件(limiter(concurrency)): ingestOne
      去重 → uniqueKey → driver.put → INSERT pending → enqueue(priority)
   返回 {target:{album,albumName,storage}, summary, results[]}
@@ -997,7 +997,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒;同一时刻只允许一个在算)。`storage` 里的慢项(derived/cache 目录体积、WebDAV 按连接聚合与服务器配额)由 `admin.ts#slow()` **后台刷新、请求最多等 800ms**,未就绪时 `derivedBytes/cacheBytes` 为 `null`、`webdav.quotaPending=true`,前端显示「统计中…」(v1.6.20 修复 3 秒轮询导致遍历堆积、反代 524);没有 WebDAV 连接时完全不触碰 WebDAV 逻辑 |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
-| POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);受管存储连源文件删除,挂载目录只删登记并加入删除黑名单 |
+| POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);仅 local 且调用者具备 `media.purge` 时连源文件删除,WebDAV / 挂载目录 / 无 `media.purge` 只删登记并加入删除黑名单(绝不删远端) |
 
 ### 8.8 删除黑名单(仅 `media.delete`,即管理者及以上)
 

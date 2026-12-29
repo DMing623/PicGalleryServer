@@ -6,8 +6,8 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { db, isUniqueViolation, nullSafeEq } from "@/db";
 import { albums, media } from "@/db/schema";
-import { invalidateAlbums, invalidateMediaCaches, loadTree, assertMountAllowed, managedRelDir, type AlbumRow } from "../albums";
-import type { AuthUser } from "../auth";
+import { invalidateAlbums, invalidateMediaCaches, loadTree, assertMountAllowed, managedRelDir, visibleIds, type AlbumRow } from "../albums";
+import { can, type AuthUser } from "../auth";
 import { dirs } from "../config";
 import { E } from "../http";
 import { enqueue } from "../queue";
@@ -33,7 +33,14 @@ export interface IngestTarget {
   dirKey: string;
 }
 
-export async function resolveTarget(p: { album?: string | null; dir?: string | null; storage?: string | null }): Promise<IngestTarget> {
+/**
+ * actor:发起请求的用户(null=游客)。非 "internal" 时会做对象级校验:目标相册必须对该用户可见(不可见 = 404,不泄露存在性),
+ * dir= 自动创建挂载子目录/子相册需要 album.mount。"internal" 仅用于后台任务在创建时已校验过的目标复查。
+ */
+export async function resolveTarget(
+  p: { album?: string | null; dir?: string | null; storage?: string | null },
+  actor: AuthUser | null | "internal",
+): Promise<IngestTarget> {
   const wantStorage = p.storage ? p.storage : null;
   if (wantStorage && !isStorageCode(wantStorage)) throw E.badRequest("storage 只能是 local | webdav | ext");
   const t = await loadTree();
@@ -46,6 +53,10 @@ export async function resolveTarget(p: { album?: string | null; dir?: string | n
       .sort((a, b) => b.rootPath!.length - a.rootPath!.length);
     let cur = roots[0];
     if (!cur) throw E.badRequest("dir 不在任何已挂载的相册目录内,请先挂载", "dir_not_mounted");
+    if (actor !== "internal") {
+      const { allowed } = await visibleIds(actor);
+      if (allowed && !allowed.has(cur.id)) throw E.notFound("dir 不在任何已挂载的相册目录内,请先挂载");
+    }
     // 只读挂载相册(含其子目录)不允许通过 dir= 写入:与 album= 参数的校验保持一致
     if (cur.readonly) throw E.forbidden("该挂载目录是只读的,不能写入文件(可在相册设置里关闭只读)");
     const rel = path.relative(cur.rootPath!, abs);
@@ -53,9 +64,11 @@ export async function resolveTarget(p: { album?: string | null; dir?: string | n
       let walk = cur.rootPath!;
       for (const seg of rel.split(path.sep)) {
         walk = path.join(walk, seg);
-        await fs.mkdir(walk, { recursive: true });
         const tree = await loadTree();
         let child = (tree.children.get(cur.id) ?? []).find((c) => c.rootPath === walk);
+        // 新建服务器目录 / 挂载子相册等同于挂载操作:非内部调用必须具备 album.mount
+        if (!child && actor !== "internal" && !can(actor, "album.mount")) throw E.forbidden("在挂载目录下创建新子目录需要「挂载服务器目录」权限");
+        await fs.mkdir(walk, { recursive: true });
         if (!child) {
           const [created] = await db
             .insert(albums)
@@ -75,6 +88,11 @@ export async function resolveTarget(p: { album?: string | null; dir?: string | n
   if (p.album) {
     const a = t.byCode.get(p.album);
     if (!a) throw E.notFound(`相册不存在: ${p.album}`);
+    if (actor !== "internal") {
+      // 与 GET /media?album= 同口径:看不见的相册一律按「不存在」处理,响应里也不回显相册名
+      const { allowed } = await visibleIds(actor);
+      if (allowed && !allowed.has(a.id)) throw E.notFound(`相册不存在: ${p.album}`);
+    }
     if (a.kind === "mounted") {
       if (wantStorage && wantStorage !== "ext") throw E.badRequest("挂载相册的 storage 固定为 ext");
       if (a.readonly) throw E.forbidden("该挂载相册是只读的,不能写入文件(可在相册设置里关闭只读)");

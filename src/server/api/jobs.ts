@@ -28,10 +28,11 @@ async function mine(ctx: Ctx, id: string): Promise<JobRow> {
 
 /** 校验压缩包的目标:相册可见、非只读、自动建子相册需 album.manage;提前失败比解压到一半才失败友好 */
 async function checkArchiveTarget(ctx: Ctx, album: unknown, storage: unknown, autoSub: unknown) {
+  if (album !== undefined && album !== null && typeof album !== "string") throw E.badRequest("album 必须是相册代码字符串");
   const code = typeof album === "string" && album ? album : null;
   if (code) await resolveAlbum(code, ctx.user);
   if (autoSub === true && !can(ctx.user, "album.manage")) throw E.forbidden("自动创建子相册需要「管理相册」权限");
-  await resolveTarget({ album: code, storage: code ? null : typeof storage === "string" && storage ? storage : "local" });
+  await resolveTarget({ album: code, storage: code ? null : typeof storage === "string" && storage ? storage : "local" }, ctx.user);
 }
 
 /* ---------- 压缩包上传(分片 + 断点续传)与解压 ---------- */

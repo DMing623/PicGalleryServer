@@ -317,7 +317,7 @@ export async function createTask(body: Record<string, unknown>, user: AuthUser):
   const rounds = int(body.rounds, 1, LIMITS.rounds, 1);
   const targetAlbum = String(body.targetAlbum ?? "");
   // 提前校验目标相册(不存在 / 只读时直接报错,而不是生成完才丢图)
-  await resolveTarget({ album: targetAlbum || null });
+  await resolveTarget({ album: targetAlbum || null }, user);
   if (targetAlbum) await resolveAlbum(targetAlbum, user); // 目标相册必须对自己可见
   else if (!can(user, "browse.private")) throw E.badRequest("你无权查看「未归类」,请选择一个保存相册");
 
@@ -528,7 +528,7 @@ async function keep(data: Buffer, task: TaskDto, user: AuthUser, model: string):
     const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
     const res = await ingestOne(
       { name: `${fileModel(model)}_${stamp}_${randomBytes(3).toString("hex")}.${ext}`, mime: `image/${format}`, tmp, size: data.length, hash: createHash("sha256").update(data).digest("hex"), truncated: false },
-      await resolveTarget({ album: task.params.targetAlbum || null }),
+      await resolveTarget({ album: task.params.targetAlbum || null }, "internal"),
       { user, duplicate: "keep", note: task.params.saveNote ? task.params.prompt.slice(0, 2000) : "" },
     );
     if (!res.id) throw new UpstreamError(res.error || "图片入库失败");

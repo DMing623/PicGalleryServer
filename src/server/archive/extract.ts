@@ -160,7 +160,7 @@ async function runExtract(id: string): Promise<void> {
     const albumsBefore = tree0.rows.length;
     let baseTarget: IngestTarget;
     try {
-      baseTarget = await resolveTarget({ album: albumCode, storage: albumCode ? null : storage });
+      baseTarget = await resolveTarget({ album: albumCode, storage: albumCode ? null : storage }, "internal");
     } catch (e) {
       return await fail(row0, (e as Error).message, false);
     }
@@ -182,10 +182,10 @@ async function runExtract(id: string): Promise<void> {
       for (let i = 0; i < segs.length && !target; i++) {
         if (cur && cur.kind === "mounted") {
           // 挂载相册:在服务器目录下建同名文件夹,并在相册 UI 中以子相册链接显示(resolveTarget 负责 mkdir + 建挂载子相册)
-          target = await resolveTarget({ dir: path.join(cur.rootPath!, ...segs.slice(i)) });
+          target = await resolveTarget({ dir: path.join(cur.rootPath!, ...segs.slice(i)) }, "internal");
         } else cur = await childOf(cur, segs[i]);
       }
-      target ??= await resolveTarget({ album: cur!.code });
+      target ??= await resolveTarget({ album: cur!.code }, "internal");
       cache.set(key, target);
       return target;
     };

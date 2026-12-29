@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, dbKind, pingDb, rawQuery } from "@/db";
 import { users } from "@/db/schema";
-import { hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
+import { can, hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
 import { getMount, listMounts, quotaOf } from "../storage/webdav";
 import { E, json, readJson, str, intParam } from "../http";
@@ -372,7 +372,8 @@ route("GET", "/status/corrupt", "status", async (ctx) => corruptSummary(intParam
 route("POST", "/status/corrupt/purge", "media.delete", async (ctx) => {
   const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
   const ids = Array.isArray(body.ids) ? body.ids.map(String).slice(0, 5000) : undefined;
-  const r = await purgeCorrupt(ids?.length ? ids : undefined);
+  // 物理删除源文件(仅 local)需要 media.purge;没有该权限时只删登记并加入黑名单
+  const r = await purgeCorrupt(ids?.length ? ids : undefined, { physical: can(ctx.user, "media.purge") });
   invalidateMediaCaches();
   invalidateAlbums();
   return r;

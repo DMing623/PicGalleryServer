@@ -13,7 +13,7 @@
 
 # 一、真正的漏洞与越权
 
-## A0 [已复现·高] WebDAV 挂载相册绕过 `album.mount`：curator 可关闭只读、改成公开、往用户云盘写文件，并借 corrupt 通道**删除云端文件**
+## ✅ [已修复] A0 [已复现·高] WebDAV 挂载相册绕过 `album.mount`：curator 可关闭只读、改成公开、往用户云盘写文件，并借 corrupt 通道**删除云端文件**
 WebDAV 挂载落库是 `kind="managed", storage="webdav"`（不是 `kind="mounted"`），而 `PATCH /albums/:code` 的保护只写了：
 ```ts
 if (album.kind === "mounted" && !mayMount) { readonly/visibility/parent/cascade 一律 403 }
@@ -31,7 +31,7 @@ POST  /status/corrupt/purge                      → 200，远端 cur-broken.jpg
 即把 A2/A3 的后门接到 A0 上，**普通策展人不经管理员就能删掉管理员挂载的云盘文件、并把该目录公开**。文档 §8.13/§9（`album.mount` 才能改挂载相册 readonly/可见性）与 `perm s` 表都把「挂载管理」定为 admin 专有。
 修复：`PATCH /albums/:code` 的保护条件改成 `album.kind === "mounted" || isDavAlbum(album)`（并考虑 `parent`/`cascade` 同理）。
 
-## A1 [已复现·高] 上传类接口不校验目标相册可见性（对象级越权 + 私有相册名泄露）
+## ✅ [已修复] A1 [已复现·高] 上传类接口不校验目标相册可见性（对象级越权 + 私有相册名泄露）
 `media/ingest.ts#resolveTarget`（`album=` 分支）只做 `t.byCode.get(p.album)` 存在性判断，**没有** `visibleIds/browse.private` 校验；且会把 `albumName` 回显在响应里。
 
 复现（up1 已被移除 `browse.private`，`GET /albums` 返回空数组）：
@@ -56,7 +56,7 @@ project.md §7.7.1 原话：「createFetchJob：校验目标（**相册可见**/
 
 影响：只有 `upload` 权限的账号（无 `browse.private`）可向任意已知 code 的私有相册投毒、塞垃圾、白嫖存储；私有相册名通过响应泄露。
 
-## A2 [已复现·高] `media.delete`（curator）可物理删除源文件，绕过 `media.purge`（仅 admin）
+## ✅ [已修复] A2 [已复现·高] `media.delete`（curator）可物理删除源文件，绕过 `media.purge`（仅 admin）
 `api/admin.ts:372` `POST /status/corrupt/purge` 的 access 是 `media.delete`，内部 `purgeCorrupt()` → `deleteMediaByIds(..., purge=true)`。
 
 复现（cur1）：
@@ -67,7 +67,7 @@ POST   /status/corrupt/purge {}            → 200 {removed:1}   ← /app/data/a
 ```
 文档自相矛盾：§4.5 不变量表「`media.purge` 物理删除源文件（含黑名单彻底删除）= admin」，§8.7 却把该接口标为 `media.delete`。
 
-## A3 [已复现·中高] 同一后门可删除 **WebDAV 远端** 的用户自有文件（含无人值守定时清理）
+## ✅ [已修复] A3 [已复现·中高] 同一后门可删除 **WebDAV 远端** 的用户自有文件（含无人值守定时清理）
 `media/corrupt.ts#purgeCorrupt`：`owned = rows.filter(r => r.storage !== "ext")`，`webdav` 也在其中。
 
 复现：独立 WebDAV(6061) 挂载成相册 → 放 4KB 假 jpg → 处理失败进 corrupt
@@ -162,11 +162,11 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 # 二、功能与逻辑 bug（不带安全性质）
 
 1. **[已复现]** WebDAV 改名/移动纯 DB 变更（见 A6）。
-2. **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
+2. ✅ **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
 3. **[读码确认]** gate 判定在 401/403 之前：未登录访问受保护 API 返回 `403 gate_required` 而不是 `401 unauthorized`（客户端无法区分「没登录」和「没过门禁」）。
 4. **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
 5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
-6. **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
+6. ✅ **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
 7. **[读码确认]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
 8. **[读码确认]** 取消「运行中的解压」后异常路径（`extract.ts:264` 见 `canceled` 直接 return）不清理 `jobs/<id>/archive.zip`，`maintenance` 各分支都跳过它 → 永久占盘。
 9. **[读码确认]** 解压 `autoSub` 每个唯一目录都 `createManaged` + `loadTree()`（全表 SELECT），5 万空目录的 ZIP 会造成 O(n²) 与 5 万相册行（`MAX_ENTRIES=100_000` 只限条目数）。
@@ -213,8 +213,8 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 # 五、优化与新增功能建议
 
 **安全/权限**
-1. `resolveTarget` 统一接 `visibleIds(user)`（上传/抓帧/直链/导入/抓取全部走同一处），并校验 `album.readonly` 对 webdav 也生效。
-2. `corrupt/purge` 改成 `media.purge`，或把 `purgeCorrupt` 的物理删除限制为 `local` 且要求 `media.purge`；对 `webdav` 只允许「删除记录 + 加黑名单」，不要删远端。
+1. ✅ `resolveTarget` 统一接 `visibleIds(user)`（上传/抓帧/直链/导入/抓取全部走同一处），并校验 `album.readonly` 对 webdav 也生效。
+2. ✅ `corrupt/purge` 改成 `media.purge`，或把 `purgeCorrupt` 的物理删除限制为 `local` 且要求 `media.purge`；对 `webdav` 只允许「删除记录 + 加黑名单」，不要删远端。
 3. 客户端 IP：`TRUST_PROXY=0` 时不读 XFF；并且**取消**无头回落 `"local"`（改成「按 Cookie/会话计」或直接拒绝），对 `X-Real-IP` 增加「仅当 peer 是私网/本机」的判定（可通过 `PUBLIC_BASE_URL` 必须配置来强制）。
 4. 入口暗号：加入「全站失败总配额 + 指数退避 + 按 Cookie/IP 双维度」，或改成「暗号 + 服务器下发的一次性 nonce」，避免纯 IP 计数。
 5. 打包链路：`hasPassword` 与真实 `aes` 必须同源（解不出密码就让任务失败并告知）；打包与 `sharedAlbumIds` 统一用「只含 public 子相册」还是「含可见子相册」，一处定义。

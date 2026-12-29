@@ -145,7 +145,7 @@ route("POST", "/system/regenerate-derived", "media.edit", async () => {
 async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string) => string | null): Promise<Response> {
   try {
     if (!files.length) throw E.badRequest("请求中没有文件");
-    const target = await resolveTarget({ album: param("album"), dir: param("dir"), storage: param("storage") });
+    const target = await resolveTarget({ album: param("album"), dir: param("dir"), storage: param("storage") }, ctx.user);
     const concurrency = intParam(param("concurrency"), 4, 1, config.thumbConcurrency);
     const duplicate = param("duplicate") === "keep" ? "keep" : "skip";
     const note = can(ctx.user, "media.edit") ? param("note") ?? "" : "";
@@ -227,7 +227,7 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   const raw = Array.isArray(b.urls) ? b.urls.map(String) : typeof b.url === "string" ? [b.url] : [];
   const urls = raw.map((s) => s.trim()).filter(Boolean).slice(0, 50);
   if (!urls.length) throw E.badRequest("缺少 urls");
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const duplicate = b.duplicate === "keep" ? "keep" : "skip";
   const note = can(ctx.user, "media.edit") && typeof b.note === "string" ? b.note : "";
   const keepName = b.keepName === true || b.keepName === "1" || b.keepName === "true";
@@ -332,7 +332,7 @@ route("POST", "/media/exists", "upload", async (ctx) => {
   const hasTarget = b.album !== undefined || b.dir !== undefined;
   let where = inArray(media.hash, hashes);
   if (hasTarget) {
-    const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null });
+    const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null }, ctx.user);
     where = and(where, nullSafeEq(media.albumId, target.album?.id ?? null)) ?? where;
   }
   const rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
@@ -344,7 +344,7 @@ route("POST", "/media/import", "album.mount", async (ctx) => {
   const b = await readJson(ctx.req);
   const paths = Array.isArray(b.paths) ? b.paths.map(String) : typeof b.path === "string" ? [b.path] : [];
   if (!paths.length) throw E.badRequest("缺少 paths");
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const list = await collectFiles(paths, b.recursive !== false);
   if (list.length > 20000) throw E.badRequest("单次导入文件过多(上限 20000)");
   const concurrency = Math.min(config.thumbConcurrency, Math.max(1, Number(b.concurrency) || 4));

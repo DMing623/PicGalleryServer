@@ -243,7 +243,7 @@ export async function saveFrame(token: string, user: AuthUser, album: string | n
   if (job.saving) throw E.conflict("截图正在保存");
   job.saving = true;
   try {
-    const target = await resolveTarget({ album });
+    const target = await resolveTarget({ album }, user);
     const file: UploadedTmp = { name: job.filename, mime: "image/png", tmp: job.out, size: job.size, hash: await sha256File(job.out), truncated: false };
     const r = await ingestOne(file, target, { user, note: "", duplicate: "keep" });
     if (r.status === "error") throw E.conflict(r.error ?? "保存失败");
