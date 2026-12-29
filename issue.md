@@ -161,7 +161,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 # 二、功能与逻辑 bug（不带安全性质）
 
-1. **[已复现]** WebDAV 改名/移动纯 DB 变更（见 A6）。
+1. ✅ **[已复现]** WebDAV 改名/移动纯 DB 变更（见 A6）。
 2. **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
 3. **[读码确认]** gate 判定在 401/403 之前：未登录访问受保护 API 返回 `403 gate_required` 而不是 `401 unauthorized`（客户端无法区分「没登录」和「没过门禁」）。
 4. **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
@@ -223,7 +223,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 8. ✅ `syncEnvAdmin` 遇到同名 API 账户时**报错**而不是接管（与「改名冲突拒绝启动」保持一致）。
 
 **健壮性**
-9. webdav 的 rename/move 要么实现远端 `MOVE`，要么直接拒绝并提示「WebDAV 相册不支持改名/跨相册移动」——不要静默只改库。
+9. ✅ webdav 的 rename/move 要么实现远端 `MOVE`，要么直接拒绝并提示「WebDAV 相册不支持改名/跨相册移动」——不要静默只改库。
 10. 上传/直链/分片统一成「全局并发信号量 + 下载过程周期性磁盘复查 + 每人配额」；`limiter` 提到模块级。
 11. 抽帧成品加「每用户/全局条目数与字节上限」，超限直接拒绝新的抽帧请求。
 12. `corrupt` 自动清理默认值改保守（例如 0=不自动），并对 webdav/ext 一律只加黑名单。
@@ -231,7 +231,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 **功能**
 14. 相册级 ACL（现在只有 public/private 两档 + 称号），至少支持「把某个私有相册授权给指定账号/访客组」——这能顺带解决 1.1 类问题的产品需求。
-15. 「移动/复制到…」对跨存储统一语义（复制 vs 移动），并在 UI 明确「WebDAV 只读」。
+15. ✅ 「移动/复制到…」对跨存储统一语义（复制 vs 移动），并在 UI 明确「WebDAV 只读」。
 16. 分享链接支持「随时失效/绑定 IP/次数上限」，以及到期前的提醒。
 17. 大库优化：`media-days`/`media-timeline` 加缓存或物化统计表；`/status` 已有 5s 缓存可复用同一套 `asyncCache`。
 18. 压缩包解压：`autoSub` 加「目录数量上限」与「只建一层」选项。

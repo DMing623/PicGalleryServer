@@ -906,8 +906,18 @@ export async function renameMediaFile(
     if (row.storage === "local") {
       return renameOnDisk(localAbs(row.storageKey), filename, localKey);
     }
+    if (row.storage === "webdav") {
+      throw E.badRequest("WebDAV 相册里的文件不支持重命名(远端不会同步改名,只改库会造成名称与云端不一致);如需改名请在云盘端操作后重新扫描", "webdav_unsupported");
+    }
     return { storageKey: row.storageKey, filename };
   });
+}
+
+/** WebDAV 文件(原件在用户云盘)不支持「移到其它相册」:只改库会让文件显示在 A 相册、实际躺在 B 的远端目录,且之后的删除会误删远端 */
+export function assertWebdavMovable(row: Pick<typeof media.$inferSelect, "storage" | "albumId">, targetAlbumId: string | null): void {
+  if (row.storage === "webdav" && targetAlbumId !== row.albumId) {
+    throw E.badRequest("WebDAV 相册里的文件不支持移动到其它相册(远端不会同步搬迁);请在云盘端移动后重新扫描", "webdav_unsupported");
+  }
 }
 
 /** 校验并规范化新文件名(不含路径分隔符、控制字符、前导点;保留原扩展名) */

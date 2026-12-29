@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { favorites, media } from "@/db/schema";
 import { can, issueStreamToken, type AuthUser } from "../auth";
-import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
+import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, assertWebdavMovable, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
 import { config } from "../config";
 import { applyCompatRetention, compatRetentionInfo, describePlayback, parseRetentionDays } from "./compat";
 import { E } from "../http";
@@ -475,6 +475,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>, us
   }
   // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删(issue §2.2)
   if (set.albumId !== undefined && set.albumId !== row.albumId) {
+    assertWebdavMovable(row, set.albumId);
     if (row.storage === "ext") {
       const moved = await relocateExtFile(row, set.albumId);
       if (moved) {
@@ -598,6 +599,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       for (const r of rows) {
         try {
           const set: Partial<typeof media.$inferInsert> = { albumId };
+          assertWebdavMovable(r, albumId);
           if (r.storage === "ext" && albumId !== r.albumId) {
             const moved = await relocateExtFile(r, albumId);
             if (moved) {
