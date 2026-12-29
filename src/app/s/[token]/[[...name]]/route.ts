@@ -14,6 +14,11 @@ import { hit, overLimit } from "@/server/rate";
 import { ensureReady } from "@/server/ready";
 import { clientIp } from "@/server/router";
 
+/** 单个分享链接同时进行的下载流上限:有效令牌不能被无限并发整包拉取(无效令牌另有按 IP 限流) */
+const MAX_STREAMS_PER_SHARE = 6;
+const g = globalThis as typeof globalThis & { __pgsShareStreams?: Map<string, number> };
+const streams = (g.__pgsShareStreams ??= new Map<string, number>());
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -69,7 +74,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
     // 只在完整下载 / 从头开始的请求上计数,断点续传的后续分段不重复计数
     if (start === 0) void db.update(jobs).set({ downloads: sql`${jobs.downloads} + 1`, lastDownloadAt: new Date() }).where(eq(jobs.id, row.id)).catch(() => undefined);
 
+    const cur = streams.get(row.id) ?? 0;
+    if (cur >= MAX_STREAMS_PER_SHARE) throw E.tooMany("该分享链接当前下载连接过多,请稍后再试", 10);
+    streams.set(row.id, cur + 1);
     const rs = createReadStream(file, { start, end });
+    rs.once("close", () => {
+      const n = (streams.get(row.id) ?? 1) - 1;
+      if (n <= 0) streams.delete(row.id);
+      else streams.set(row.id, n);
+    });
     req.signal.addEventListener("abort", () => rs.destroy(), { once: true });
     return new Response(Readable.toWeb(rs) as ReadableStream, { status: range ? 206 : 200, headers });
   } catch (e) {
