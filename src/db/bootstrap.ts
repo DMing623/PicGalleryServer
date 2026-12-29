@@ -228,6 +228,10 @@ ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "missing_at" timestamp with tim
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "compat_retention_days" integer;
 ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "media_id" text;
 ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "plain_key" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "password_hash" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "only_kind" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "allow_download" boolean DEFAULT false NOT NULL;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "download_key_hash" text;
 CREATE INDEX IF NOT EXISTS "pgs_albums_parent_idx" ON "pgs_albums" USING btree ("parent_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "pgs_albums_root_uq" ON "pgs_albums" USING btree ("root_path");
 CREATE INDEX IF NOT EXISTS "pgs_media_sort_idx" ON "pgs_media" USING btree ("sort_at","id");
@@ -488,6 +492,10 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" ("expires_at
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */
 const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
+  { table: "pgs_shares", column: "password_hash", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "password_hash" text' },
+  { table: "pgs_shares", column: "only_kind", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "only_kind" text' },
+  { table: "pgs_shares", column: "allow_download", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "allow_download" integer DEFAULT 0 NOT NULL' },
+  { table: "pgs_shares", column: "download_key_hash", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "download_key_hash" text' },
   { table: "pgs_download_keys", column: "rotated_at", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "rotated_at" text' },
   { table: "pgs_users", column: "token_version", ddl: 'ALTER TABLE "pgs_users" ADD COLUMN "token_version" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "readonly", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "readonly" integer DEFAULT 0 NOT NULL' },

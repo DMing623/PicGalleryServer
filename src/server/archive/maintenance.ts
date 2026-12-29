@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { scheduleImport } from "./import";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
@@ -40,6 +41,9 @@ async function recoverJobs(): Promise<void> {
       // 直链下载:链接保存在任务参数里,重新入队;按内容哈希跳过已入库文件(retry 时 duplicate 以任务参数为准,这里强制 skip 保证幂等)
       await patchJob(r.id, { status: "queued", stage: "服务重启,自动恢复下载", params: { ...paramsOf(r), duplicate: "skip" } });
       scheduleFetch(r.id);
+    } else if (r.kind === "import") {
+      await patchJob(r.id, { status: "queued", stage: "服务重启,自动恢复导入", params: { ...paramsOf(r), duplicate: "skip" } });
+      scheduleImport(r.id);
     } else if (r.kind === "pack") {
       await patchJob(r.id, { status: "queued", stage: "服务重启,自动重新打包" });
       schedulePack(r.id);

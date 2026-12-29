@@ -18,7 +18,7 @@ import { abortOf, addBanner, mergeBanner, dropLive, getJob, inLane, insertJob, j
  * 重启恢复:queued/running 的任务重新入队,按内容哈希跳过已入库文件(强制 duplicate=skip),幂等。
  */
 
-export const FETCH_MAX_URLS = 200;
+export const FETCH_MAX_URLS = 2000;
 
 /**
  * 完成通知级别(A10 P0):
@@ -95,6 +95,7 @@ export async function createFetchJob(user: AuthUser, b: Record<string, unknown>)
       note: can(user, "media.edit") && typeof b.note === "string" ? b.note.slice(0, 4000) : "",
       background: true,
       notify: parseNotify(b.notify),
+      batchId: typeof b.batchId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.batchId) ? b.batchId : null,
     },
   });
   scheduleFetch(id);
@@ -116,7 +117,7 @@ async function fail(row: JobRow, message: string): Promise<void> {
     const p = paramsOf(row);
     await mergeBanner({
       userId: row.ownerId,
-      dedupeKey: `fetch:${String(p.album ?? "_")}`,
+      dedupeKey: p.batchId ? `fetch:batch:${String(p.batchId)}` : `fetch:${String(p.album ?? "_")}`,
       title: (a) => (a.tasks === 1 ? `直链下载失败:${row.title}` : `直链下载:${a.tasks} 个任务已结束,失败 ${a.failed} 个文件`),
       body: (a) => aggBody(a, p),
       link: p.album ? `/albums/${String(p.album)}` : "/",
@@ -255,7 +256,7 @@ async function runFetch(id: string): Promise<void> {
       const pp = { album: target.album?.code ?? null, albumName: target.album?.name ?? null };
       await mergeBanner({
         userId: row0.ownerId,
-        dedupeKey: `fetch:${pp.album ?? "_"}`,
+        dedupeKey: p.batchId ? `fetch:batch:${String(p.batchId)}` : `fetch:${pp.album ?? "_"}`,
         title: (a) => (a.tasks === 1 ? (allOk ? `直链下载完成:${row0.title}` : `直链下载完成,但有 ${stats.failed} 个失败:${row0.title}`) : `直链下载:${a.tasks} 个任务已结束${a.failed ? `,失败 ${a.failed} 个文件` : ""}`),
         body: (a) => aggBody(a, pp),
         link,

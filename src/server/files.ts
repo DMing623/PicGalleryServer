@@ -375,7 +375,7 @@ export async function serveMedia(
   variant: "thumb" | "preview" | "file" | "stream",
   user: AuthUser | null,
   /** shareOk:调用方(在线分享接口)已确认该文件在分享范围内 → 跳过相册可见性;只用于 thumb / preview / stream,绝不用于原文件 */
-  opts: { shareOk?: boolean } = {},
+  opts: { shareOk?: boolean; shareDownload?: boolean } = {},
 ): Promise<Response> {
   const url = new URL(req.url);
   if (id.includes("\u0000")) throw E.notFound("文件不存在");
@@ -412,8 +412,8 @@ export async function serveMedia(
     return serveDerived(req, id, variant, row.filename, publicCache);
   }
   if (variant === "file") {
-    if (opts.shareOk) throw E.notFound("文件不存在"); // 在线分享不提供原文件
-    if (keyOk || privileged) return serveOriginal(req, row, url.searchParams.get("dl") === "1");
+    if (opts.shareOk && !opts.shareDownload) throw E.notFound("文件不存在"); // 在线分享默认不提供原文件(A5 开启下载时例外)
+    if (keyOk || privileged || opts.shareDownload) return serveOriginal(req, row, opts.shareDownload === true || url.searchParams.get("dl") === "1");
     const stem = row.filename.replace(/\.[^.]+$/, "");
     return serveDerived(req, id, "preview", row.filename, publicCache, `${stem}.webp`);
   }

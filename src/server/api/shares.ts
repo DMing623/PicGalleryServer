@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
+import { audit } from "../audit";
 import { config } from "../config";
 import { serveMedia } from "../files";
 import { RateLimited } from "../hd/guard";
 import { requestHdToken, serveHd } from "../hd/service";
-import { E, intParam, json, readJson } from "../http";
+import { ApiError, E, intParam, json, ok, readJson } from "../http";
 import { count, overLimit } from "../rate";
 import { route, type Ctx } from "../router";
-import { countView, createShare, deleteShare, listShares, openShare, shareInfo, shareList, shareMedia, shareMediaDetail, updateShare } from "../shares";
+import { checkShareDownloadKey, shareUnlocked, unlockShare, countView, createShare, deleteShare, listShares, openShare, shareInfo, shareList, shareMedia, shareMediaDetail, updateShare } from "../shares";
 
 /**
  * 在线分享(见 server/shares.ts)
@@ -29,7 +30,7 @@ route("GET", "/online-shares", "share", async (ctx) => ({ shares: await listShar
 route("PATCH", "/online-shares/:id", "share", async (ctx) => updateShare(ctx.user!, ctx.req, ctx.params.id, await readJson(ctx.req)));
 route("DELETE", "/online-shares/:id", "share", async (ctx) => deleteShare(ctx.user!, ctx.params.id));
 
-async function open(ctx: Ctx) {
+async function open(ctx: Ctx, allowLocked = false) {
   const bad = `sharebad:${ctx.ip}`;
   if (overLimit(bad, config.keyRatePerMin)) throw E.tooMany("请求过于频繁,请稍后再试", 30);
   const s = await openShare(ctx.params.token);
@@ -37,8 +38,33 @@ async function open(ctx: Ctx) {
     count(bad);
     throw E.notFound("分享链接无效或已失效");
   }
+  if (!allowLocked && !shareUnlocked(s, ctx.req)) throw new ApiError(401, "share_password_required", "该分享需要访问口令");
   return s;
 }
+
+route("POST", "/share/:token/unlock", "public", async (ctx) => {
+  const s = await open(ctx, true);
+  const rk = `shareunlock:${ctx.ip}:${s.row.id}`;
+  if (overLimit(rk, 10)) throw E.tooMany("口令尝试过于频繁,请稍后再试", 60);
+  const cookie = await unlockShare(s, (await readJson(ctx.req)).password);
+  if (!cookie) {
+    count(rk);
+    throw new ApiError(401, "share_password_wrong", "访问口令错误");
+  }
+  return ok({ unlocked: true }, { headers: { "set-cookie": cookie } });
+});
+
+/** 原图下载(A5):仅当分享开启了下载,且给出分享级密钥;留审计 */
+route("GET", "/share/:token/m/:id/file", "public", async (ctx) => {
+  const s = await open(ctx);
+  const r = await shareMedia(s, ctx.params.id);
+  if (!checkShareDownloadKey(s, ctx.q.get("key"))) {
+    count(`sharebad:${ctx.ip}`);
+    throw E.forbidden("该分享未开启下载,或下载密钥错误");
+  }
+  audit({ actor: null, ip: ctx.ip, action: "share.download", target: `${s.row.id}:${r.id}`, result: "ok", requestId: ctx.requestId });
+  return serveMedia(ctx.req, r.id, "file", null, { shareOk: true, shareDownload: true });
+});
 
 route("GET", "/share/:token", "public", async (ctx) => {
   const s = await open(ctx);

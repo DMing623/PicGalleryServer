@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { createImportJob } from "../archive/import";
+import { jobDto } from "../archive/jobs";
+import { createPack } from "../archive/pack";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, dbKind, nullSafeEq, rawQuery } from "@/db";
 import { media } from "@/db/schema";
@@ -71,6 +74,12 @@ route("DELETE", "/media/:id", "media.delete", async (ctx) => {
 });
 
 route("POST", "/media/batch", "user", async (ctx) => {
+  // A3:批量下载 = 生成打包任务(需要 share + original,由 createPack 校验)
+  if ((await ctx.req.clone().json().catch(() => null))?.action === "download") {
+    if (!can(ctx.user, "share")) throw E.forbidden("需要权限: share");
+    const b = await readJson(ctx.req);
+    return jobDto(await createPack(ctx.user!, { ids: b.ids, password: b.password, expireHours: b.expireHours }));
+  }
   const body = await readJson(ctx.req);
   // count / ids 只是「全选范围」的只读解析(受可见性约束),不要求编辑权限(打包分享等也要用)
   const need = body.action === "delete" ? "media.delete" : body.action === "count" || body.action === "ids" ? null : "media.edit";
@@ -362,6 +371,8 @@ route("POST", "/media/import", "album.mount", async (ctx) => {
   const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const list = await collectFiles(paths, b.recursive !== false);
   if (list.length > 20000) throw E.badRequest("单次导入文件过多(上限 20000)");
+  // A2:background=true 转为后台任务,避免大目录导入被反代超时打断
+  if (b.background === true) return jobDto(await createImportJob(ctx.user!, target, list, b));
   const concurrency = Math.min(config.thumbConcurrency, Math.max(1, Number(b.concurrency) || 4));
   const run = limiter(concurrency);
   const results = await Promise.all(

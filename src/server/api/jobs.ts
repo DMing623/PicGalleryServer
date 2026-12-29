@@ -73,6 +73,20 @@ route("POST", "/jobs/fetch", "upload", async (ctx) => jobDto(await createFetchJo
 
 /** 我的任务:进行中 + 最近 5 分钟内结束的(供全局任务托盘与完成后的静默刷新) */
 route("GET", "/jobs", "user", async (ctx) => {
+  // 批次视图(A10):?batch=<batchId> 返回该批全部任务与汇总
+  const batch = ctx.q.get("batch");
+  if (batch) {
+    const all = await db.select().from(jobs).where(and(eq(jobs.ownerId, ctx.user!.id), eq(jobs.kind, "fetch"))).orderBy(desc(jobs.createdAt)).limit(500);
+    const items = all.filter((r) => paramsOf(r).batchId === batch).map((r) => ({ ...jobDto(r), detail: null }));
+    const summary = { jobs: items.length, active: 0, totalFiles: 0, doneFiles: 0, failed: 0 };
+    for (const x of items) {
+      if (x.status === "queued" || x.status === "running") summary.active++;
+      summary.totalFiles += x.progress.totalFiles;
+      summary.doneFiles += x.progress.doneFiles;
+      summary.failed += (x.stats as { failed?: number } | null)?.failed ?? 0;
+    }
+    return { items, summary };
+  }
   const recent = new Date(Date.now() - 5 * 60_000);
   // 已停止推进(>60s 没收到分片)的未完成上传也列出,用户才能在托盘里看到并取消;上传中的分片会每 5s 刷新 updatedAt,不会误列
   const stale = new Date(Date.now() - 60_000);

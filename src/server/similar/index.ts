@@ -147,7 +147,10 @@ async function thumbBuffer(id: string): Promise<Buffer | null> {
 /** 读取 thumb → 32×32 灰度 → pHash;读不到派生图返回 null(稍后重试),解码失败抛错(记为无法计算) */
 async function computeHash(id: string, blocks: Blocks): Promise<string | null> {
   const buf = await thumbBuffer(id);
-  if (!buf) return null;
+  return buf ? hashBuffer(buf, blocks) : null;
+}
+
+async function hashBuffer(buf: Buffer | string, blocks: Blocks): Promise<string> {
   const { data, info } = await sharp(buf, { failOn: "none", limitInputPixels: 64_000_000 })
     .flatten({ background: "#ffffff" })
     .resize(GRID, GRID, { fit: "fill", kernel: "lanczos3" })
@@ -340,6 +343,15 @@ export async function rankSimilar(id: string): Promise<{ ranked: Ranked[]; state
   }
   dropIndexIfPressured(p);
   const qhex = await ensureQueryHash(id);
+  const { ranked: top, tier, partial } = await rankHash(qhex, id, p);
+  S.rank.set(id, { at: Date.now(), gen: S.gen, ranked: top, tier, partial, bits: qhex.length * 4 });
+  if (S.rank.size > 40) S.rank.delete(S.rank.keys().next().value as string);
+  const note = partial ? "图片很多,本次只比较了一部分,结果可能不完整" : c.hashed < c.images ? `指纹仍在后台建立(${c.hashed}/${c.images}),结果会逐步更完整` : undefined;
+  return { ranked: top, state: { tier, partial, bits: qhex.length * 4, ...base, ...(note ? { note } : {}) } };
+}
+
+/** 用给定指纹在库里排名(库内图片与临时上传图共用) */
+async function rankHash(qhex: string, id: string, p: string): Promise<{ ranked: Ranked[]; tier: SimilarState["tier"]; partial: boolean }> {
   const qw = hexWords(qhex);
   let ids: string[];
   let tier: SimilarState["tier"] = "memory";
@@ -364,11 +376,47 @@ export async function rankSimilar(id: string): Promise<{ ranked: Ranked[]; state
     }
   }
   ranked.sort((a, b) => a.dist / a.bits - b.dist / b.bits || (a.id < b.id ? -1 : 1));
-  const top = ranked.slice(0, MAX_RESULTS);
-  S.rank.set(id, { at: Date.now(), gen: S.gen, ranked: top, tier, partial, bits: qhex.length * 4 });
-  if (S.rank.size > 40) S.rank.delete(S.rank.keys().next().value as string);
-  const note = partial ? "图片很多,本次只比较了一部分,结果可能不完整" : c.hashed < c.images ? `指纹仍在后台建立(${c.hashed}/${c.images}),结果会逐步更完整` : undefined;
-  return { ranked: top, state: { tier, partial, bits: qhex.length * 4, ...base, ...(note ? { note } : {}) } };
+  return { ranked: ranked.slice(0, MAX_RESULTS), tier, partial };
+}
+
+/** 以图搜图(A6):临时图片只算指纹,不落库 */
+export async function rankUploaded(file: string): Promise<Ranked[]> {
+  const p = pressure();
+  if (p === "critical") throw E.tooMany("服务器内存非常紧张,请稍后再试", 30);
+  let qhex: string;
+  try {
+    qhex = await hashBuffer(file, await policyBlocks());
+  } catch {
+    throw E.badRequest("无法解码这张图片");
+  }
+  return (await rankHash(qhex, "", p)).ranked;
+}
+
+/** 库内查重(A6):指纹距离比 ≤ 4% 的图片归为一组;一次最多比较 5000 张 */
+export async function findDuplicates(albumId: string | null | undefined): Promise<{ groups: string[][]; compared: number; truncated: boolean }> {
+  const LIMIT = 5000;
+  const rows = await db
+    .select({ id: mediaPhash.mediaId, h: mediaPhash.hash })
+    .from(mediaPhash)
+    .innerJoin(media, eq(media.id, mediaPhash.mediaId))
+    .where(and(gt(mediaPhash.bits, 0), eq(media.status, "ready"), isNull(media.missingAt), albumId ? eq(media.albumId, albumId) : undefined))
+    .limit(LIMIT + 1);
+  const list = rows.slice(0, LIMIT);
+  const words = list.map((r) => hexWords(r.h));
+  const parent = list.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < list.length; i++) {
+    for (let k = i + 1; k < list.length; k++) {
+      // 先用 64 位前缀粗筛,命中再做完整比较
+      if (popcount32(words[i][0] ^ words[k][0]) + popcount32(words[i][1] ^ words[k][1]) > 4) continue;
+      const { dist, bits } = hamming(list[i].h, list[k].h);
+      if (bits && dist / bits <= 0.04) parent[find(k)] = find(i);
+    }
+    if (i % 200 === 199) await new Promise((r) => setImmediate(r));
+  }
+  const groups = new Map<number, string[]>();
+  list.forEach((r, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), r.id]));
+  return { groups: [...groups.values()].filter((g) => g.length > 1), compared: list.length, truncated: rows.length > LIMIT };
 }
 
 /* ---------- 后台索引器 ---------- */

@@ -69,6 +69,10 @@ const OPTIONS = {
   note: { type: "string" },
   "chunk-mb": { type: "string" },
   yes: { type: "boolean", short: "y" },
+  background: { type: "boolean" },
+  "share-password": { type: "string" },
+  only: { type: "string" },
+  "allow-download": { type: "boolean" },
   hours: { type: "string" },
   "keep-hours": { type: "string" },
   target: { type: "string" },
@@ -391,7 +395,8 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发]
          [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
          注意:不带 --album/--dir 时,幂等去重是「全库比对」(只看你有权查看的相册),可能跳过本相册其实没有的文件;要按目标相册去重请显式给 --album
-  import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
+  import <服务器路径...> [--album|--dir|--storage] [-c 并发] [--background]   服务器本地路径复制导入(--background 转后台任务)
+  similar <本地图片> | dupes [--album 代码]        以图搜图 / 库内查重
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]
   media retention <id> default|forever|<天数1-3650>   视频兼容格式(转码 MP4)缓存留存时间
@@ -400,7 +405,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥 | key verify <密钥> [--media id]
   key rotate [id] [--keep-hours 24] [--key 新密钥]   轮换全局密钥,旧值在窗口内继续有效
   key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]   为单个文件生成临时密钥(只对该文件有效) | key files <媒体id>   查看该文件的单文件密钥(含明文)
-  share create --album <code> [--hours 24] | share create --kind media --target <id> | share list | share rm <id>   在线分享(输出链接)
+  share create --album <code> [--hours 24] [--share-password P] [--only image|video] [--allow-download] | share create --kind media --target <id> | share list | share rm <id>   在线分享(输出链接)
   pack --album <code> [--pack-password P] [--expire 48h|never] [--wait] | pack <id,id..> | pack ls | pack rm <id>   打包分享(ZIP 直链)
   jobs list | jobs get <id> | jobs retry <id> | jobs rm <id>                        后台任务
   fetch <urls.txt|-> [--album 代码] [--batch 200] [--notify none|errors|summary|each] [--wait] [--json]   直链批量入库(自动分批)
@@ -469,7 +474,7 @@ async function main() {
       return out(
         await call("POST", "/media/import", {
           paths: pos.slice(1), album: flags.album, dir: flags.dir, storage: flags.storage, concurrency: Number(flags.concurrency) || 4,
-          duplicate: flags.duplicate, note: flags.note, recursive: !flags["no-recursive"],
+          duplicate: flags.duplicate, note: flags.note, recursive: !flags["no-recursive"], background: flags.background,
         }),
       );
     case "reprocess":
@@ -643,8 +648,8 @@ async function main() {
           const album = flags.album ?? (flags.kind === "media" ? undefined : a1);
           const kind = flags.kind === "media" ? "media" : "album";
           const target = kind === "media" ? flags.target ?? a1 : album;
-          if (!target) throw new Error("用法: share create --album <code> [--hours 24] | share create --kind media --target <id>");
-          const r = await call("POST", "/online-shares", { kind, target, hours: flags.hours ? Number(flags.hours) : undefined });
+          if (!target) throw new Error("用法: share create --album <code> [--hours 24] [--share-password P] [--only image|video] [--allow-download] | share create --kind media --target <id>");
+          const r = await call("POST", "/online-shares", { password: flags["share-password"], only: flags.only, allowDownload: flags["allow-download"], kind, target, hours: flags.hours ? Number(flags.hours) : undefined });
           return flags.json ? out(r) : console.log(r.url ?? r.share?.url ?? JSON.stringify(r));
         }
         case undefined:
@@ -705,14 +710,15 @@ async function main() {
       if (!file) throw new Error("用法: fetch <urls.txt|-> [--album 代码] [--batch 200] [--notify none|errors|summary|each] [--duplicate skip|keep] [--wait] [--json]");
       const text = file === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(file, "utf8");
       const urls = text.split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
-      const size = Math.min(200, Math.max(1, Number(flags.batch) || 200));
+      const size = Math.min(2000, Math.max(1, Number(flags.batch) || 2000));
       const created = [];
+      const batchId = `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       const summary = { created: 0, duplicate: 0, failed: 0, jobs: 0 };
       for (let i = 0; i < urls.length; i += size) {
         // 每用户进行中最多 10 个 fetch 任务:满了就等一等再提交
         for (;;) {
           try {
-            created.push(await call("POST", "/jobs/fetch", { urls: urls.slice(i, i + size), album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, keepName: flags["keep-name"], note: flags.note, notify: flags.notify ?? "errors" }));
+            created.push(await call("POST", "/jobs/fetch", { urls: urls.slice(i, i + size), album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, keepName: flags["keep-name"], note: flags.note, notify: flags.notify ?? "errors", batchId }));
             break;
           } catch (e) {
             if (e.status === 409 && flags.wait) await new Promise((r) => setTimeout(r, 3000));
@@ -763,6 +769,13 @@ async function main() {
         return;
       }
       throw new Error("用法: mount ls");
+    case "similar": {
+      const fd = new FormData();
+      fd.append("file", await fs.openAsBlob(sub), path.basename(sub));
+      return out(await call("POST", "/similar/by-upload", fd));
+    }
+    case "dupes":
+      return out(await call("GET", `/similar/duplicates${qs({ album: flags.album })}`));
     case "dav-check": {
       // 复用 POST /webdav/browse 做连通性与权限自检;密码走 --pw 或环境变量 PGS_DAV_PASSWORD
       if (!sub) throw new Error("用法: dav-check <url> [--user 用户名] [--pw 密码] [--name 子路径]");

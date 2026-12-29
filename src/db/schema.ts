@@ -324,6 +324,11 @@ export const shares = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     views: integer("views").notNull().default(0),
     lastViewAt: timestamp("last_view_at", { withTimezone: true }),
+    /** A5:访问口令哈希 / 只分享某类文件(image|video)/ 是否允许凭分享级密钥下载原图 / 该密钥哈希 */
+    passwordHash: text("password_hash"),
+    only: text("only_kind"),
+    allowDownload: boolean("allow_download").notNull().default(false),
+    downloadKeyHash: text("download_key_hash"),
   },
   (t) => [uniqueIndex("pgs_shares_token_uq").on(t.token), index("pgs_shares_target_idx").on(t.kind, t.albumId, t.mediaId), index("pgs_shares_expires_idx").on(t.expiresAt)],
 );

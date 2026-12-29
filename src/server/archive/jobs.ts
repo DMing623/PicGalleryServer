@@ -14,7 +14,7 @@ import { config, dirs } from "../config";
  */
 
 export type JobRow = typeof jobs.$inferSelect;
-export type JobKind = "extract" | "pack" | "fetch";
+export type JobKind = "extract" | "pack" | "fetch" | "import";
 export type JobStatus = "uploading" | "downloading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
 
 export interface JobStats {

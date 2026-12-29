@@ -58,13 +58,15 @@
 - **收益**:自动化脚本不再"看起来成功其实没做"。
 - **体量**:S。
 
-### A2. 长任务 API 统一成 job(保留同步兼容)
+### A2. 长任务 API 统一成 job(保留同步兼容) ✅ 已完成
+> 完成说明:/media/import {background:true}
 - **现状**:`/media/import` 是同步长请求(最多 20000 文件),`/media/upload` 有 `wait=1`;`/jobs/fetch` 才是异步。反代 / CDN 通常 60~100s 超时,大目录导入必然超时。
 - **建议**:`POST /media/import {background:true}` 落 `kind=import` 任务并返回 job(与 fetch 复用泳道与进度);不传 `background` 时保持现状。`/media/upload` 的 `wait` 也可映射成 job。
 - **收益**:万张导入不再依赖反代超时;前端任务托盘天然支持。
 - **体量**:M。
 
-### A3. `POST /media/batch` 补齐批量动作与统一结果
+### A3. `POST /media/batch` 补齐批量动作与统一结果 ✅ 已完成
+> 完成说明:note/retention/download + 统一 results
 - **现状**:只有 `move|delete|reprocess|count|ids`;`results[]` 只在 move 返回。
 - **建议**:补 `action:"note"`(批量写同一备注)、`action:"retention"`(批量设 `compatRetentionDays`)、`action:"download"`(生成打包任务);delete/reprocess 也返回逐项 `{id, ok, error}`。
 - **收益**:管理大量文件时少发 N 个请求;结果结构统一后前端代码更简单。
@@ -76,13 +78,15 @@
 - **收益**:第三方客户端最常踩的坑。
 - **体量**:S。
 
-### A5. 在线分享加口令与范围开关
+### A5. 在线分享加口令与范围开关 ✅ 已完成
+> 完成说明:password/only/allowDownload,分享级密钥
 - **现状**:`/online-shares` 只有 `kind/target/hours`;打包 ZIP 才有密码。
 - **建议**:`{password?}`(4~32 位,校验后种短期 Cookie,不放进 URL)、`{only:"image|video"}`、`{allowDownload:true}`(默认 false,开启后允许 `/share/:token/m/:id/file?key=` 用**分享级**密钥下载原图,并在审计里留痕)。分享级密钥与全局密钥分离,撤销分享即失效。
 - **收益**:"发给客户"的实际场景需要防转发 + 允许下载原图。
 - **体量**:M。
 
-### A6. 单图相似的"以图搜图"
+### A6. 单图相似的"以图搜图" ✅ 已完成
+> 完成说明:POST /similar/by-upload、GET /similar/duplicates;CLI similar/dupes
 - **现状**:`GET /media/:id/similar` 必须以库内图片为基准。
 - **建议**:`POST /similar/by-upload`(multipart 临时图,不落库)与 `GET /similar/duplicates?album=`(库内查重,给出去重建议)。索引器已有,只需在查询前临时算 phash。
 - **收益**:整理历史照片时最常用的功能。

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { media, shares } from "@/db/schema";
 import { albumDtos, breadcrumbs, descendants, loadTree, resolveAlbum, type AlbumRow } from "./albums";
-import { issueStreamToken, type AuthUser } from "./auth";
+import { hashPassword, issueStreamToken, signToken, verifyPassword, verifyToken, type AuthUser } from "./auth";
+import { config } from "./config";
 import { E } from "./http";
 import { baseUrl, getVisible } from "./media/service";
 import { randomId } from "./media/types";
@@ -36,7 +37,13 @@ const isAdmin = (u: AuthUser) => u.role === "admin";
 
 /* ---------- 管理(需要 share 权限) ---------- */
 
-export async function createShare(user: AuthUser, req: Request, body: { kind?: unknown; target?: unknown; hours?: unknown }) {
+export async function createShare(user: AuthUser, req: Request, body: { kind?: unknown; target?: unknown; hours?: unknown; password?: unknown; only?: unknown; allowDownload?: unknown }) {
+  const password = body.password === undefined || body.password === null || body.password === "" ? null : body.password;
+  if (password !== null && !(typeof password === "string" && password.length >= 4 && password.length <= 32)) throw E.badRequest("访问口令应为 4~32 位");
+  const only = body.only === undefined || body.only === null || body.only === "" ? null : body.only;
+  if (only !== null && only !== "image" && only !== "video") throw E.badRequest("only 只能是 image 或 video");
+  const allowDownload = body.allowDownload === true;
+  const downloadKey = allowDownload ? randomBytes(18).toString("base64url") : null;
   const kind = body.kind;
   const target = typeof body.target === "string" ? body.target : "";
   if ((kind !== "album" && kind !== "media") || !target) throw E.badRequest("需要 kind(album|media)与 target");
@@ -69,9 +76,41 @@ export async function createShare(user: AuthUser, req: Request, body: { kind?: u
     expiresAt: new Date(Date.now() + minutes * 60_000),
     views: 0,
     lastViewAt: null,
+    passwordHash: password ? await hashPassword(password) : null,
+    only,
+    allowDownload,
+    downloadKeyHash: downloadKey ? sha(downloadKey) : null,
   } satisfies ShareRow;
   await db.insert(shares).values(row);
-  return shareDto(row, req, await loadTree());
+  // 分享级下载密钥只在创建时返回一次(与全局密钥独立,撤销分享即失效)
+  return { ...shareDto(row, req, await loadTree()), ...(downloadKey ? { downloadKey } : {}) };
+}
+
+const sha = (v: string) => createHash("sha256").update(v).digest("hex");
+
+export function checkShareDownloadKey(s: OpenShare, key: string | null): boolean {
+  if (!s.row.allowDownload || !s.row.downloadKeyHash || !key || key.length > 200) return false;
+  return timingSafeEqual(Buffer.from(sha(key)), Buffer.from(s.row.downloadKeyHash));
+}
+
+const shareCookieName = (s: OpenShare) => `pgs_share_${s.row.id}`;
+
+/** 口令分享:是否已解锁(Cookie 绑定口令哈希,改分享即失效) */
+export function shareUnlocked(s: OpenShare, req: Request): boolean {
+  if (!s.row.passwordHash) return true;
+  const name = `${shareCookieName(s)}=`;
+  const raw = (req.headers.get("cookie") ?? "").split(";").map((x) => x.trim()).find((x) => x.startsWith(name))?.slice(name.length);
+  const p = raw ? verifyToken<{ k?: string; s?: string; p?: string }>(raw) : null;
+  return !!p && p.k === "sh" && p.s === s.row.id && p.p === sha(s.row.passwordHash).slice(0, 16);
+}
+
+/** 校验口令,成功返回短期 Cookie(口令不进 URL) */
+export async function unlockShare(s: OpenShare, password: unknown): Promise<string | null> {
+  if (!s.row.passwordHash) return null;
+  if (typeof password !== "string" || password.length > 32 || !(await verifyPassword(password, s.row.passwordHash))) return null;
+  const maxAge = Math.max(60, Math.min(12 * 3600, Math.floor((new Date(s.row.expiresAt).getTime() - Date.now()) / 1000)));
+  const token = signToken({ k: "sh", s: s.row.id, p: sha(s.row.passwordHash).slice(0, 16), exp: Math.floor(Date.now() / 1000) + maxAge });
+  return `${shareCookieName(s)}=${token}; Path=/api/v1/share/${s.row.token}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${config.cookieSecure ? "; Secure" : ""}`;
 }
 
 async function shareDtoList(rows: ShareRow[], req: Request) {
@@ -103,6 +142,9 @@ function shareDto(r: ShareRow, req: Request, t: Awaited<ReturnType<typeof loadTr
     views: r.views,
     lastViewAt: r.lastViewAt,
     targetMissing: !alive,
+    hasPassword: !!r.passwordHash,
+    only: r.only,
+    allowDownload: r.allowDownload,
   };
 }
 
@@ -206,6 +248,7 @@ export async function shareMedia(s: OpenShare, id: string) {
   const [row] = await db.select(MEDIA_COLS).from(media).where(eq(media.id, id)).limit(1);
   if (!row || row.missingAt || row.status !== "ready") throw E.notFound("文件不存在");
   if (s.row.kind === "album" && !(row.albumId && s.ids.has(row.albumId))) throw E.notFound("文件不存在");
+  if (s.row.only && row.kind !== s.row.only) throw E.notFound("文件不存在");
   return row;
 }
 
@@ -237,7 +280,7 @@ function currentAlbum(s: OpenShare, code: string | null): AlbumRow {
 
 export async function shareInfo(s: OpenShare, code: string | null) {
   const site = await getSite();
-  const base = { siteName: site.siteName, iconUrl: `/api/v1/branding/icon?v=${site.iconVersion}`, expiresAt: s.row.expiresAt, kind: s.row.kind as "album" | "media" };
+  const base = { siteName: site.siteName, iconUrl: `/api/v1/branding/icon?v=${site.iconVersion}`, expiresAt: s.row.expiresAt, kind: s.row.kind as "album" | "media", allowDownload: s.row.allowDownload, only: s.row.only };
   const token = s.row.token;
   if (s.row.kind === "media") {
     const r = await shareMedia(s, s.row.mediaId ?? "");
@@ -291,7 +334,7 @@ export async function shareList(s: OpenShare, code: string | null, offset: numbe
   const rows = await db
     .select(MEDIA_COLS)
     .from(media)
-    .where(and(eq(media.albumId, cur.id), isNull(media.missingAt), eq(media.status, "ready")))
+    .where(and(eq(media.albumId, cur.id), isNull(media.missingAt), eq(media.status, "ready"), s.row.only ? eq(media.kind, s.row.only) : undefined))
     .orderBy(desc(media.sortAt), desc(media.id))
     .limit(lim + 1)
     .offset(Math.max(0, offset));

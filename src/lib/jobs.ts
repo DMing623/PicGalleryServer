@@ -3,7 +3,7 @@
 
 export interface JobDto {
   id: string;
-  kind: "extract" | "pack" | "fetch";
+  kind: "extract" | "pack" | "fetch" | "import";
   status: "uploading" | "downloading" | "queued" | "running" | "done" | "failed" | "canceled" | "expired";
   title: string;
   stage: string;
@@ -36,7 +36,7 @@ export const jobActive = (j: Pick<JobDto, "status">) => j.status === "uploading"
 export function jobFraction(j: JobDto): number {
   const p = j.progress;
   // 直链下载:总字节未知,按「已完成文件数 + 正在下载各文件的完成度」估算
-  if (j.kind === "fetch") return p.totalFiles > 0 ? Math.min(1, (p.doneFiles + (j.stats.curPct ?? 0)) / p.totalFiles) : j.status === "done" ? 1 : 0;
+  if (j.kind === "fetch" || j.kind === "import") return p.totalFiles > 0 ? Math.min(1, (p.doneFiles + (j.stats.curPct ?? 0)) / p.totalFiles) : j.status === "done" ? 1 : 0;
   if (p.totalBytes > 0) return Math.min(1, p.doneBytes / p.totalBytes);
   if (p.totalFiles > 0) return Math.min(1, p.doneFiles / p.totalFiles);
   return j.status === "done" ? 1 : 0;

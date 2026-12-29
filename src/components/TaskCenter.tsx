@@ -64,7 +64,7 @@ export default function TaskCenter() {
       for (const j of r.items) {
         if (!jobActive(j) && !handled.current.has(j.id)) {
           handled.current.add(j.id);
-          if ((j.kind === "extract" && j.status === "done") || (j.kind === "fetch" && j.status !== "failed")) refresh = true;
+          if ((j.kind === "extract" && j.status === "done") || ((j.kind === "fetch" || j.kind === "import") && j.status !== "failed")) refresh = true;
         }
       }
       if (refresh) {
@@ -124,7 +124,7 @@ export default function TaskCenter() {
     const stalled = j.kind === "extract" && j.status === "uploading";
     const downloading = j.kind === "extract" && j.status === "downloading";
     const extract = j.kind === "extract" && !downloading && !stalled;
-    const fetching = j.kind === "fetch";
+    const fetching = j.kind === "fetch" || j.kind === "import";
     const ok = await dlg.confirm({
       title: stalled ? "放弃未完成的上传?" : downloading ? "取消压缩包下载?" : extract ? "取消解压并删除压缩包?" : fetching ? "取消后台下载?" : "取消打包?",
       message: stalled
@@ -223,7 +223,7 @@ export default function TaskCenter() {
                 return (
                   <div key={j.id} className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "uploading" ? "⏸ 未完成的上传" : j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "uploading" ? "⏸ 未完成的上传" : j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : j.kind === "import" ? "📥 导入" : "🗜️ 打包"} · {j.title}</span>
                       <span className="muted text-xs">{j.status === "queued" ? "排队" : j.status === "uploading" ? "待续传" : j.status === "downloading" && j.progress.totalBytes <= 0 ? bytes(j.progress.doneBytes) : `${Math.round(f * 100)}%`}</span>
                       <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕
