@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { E, intParam } from "../http";
 import { getVisible, visibleMediaByIds } from "../media/service";
+import { can } from "../auth";
 import { hit } from "../rate";
 import { clientIp, route } from "../router";
 import { rankSimilar } from "../similar";
@@ -25,5 +26,7 @@ route("GET", "/media/:id/similar", "public", async (ctx) => {
     const r = by.get(m.id)!;
     return { ...m, distance: r.dist, similarity: Math.round((1 - r.dist / r.bits) * 100) };
   });
-  return { items, total, page, pages, size, state };
+  // 索引进度/图片总数是全库口径(含私有相册):只对能浏览私有相册的账户返回,游客一律置 0,避免探测实例规模
+  const safeState = can(ctx.user, "browse.private") ? state : { ...state, indexed: 0, total: 0 };
+  return { items, total, page, pages, size, state: safeState };
 });

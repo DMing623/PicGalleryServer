@@ -51,6 +51,11 @@ const g = globalThis as unknown as { __pgsFrames?: FrameState };
 const state: FrameState = (g.__pgsFrames ??= { jobs: new Map(), tombs: new Map() });
 
 /** 抽帧同时进行的上限:与视频派生并发一致,但独立计数(交互式操作不被后台队列饿死) */
+/** 抽帧成品暂存上限:每人条数 / 全局条数 / 全局总字节 */
+const FRAME_MAX_PER_USER = 6;
+const FRAME_MAX_TOTAL = 40;
+const FRAME_MAX_BYTES = 1024 * 1048576;
+
 const frameGate = limiter(Math.max(1, Math.min(2, config.videoConcurrency)));
 
 export function isFrameToken(v: unknown): v is string {
@@ -184,6 +189,15 @@ export async function extractFrame(
   if (row.kind !== "video") throw E.badRequest("只有视频支持截图");
   if (!Number.isFinite(p.time) || p.time < 0) throw E.badRequest("time 必须是 ≥0 的秒数");
   if (state.jobs.has(p.token)) throw E.conflict("该截图任务已存在");
+  // 成品是原分辨率无损 PNG 且保留 FRAME_TTL:限制每人 / 全局条目数与总字节,防止循环抽帧堆满 DATA_DIR/tmp
+  let mine = 0;
+  let bytes = 0;
+  for (const j of state.jobs.values()) {
+    if (j.owner === user.id) mine++;
+    bytes += j.size;
+  }
+  if (mine >= FRAME_MAX_PER_USER) throw E.tooMany(`未处理的截图过多(上限 ${FRAME_MAX_PER_USER} 张),请先保存或取消已有截图`, 30);
+  if (state.jobs.size >= FRAME_MAX_TOTAL || bytes >= FRAME_MAX_BYTES) throw E.tooMany("服务器暂存的截图已达上限,请稍后再试", 60);
   if (state.tombs.delete(p.token)) throw E.conflict("截图已取消");
   if (!(await probeTools()).ffmpeg) throw E.badRequest("服务器未安装 ffmpeg,无法截图", "ffmpeg_missing");
 

@@ -222,6 +222,9 @@ route("DELETE", "/media/upload/:uploadId", "upload", async (ctx) => {
  * stream=true 时响应为 NDJSON 流(start / p 下载进度 / ingest / r 单条结果 / end 汇总),供网页显示实时进度。
  * 一行一个链接;支持裸域名(自动补 https://)与带空格的文件名。
  */
+/** 直链上传的全局并发闸(每请求新建 limiter 只能约束单个请求内部,外部可无限并发请求) */
+const urlFetchGate = limiter(Math.min(3, config.thumbConcurrency), "upload-url");
+
 route("POST", "/media/upload-url", "upload", async (ctx) => {
   const b = await readJson(ctx.req);
   const raw = Array.isArray(b.urls) ? b.urls.map(String) : typeof b.url === "string" ? [b.url] : [];
@@ -231,7 +234,7 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   const duplicate = b.duplicate === "keep" ? "keep" : "skip";
   const note = can(ctx.user, "media.edit") && typeof b.note === "string" ? b.note : "";
   const keepName = b.keepName === true || b.keepName === "1" || b.keepName === "true";
-  const run = limiter(Math.min(3, config.thumbConcurrency));
+  const run = urlFetchGate; // 进程级共享:多个并发请求合计也只有 N 路下载
   if (b.stream === true) {
     // 流式模式(网页前台直链上传):NDJSON 逐行推送「开始 / 单文件下载进度 / 入库中 / 单条结果 / 汇总」,
     // 让界面能像后台任务一样显示当前文件进度与总进度。客户端断开(req.signal)时中止尚未完成的下载。
@@ -390,7 +393,10 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
   if (row.kind !== "video") throw E.badRequest("仅视频支持兼容播放");
   const info = await (await driverFor(row.storage)).stat(row.storageKey);
   if (!info) throw E.notFound("原文件不存在或已被移除");
-  const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false));
+  // 只在「真正启动一个转码任务」时限流(播放器轮询会反复带 prepare=1,不能按请求计数):
+  // 游客 4 次/分钟/IP、登录用户 20 次/分钟,防止匿名者逐个触发 libx264 全片转码占满转码通道
+  const onStart = () => hit(ctx.user ? `playprep:u:${ctx.user.id}` : `playprep:ip:${ctx.ip}`, ctx.user ? 20 : 4, "启动兼容转换过于频繁,请稍后再试");
+  const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false), onStart);
   return {
     ...st,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,

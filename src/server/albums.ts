@@ -1217,7 +1217,7 @@ export async function albumStatus(code: string, user: AuthUser | null) {
   const { t, album } = await resolveAlbum(code, user);
   const { allowed } = await visibleIds(user);
   const [dto] = await albumDtos([album], t, user, allowed);
-  return { ...dto, scan: scanStates.get(album.id) ?? null, descendants: descendants(t, album.id).length - 1 };
+  return { ...dto, scan: scanStates.get(album.id) ?? null, descendants: descendants(t, album.id).filter((id) => id !== album.id && (!allowed || allowed.has(id))).length };
 }
 
 /* ---------- 挂载目录扫描 ---------- */

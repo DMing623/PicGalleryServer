@@ -481,6 +481,8 @@ export async function compatStatus(
   statInfo: { size: number; mtimeMs: number },
   kind: CompatKind,
   prepare: boolean,
+  /** 即将真正启动转码任务时调用(可抛 429);只在新建任务时触发,轮询已有任务不触发 */
+  onStart?: () => void,
 ): Promise<CompatStatus> {
   const mk = (status: CompatState, progress: number | null = null, error: string | null = null): CompatStatus => ({ variant: kind, status, progress, error });
   if (!(await compatAvailable())) {
@@ -496,6 +498,7 @@ export async function compatStatus(
   if (fail && (!prepare || Date.now() < fail.nextRetryAt)) return mk("failed", null, fail.error);
   if (!prepare) return mk("idle");
   if (st.jobs.size >= COMPAT_MAX_JOBS) return mk("failed", null, "兼容转换队列已满,请稍后再试");
+  onStart?.();
   startJob(row, ver, statInfo, kind);
   return mk("queued", 0);
 }

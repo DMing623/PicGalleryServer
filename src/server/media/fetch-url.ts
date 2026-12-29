@@ -228,6 +228,9 @@ export interface DownloadOptions {
   onProgress?: (done: number, total: number) => void;
 }
 
+/** 单个直链正文下载的总时长上限(连接 + 响应头另有 FETCH_TIMEOUT_MS) */
+const BODY_TOTAL_MS = 30 * 60_000;
+
 export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}): Promise<UploadedTmp> {
   const ctrl = new AbortController();
   const onExternalAbort = () => ctrl.abort();
@@ -288,6 +291,12 @@ export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}):
 
   // 下载过程空闲超时:对端卡住不发数据时不无限等待
   res.setTimeout(30_000, () => res.destroy(new Error("下载超时(30 秒无数据)")));
+  // 正文总时长上限:空闲超时挡不住「每 29 秒吐一个字节」的慢速占用
+  const bodyTimer = setTimeout(() => res.destroy(new Error(`下载超时(总时长超过 ${BODY_TOTAL_MS / 60000} 分钟)`)), BODY_TOTAL_MS);
+  bodyTimer.unref?.();
+  const minFreeBytes = config.minFreeDiskMb * 1048576;
+  let nextDiskCheck = 64 * 1048576;
+  let diskFull = false;
   const counter = new (await import("node:stream")).Transform({
     transform(chunk: Buffer, _enc, cb) {
       size += chunk.length;
@@ -295,6 +304,17 @@ export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}):
         truncated = true;
         cb(new Error("超过体积上限"));
         return;
+      }
+      if (diskFull) {
+        cb(new Error("下载过程中服务器剩余空间不足,已中止"));
+        return;
+      }
+      if (minFreeBytes > 0 && size >= nextDiskCheck) {
+        // 全程周期性复查剩余磁盘(多个并发下载各自只在开始时查一次会同时通过)
+        nextDiskCheck = size + 64 * 1048576;
+        void freeBytesOf(path.dirname(tmp)).then((f) => {
+          if (f !== null && f < minFreeBytes) diskFull = true;
+        });
       }
       if (!headChecked) {
         head = Buffer.concat([head, chunk.subarray(0, SNIFF_BYTES - head.length)]);
@@ -316,7 +336,9 @@ export async function downloadToTmp(rawUrl: string, opts: DownloadOptions = {}):
   opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     await pipeline(res, counter, createWriteStream(tmp));
+    clearTimeout(bodyTimer);
   } catch (e) {
+    clearTimeout(bodyTimer);
     await fs.unlink(tmp).catch(() => undefined);
     if (opts.signal?.aborted) throw E.badRequest("已取消");
     if (truncated) throw E.payloadTooLarge("远端文件超过 MAX_UPLOAD_MB 限制");

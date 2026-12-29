@@ -592,7 +592,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `limits.ts`(**超限分层策略**,v1.6.6):自动处理(上传 / 扫描)保守,用户手动「重新处理」放宽,仍装不下才失败。`pixelCapMp(streamSafe, force)`:自动 = 流式安全图 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)` / 其余 `MEDIA_MAX_INPUT_MP`;`force` = 流式安全 `FORCE_STREAM_MP`(20000)/ 其余 `FORCE_BUFFERED_MP`(5000)。`hardLimitMB(force)`:自动 = `MEDIA_MAX_EST_MB`(0 = 管理员显式关闭则永不限制),`force` = `max(MEDIA_MAX_EST_MB, physicalCeilingMB())`,`physicalCeilingMB()` = 容器内存 ×90% − 进程基础占用(`config.media.derivation`)。`markForce(ids)` / `isForced(id)` / `clearForce(id)`:手动重试标记,**只存内存、6 小时 TTL**(重启后恢复保守策略),`processMedia` 成功 / `[LIMIT]` 失败 / `rejectMedia` 时清除,普通失败的指数退避重试期间保持。强制任务在 `Scheduler` 里照常「估算超预算 → 空闲时独占启动」,不会与其它图片任务并行。
 - `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
 - `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
-- `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
+- `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare, onStart?)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
 - `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url` 与下方「直链上传的类型判定」。
 - **直链上传的类型判定**(`fetch-url.ts#downloadToTmp` + `sniff.ts`):① 文件名取 Content-Disposition → URL 最后一段 → 查询参数里带扩展名的 `filename/name/...`,**允许没有扩展名**;② Content-Type 只在「明确非媒体」(`text/*`、json/xml/pdf/zip/m3u8、`font/*`)时直接拒绝,其余(含缺失、`application/octet-stream`、未知)一律下载;③ 下载中凑满 512 字节就嗅探:既无可信扩展名、类型也不是 image/video、魔数又识别不了 → 立即中止(不下载整个文件);④ 最终扩展名:魔数识别结果优先(无扩展名则追加、图/视频种类冲突则替换),ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头近似,此时信任远端 Content-Type;嗅探不出才回退 Content-Type 映射;⑤ 请求头为浏览器 UA + 同源 Referer,被 400/401/403/405/416/418/429 拒绝时换「Range: bytes=0-」方案重试同一跳;下载中 30 秒无数据即中断。
 - `metadata.ts`、`png.ts`、`webpmeta.ts`、`ai.ts`:见 §7.3。
@@ -1167,7 +1167,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 接口 | 说明 |
 |---|---|
-| GET `/media/:id/similar` | 按感知哈希查找相似图片;参数 `page`(默认 1,越界回落到最后一页)、`size`(6~60,默认 24)。返回 `{items[含 similarity(0~100)/distance], total, page, pages, size, state{tier: memory\|stream\|busy, partial, indexed, total, bits, pressure, note?}}`;仅图片(视频 400)、基准图不可见 404、频繁 429 |
+| GET `/media/:id/similar` | 按感知哈希查找相似图片;参数 `page`(默认 1,越界回落到最后一页)、`size`(6~60,默认 24)。返回 `{items[含 similarity(0~100)/distance], total, page, pages, size, state{tier: memory\|stream\|busy, partial, indexed, total, bits, pressure, note?}}`;仅图片(视频 400)、基准图不可见 404、频繁 429;`state.indexed/total` 是**全库口径**(含私有相册),仅具备 `browse.private` 的账户返回真实值,其余置 0 |
 
 
 ## 9. 支持的文件类型
@@ -1271,7 +1271,10 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 在线播放开放式 Range 窗口 | 起播 `max(4MiB, moovEnd+512KiB)`(moovEnd 未知 16MiB);Seek 4MiB;文件读取流水位 64KB | `media/mp4.ts`、`files.ts` | — |
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
 | 压缩包/打包常量 | 断点续传保留 24 小时;同时未完成上传 单用户 ≤4/全站 ≤40;解压/打包各一条串行泳道;进度 2 秒节流落库;清扫周期 1 分钟;打包有效期最长 87600 小时(10 年)或永久;单次打包 ≤200000 文件;压缩包条目 ≤100000;直链令牌 24 字节随机 | `archive/*` | — |
-| 直链下载 | 超时 120s、最多 5 次重定向 | `media/fetch-url.ts` | — |
+| 直链下载 | 连接+响应头超时 120s、最多 5 次重定向;正文空闲 30s、**总时长 30 分钟**;下载中每 64MB 复查剩余磁盘(低于 `MIN_FREE_DISK_MB` 中止);`/media/upload-url` 的并发闸是进程级共享(`min(3, THUMB_CONCURRENCY)`) | `media/fetch-url.ts` / `api/media.ts` | — |
+| 视频截图暂存上限 | 每人 6 张 / 全局 40 张 / 全局 1GB(超限 429) | `media/frame.ts` | 成品为原分辨率无损 PNG,保留 30 分钟 |
+| 兼容转码启动限流 | 只在「新建转码任务」时计数:游客 4 次/分钟/IP、登录用户 20 次/分钟(轮询已有任务不计) | `api/media.ts` + `media/compat.ts#compatStatus(onStart)` | 防匿名者逐个触发全片转码占满通道 |
+| 星座暗号全站失败总闸 | 每小时累计失败 ≥ 200 次后窗口内拒绝一切暗号 | `gate.ts` | 与来源无关,防分布式穷举 |
 | 镜像环境 | `HOME=/home/node`、`XDG_CACHE_HOME=/tmp/.cache`(入口脚本与 `config.ts` 自动回退到 `$DATA_DIR/cache` 或 `/tmp/.cache-<uid>`)、`UV_THREADPOOL_SIZE=12`(compose 可覆盖)、`MALLOC_ARENA_MAX=2`、`LD_PRELOAD=libjemalloc`、`NODE_OPTIONS=--max-old-space-size=${PGS_NODE_HEAP_MB:-1024}` | `Dockerfile` / `docker-compose.yml` | 非 root 字体缓存、libuv 线程池与内存碎片 |
 
 ### 10.3 docker compose 的变量传递规则(重要)

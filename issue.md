@@ -117,15 +117,15 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 触发：`DATA_DIR/secret.key` 丢失/重建、`SESSION_SECRET` 轮换、把库迁到别的实例、非生产环境改 `ADMIN_PASSWORD`（secret 由它派生：`pgs-derived:<pw>`）。
 用户以为公开直链有密码保护，实际裸奔，且没有任何日志/提示。解压侧相反（解不开就报错），说明这是漏处理而非策略。
 
-## A8 [读码确认·中] 公开视频 `?prepare=1` 无任何限流，可长期占满转码通道
+## ✅ [已修复] A8 [读码确认·中] 公开视频 `?prepare=1` 无任何限流，可长期占满转码通道
 `GET /media/:id/playback?variant=h264&prepare=1` 是 **public**（这是文档 §932 的设计，播放器要用），但没有 per-IP/频率限制。匿名者（凭 A5 拿到通行证）可对所有公开视频逐个触发 libx264 全片转码：并发 1、单任务上限 6h、队列 32、失败还会退避重试 → 转码通道被占用数天，正常用户的视频无法兼容播放。
 
-## A9 [读码确认·中] `upload-url` 的并发限制是「每请求新建」，且下载过程不查磁盘
+## ✅ [已修复] A9 [读码确认·中] `upload-url` 的并发限制是「每请求新建」，且下载过程不查磁盘
 `api/media.ts:232` `const run = limiter(Math.min(3, config.thumbConcurrency));` —— 每次请求新建 limiter，只约束本批 50 条 URL 的内部并发；外部可无限并发发请求。`fetch-url.downloadToTmp` 全程**不检查剩余磁盘**（只有 `downloadArchive` 和 `upload.ts`/`chunks.ts` 在开始时查一次）。
 
 → `upload` 权限账号可并发下满磁盘（单文件上限 `MAX_UPLOAD_MB`=2GB，50 条/请求）。打包/分片上传同理只有「单会话」磁盘检查，多会话并发可同时通过。
 
-## A10 [读码确认·中] 抽帧成品无总量上限
+## ✅ [已修复] A10 [读码确认·中] 抽帧成品无总量上限
 `media/frame.ts` 每个 token 保留一张**原分辨率无损 PNG** 30 分钟，`frameGate` 只限并发（≤2），没有任何「每用户/全局条目数或字节数」上限。`upload`+`original` 的账号循环抽帧即可在 `DATA_DIR/tmp` 堆数 GB（6h 清扫才回收）。
 
 ## ✅ [已修复] A11 [读码确认·中] `ADMIN_PASSWORD` 占位符黑名单与 `secret.ts` 不一致，`change-me` 可通过生产检查
@@ -153,7 +153,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 `storage/webdav.ts#resolveDavUrl`：https 探测失败（TLS 握手被打断）→ 换 `http:` 再试，`sameHost` 成立时照常带 `authorization: Basic ...`；`davFetch` 对 3xx 也按 hostname 跟随（**不含端口**）继续发凭据。
 → 主动 MITM 只需让 TLS 失败即可把口令逼到明文通道；同主机另一端口上的服务（`:8080` 管理面板）也能收到该口令。文档 `project.md:238` 说「不会把凭据降级到明文竞速」，与行为不符。
 
-## A17 [读码确认·低] `GET /media/:id/similar` 向游客返回**全库**总数
+## ✅ [已修复] A17 [读码确认·低] `GET /media/:id/similar` 向游客返回**全库**总数
 `similar/index.ts#counts()` 的 `total` 是全库 ready 图片数（含私有相册），随 public 接口返回给未登录访客，可用于探测实例规模/索引进度。
 
 
@@ -164,7 +164,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 1. ✅ **[已复现]** WebDAV 改名/移动纯 DB 变更（见 A6）。
 2. **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
 3. **[读码确认]** gate 判定在 401/403 之前：未登录访问受保护 API 返回 `403 gate_required` 而不是 `401 unauthorized`（客户端无法区分「没登录」和「没过门禁」）。
-4. **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
+4. ✅ **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
 5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
 6. ✅ **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
 7. **[读码确认]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
@@ -174,7 +174,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 11. **[读码确认]** `hd/cache.ts` 代数表超过 5000 条时 `gen.clear()` 会把**所有**代数归零，在途转换会把旧图写回缓存（重处理后仍可能命中旧图）。
 12. **[读码确认]** `hd/service.ts`：`validateCachedWebp` 失败后 `invalidateHd(id)`，之后 `putCached(..., gen0)` 永远被拒 → 该图从此每次访问都重转不缓存（持续 `x-pgs-cache: miss`）。
 13. **[读码确认]** `upload.ts` 写流出错时该文件从未 push 进 `files`，`cleanupAll` 清不到 → 半截 `tmp/up-*` 残留到 6h 清扫。
-14. **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
+14. ✅ **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
 15. **[读码确认]** `blocklist.ts` 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
 16. **[读码确认]** `webdav` 文件被「移出」到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
 17. **[读码确认]** 分片会话每用户 8 个的检查是「先读目录再判断」（read-then-check），并发 init 可突破；会话只按目录 mtime 6h 清扫，每 6h 传一片即可永久保活。
@@ -224,10 +224,10 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 **健壮性**
 9. ✅ webdav 的 rename/move 要么实现远端 `MOVE`，要么直接拒绝并提示「WebDAV 相册不支持改名/跨相册移动」——不要静默只改库。
-10. 上传/直链/分片统一成「全局并发信号量 + 下载过程周期性磁盘复查 + 每人配额」；`limiter` 提到模块级。
-11. 抽帧成品加「每用户/全局条目数与字节上限」，超限直接拒绝新的抽帧请求。
+10. ✅ 上传/直链/分片统一成「全局并发信号量 + 下载过程周期性磁盘复查 + 每人配额」；`limiter` 提到模块级。
+11. ✅ 抽帧成品加「每用户/全局条目数与字节上限」，超限直接拒绝新的抽帧请求。
 12. `corrupt` 自动清理默认值改保守（例如 0=不自动），并对 webdav/ext 一律只加黑名单。
-13. 转码 `prepare` 加 per-IP/全站配额（与 HD 令牌同一套 guard），或要求登录。
+13. ✅ 转码 `prepare` 加 per-IP/全站配额（与 HD 令牌同一套 guard），或要求登录。
 
 **功能**
 14. 相册级 ACL（现在只有 public/private 两档 + 称号），至少支持「把某个私有相册授权给指定账号/访客组」——这能顺带解决 1.1 类问题的产品需求。
@@ -259,7 +259,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 1. `project.md` §5 把 `pgs_settings` 的 key 写成 `imagegen/permissions/site`，漏了 `webdav`。
 2. `project.md:699` 称生图 `baseUrl`「仅 `settings` 权限可配置」，实际是 `imagegen` 权限（两者默认都是 admin）。
 3. ✅ `project.md:238` 称 WebDAV「不会把凭据降级到明文竞速」，实际 https 失败会回退 http 并明文发 Basic（见 A16）。
-4. `project.md:718` 未说明 `GET /media/:id/similar` 的 `total/indexed` 是**全库**口径（见 A17）。
+4. ✅ `project.md:718` 未说明 `GET /media/:id/similar` 的 `total/indexed` 是**全库**口径（见 A17）。
 5. ✅ `router.ts#clientIp` 的注释与实现矛盾（注释：不读 XFF；实现：无 X-Real-IP 时读 XFF 末段）。
 6. `§4.5` 与 `§8.7` 对 `status/corrupt/purge` 的权限描述互相冲突（见 A2）。
 7. CLI 头注释写「Node 20+」，`project.md` 与 `package.json engines` 是 22+。
