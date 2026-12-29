@@ -401,7 +401,7 @@
 - `createFetchJob(user, {urls|url, album?, dir?, storage?, duplicate?, keepName?, note?, background?})`:
   - `FETCH_MAX_URLS` 条/任务;先 `resolveTarget` 提前校验目标(不可见/只读/存储不可用立即失败);
   - 同一用户进行中 ≤ `FETCH_USER_ACTIVE_MAX`;任务 `kind=fetch` 落库,泳道 `fetch` 串行,逐条 `downloadToTmp` → `ingestOne`;
-  - 每完成一个文件静默刷新前端相册;仅 `background=true` 才发完成/失败横幅。
+  - 每完成一个文件静默刷新前端相册;**任务完成/失败都会写一条全局横幅**(目前没有关闭参数,`background` 字段未生效;批量脚本需要自行聚合)。
 - `createZipFetchJob(user, {url, password?, album, storage, autoSub, duplicate, keepName})`:校验后登记 `kind=extract, status=downloading`(`params.source="url"`),`downloadArchive` 校验 ZIP 魔数/大小/磁盘 → `jobs/<id>/data.part` → 改名 `archive.zip` → `queued` → `scheduleExtract`;下载失败清理目录、任务 `failed`(`clearedAt` 立即写入,不可重试,需重新提交);每人下载中 ≤3、全站 ≤10。
 
 ### 6.4 `src/server/archive/jobs.ts` + `maintenance.ts`

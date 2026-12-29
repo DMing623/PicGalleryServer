@@ -471,7 +471,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
-| `POST /jobs/fetch` | upload | body `{urls[] \| url, album?, dir?, storage?, duplicate?, keepName?, note?, background?}` | 每任务 ≤ `FETCH_MAX_URLS` 条;每用户进行中 ≤ `FETCH_USER_ACTIVE_MAX`;仅 `background=true` 才发完成横幅 |
+| `POST /jobs/fetch` | upload | body `{urls[] \| url, album?, dir?, storage?, duplicate?, keepName?, note?, background?}` | 每任务 ≤ `FETCH_MAX_URLS` 条;每用户进行中 ≤ `FETCH_USER_ACTIVE_MAX`;任务完成/失败都会写一条横幅(`background` 目前不生效,没有关闭参数;批量脚本请自行聚合) |
 
 > 同源同步版本是 `POST /media/upload-url`(§5.3);`/jobs/fetch` 是"关掉页面也继续下"的后台版。
 
@@ -505,7 +505,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | `GET /banners` | user | — | 当前账户未确认的横幅(打包完成 / 解压失败等) |
 | `POST /banners/:id/ack` | user | — | 确认后永久消失(按账户记录);不存在 404 |
 
-> 横幅存 `pgs_banners`;只有确认才消失,不随页面刷新消失。已确认记录 30 天后清理。
+> 横幅存 `pgs_banners`;只有确认才消失,不随页面刷新消失。已确认记录 30 天后清理。`GET /banners` 固定返回**最多 50 条**未确认记录,没有分页/总数;前端一次显示最早一条,其余以"还有 N 条待确认通知"折叠。
 
 ### 12.6 打包下载直链 `GET /s/[token]/[[...name]]`
 
