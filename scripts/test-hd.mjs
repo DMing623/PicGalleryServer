@@ -59,7 +59,7 @@ let ipSeq = 10;
 const newIp = () => `10.9.${Math.floor(ipSeq / 250)}.${(ipSeq++ % 250) + 1}`;
 
 async function call(method, p, { token, ip, json, form, headers = {} } = {}) {
-  const h = { "x-forwarded-for": ip || newIp(), ...headers };
+  const h = { "x-real-ip": ip || newIp(), ...headers };
   if (token) h.authorization = `Bearer ${token}`;
   let body;
   if (json !== undefined) {
@@ -357,9 +357,9 @@ async function main() {
   ok(logFile.includes("hd_rate_limited"), "安全日志已落盘 (DATA_DIR/logs/security.log)");
 
   section("7. 原图下载体系不受影响");
-  const f1 = await fetch(`${BASE}/f/${pubId}`, { headers: { "x-forwarded-for": newIp() } });
+  const f1 = await fetch(`${BASE}/f/${pubId}`, { headers: { "x-real-ip": newIp() } });
   ok(f1.headers.get("content-type") === "image/webp", "无密钥的 /f/:id 仍只返回预览图 (webp)");
-  const f2 = await fetch(`${BASE}/f/${pubId}?dl=1`, { headers: { authorization: `Bearer ${admin}`, "x-forwarded-for": newIp() } });
+  const f2 = await fetch(`${BASE}/f/${pubId}?dl=1`, { headers: { authorization: `Bearer ${admin}`, "x-real-ip": newIp() } });
   ok(f2.headers.get("content-type") === "image/jpeg", "管理员(original 权限)仍可取得原图 (jpeg)", f2.headers.get("content-type"));
   const th = await call("GET", `/media/${pubId}/preview`, {});
   ok(th.status === 200, "preview 接口兼容");
