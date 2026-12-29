@@ -187,7 +187,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 - `hd/guard.ts` 的批量访问检测与封禁只按 IP（`distinct` 无 user 维度），NAT/公司出口正常浏览大相册（查看器预取）会误封整段共享 IP；`hdStrike` 的 20 次拒绝也把「90s 令牌过期重试」算进去。
 - ✅ `/s/<token>` 对**有效**令牌零限流（仅无效令牌按 IP 计数），单链接可被无限整包下载。(已加单链接并发流上限 6)
 - `statusCache` 为模块级 5s 缓存，多实例不一致（文档已声明单实例部署）。
-- `GET /security/watermark?code=` 每次全表载入 users 再逐个比较短码（admin 可用，用户量大时 CPU 放大）。
+- ✅ `GET /security/watermark?code=` 每次全表载入 users 再逐个比较短码（admin 可用，用户量大时 CPU 放大）。
 - `listBlocklist()` 无分页，黑名单大时一次返回全部行。
 - ✅ `config.int()/num()` 是「部分解析 + 区间钳制」：`MAX_UPLOAD_MB=0abc`/`-1` → `0` = **不限**；`MIN_FREE_DISK_MB=-1` → 关闭磁盘检查；`MEDIA_BUDGET_MB=0abc` → 关闭内存预算；`flag()` 对拼错值（`ture`）静默为 false（关闭转码/压力保护）。没有任何启动告警。
 - ✅ `router.ts` 无任何 IP 头时回落 `"local"`。(A4 已取消)
