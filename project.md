@@ -1265,6 +1265,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 黑名单失效记录自动清理 | 每 10 分钟检测,连续 2 次确认源文件缺失才删(`BLOCKLIST_PRUNE_INTERVAL_MS` / `BLOCKLIST_PRUNE_STRIKES`) | `blocklist.ts` / `ready.ts` | — |
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |
 | 登录失败限流 | IP 10 次 / 用户名 20 次 / 10 分钟 | `auth.ts` | — |
+| HD 批量访问 / 异常拒绝计数主体 | 已登录按账户、游客按 IP(NAT 出口下不连坐同 IP 的其他登录用户) | `hd/guard.ts` | — |
 | 限流表上限 | `rate.ts` 20000 键;HD 安全事件内存 300 条、日志 5MB 轮转 | `rate.ts` `hd/guard.ts` | — |
 | 水印层缓存 / 游客成品缓存条目上限 | 水印层 ≤24 个(FIFO);游客成品 ≤5000 条;动图(WebP / GIF / APNG)最大帧数 `HD_ANIM_MAX_FRAMES = 300` | `hd/watermark.ts` / `hd/cache.ts` / `hd/service.ts` | — |
 | 视频 Fast Start 缓存上限 | 容量 ≤4GB(或 2×`HD_CACHE_MAX_MB`),同步预热阈值 256MB,等待窗口 10s | `media/faststart.ts` | — |
