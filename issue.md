@@ -9,19 +9,19 @@
 
 ## 1. 安全与权限
 
-### S1. 登录限流按 `(username, ip)` 组合分桶(修 B1/B2 的根因)
+### S1. 登录限流按 `(username, ip)` 组合分桶(修 B1/B2 的根因) ✅ 已完成
 - **现状**:IP 桶是全局的、成功即清零;`(username, ip)` 一旦成功过就 30 天免用户名限流。
 - **建议**:三层桶——`ip`(跨账户,只随窗口衰减)、`(username, ip)`(成功可清零)、`username`(跨 IP,成功可清零);`bumpTokenVersion` 时清空该用户名的 trust 记录。失败响应统一延迟 + 抖动,避免用响应时间区分"用户不存在"。
 - **收益**:共享出口 / 云函数出口场景下,爆破成本回到设计预期。
 - **体量**:S。
 
-### S2. 统一审计日志(目前只有 HD 有 `logs/security.log`)
+### S2. 统一审计日志(目前只有 HD 有 `logs/security.log`) ✅ 已完成
 - **现状**:权限矩阵变更、密钥创建/吊销、用户删除、物理删除只写 `console.log`(部分带 `[audit]` 前缀),没有结构化文件,也没有查询接口。
 - **建议**:`server/audit.ts` 写 `DATA_DIR/logs/audit.log`(JSON Lines,5MB 轮转,字段 `at/actor/ip/action/target/result/requestId`);覆盖 `permissions.save`、`keys.create|revoke`、`users.create|update|delete`、`media.purge`、`album.mount|delete`、`share.create|revoke`、`gate.revoke`。`GET /status` 或新增 `GET /audit`(需 `status`)按天读最近 N 条。
 - **收益**:出事能追到"谁在什么时候物理删了哪批文件";也是企业用户的刚需。
 - **体量**:M。
 
-### S3. 反代 IP 信任模型加"启动自检"
+### S3. 反代 IP 信任模型加"启动自检" ✅ 已完成
 - **现状**:`clientIp` 只认反代覆盖的 `X-Real-IP`;若反代没配,会退化成 `UA+Accept-Language` 指纹分桶(日志里只告警一次)。
 - **建议**:`/health/ready` 增加 `checks.clientIp = {mode: "x-real-ip"|"xff"|"fingerprint", ok}`;`mode=fingerprint` 时在设置页「系统状态」红字提示"限流按浏览器指纹分桶,请在反代设置 X-Real-IP"。
 - **收益**:限流失效是静默故障,必须能看见。
@@ -49,7 +49,7 @@
 
 ## 2. API 一致性与可用性
 
-### A1. 权限不足要"可预测地失败"
+### A1. 权限不足要"可预测地失败" ✅ 已完成
 - **现状**:`includeFailed` 静默忽略(B5);`batch purge` 空集合返回 200(B4);上传的 `note` 无权限时静默忽略(这条可保留,但要写进响应 `ignored:["note"]`)。
 - **建议**:统一规则——**只读开关缺权限 → 403**;**写字段缺权限 → 忽略并在响应里列 `ignored`**。实现上把 `can()` 判定提前到参数解析阶段。
 - **收益**:自动化脚本不再"看起来成功其实没做"。
@@ -67,7 +67,7 @@
 - **收益**:管理大量文件时少发 N 个请求;结果结构统一后前端代码更简单。
 - **体量**:S。
 
-### A4. 分页语义写清楚并回显
+### A4. 分页语义写清楚并回显 ✅ 已完成
 - **现状**:`offset` 与 `cursor` 互斥,响应只有 `nextCursor`。
 - **建议**:响应加 `{mode:"cursor"|"offset", offset, limit, hasMore}`;`GET /media?total=1` 的 `total` 标注"昂贵,前端缓存 30s";文档明确"页码式 UI 用 offset,滚动用 cursor"。
 - **收益**:第三方客户端最常踩的坑。
@@ -85,18 +85,18 @@
 - **收益**:整理历史照片时最常用的功能。
 - **体量**:S。
 
-### A7. 兼容播放的状态可见性
+### A7. 兼容播放的状态可见性 ✅ 已完成
 - **现状**:`GET /media/:id/playback` 公开(游客可查),`GET /media/:id/compat` 需 `media.edit`。
 - **建议**:`playback` 的 `status` 对游客只返回 `idle|ready|disabled`(不暴露队列深度与失败原因),登录用户返回完整字段;`prepare=1` 对匿名请求限流更严。
 - **收益**:避免用状态机探测实例负载。
 - **体量**:S。
 
-### A8. `GET /albums/:code/status` 收紧到 `user`
+### A8. `GET /albums/:code/status` 收紧到 `user` ✅ 已完成
 - **现状**:`public`,匿名可查扫描状态(虽被门禁挡住)。
 - **建议**:改 `user`;需要给挂载对话框轮询时本来就带登录态。
 - **体量**:S。
 
-### A9. `POST /media/exists` 的全库模式按可见性过滤(对应 B10)
+### A9. `POST /media/exists` 的全库模式按可见性过滤(对应 B10) ✅ 已完成
 - **现状**:不带 `album`/`dir` 时查全库,返回 `{hash,id,album}`,收紧 `browse.private` 后仍能探测不可见相册。
 - **建议**:默认按 `visibleIds(user)` 过滤;确实需要跨相册的 CLI 幂等同步传 `album`/`dir`(现状 CLI 已传)。若必须保留全库模式,加 `global=1` 并要求 `browse.private`,响应只回 `existing:[hash]`(不回 id / 相册),减少可用的探测面。
 - **收益**:权限收紧后不再有哈希旁路。
@@ -148,11 +148,11 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 
 另外:
 
-- **C1** `upload` 目前先算 SHA-256 再 `/media/exists`,但只在 `--album` 同时给出时才是"目标相册去重";建议帮助文本里明确"不带 `--album` 时是全库比对,可能跳过本相册其实没有的文件"。
+- ✅ **C1** `upload` 目前先算 SHA-256 再 `/media/exists`,但只在 `--album` 同时给出时才是"目标相册去重";建议帮助文本里明确"不带 `--album` 时是全库比对,可能跳过本相册其实没有的文件"。
 - **C2** `--json` 目前只影响列表命令;建议 `album create --json` 也只输出 `{code,name}`(现在是整个详情),方便 `jq -r .code`。
-- **C3** 退出码目前 `0/1/2`;建议加 `3` = 部分失败(批量操作有 `failed[]` 时),便于 CI 判断。
-- **C4** `album rm` 的危险参数需要显式化(对应 B9 的 CLI 侧):帮助里写清 `--delete-media` / `--purge` 对**受管 / 挂载 / WebDAV** 三种相册分别意味着什么;`--purge` 在可写挂载上要二次确认(或要求 `--yes`);只读挂载删除时提示"去掉 `--purge` 或先关只读",而不是抛一句"不能物理删除"就让命令失败。**体量**:S。
-- **C5** 建议加 `pgs mount ls`(当前 `GET /webdav/mounts` + 挂载相册列表只能手写 curl)与 `pgs dav-check <url>`(复用 `POST /webdav/browse` 做连通性与权限自检),挂载排查时很省事。**体量**:S。
+- ✅ **C3** 退出码目前 `0/1/2`;建议加 `3` = 部分失败(批量操作有 `failed[]` 时),便于 CI 判断。
+- ✅ **C4** `album rm` 的危险参数需要显式化(对应 B9 的 CLI 侧):帮助里写清 `--delete-media` / `--purge` 对**受管 / 挂载 / WebDAV** 三种相册分别意味着什么;`--purge` 在可写挂载上要二次确认(或要求 `--yes`);只读挂载删除时提示"去掉 `--purge` 或先关只读",而不是抛一句"不能物理删除"就让命令失败。**体量**:S。
+- ✅ **C5** 建议加 `pgs mount ls`(当前 `GET /webdav/mounts` + 挂载相册列表只能手写 curl)与 `pgs dav-check <url>`(复用 `POST /webdav/browse` 做连通性与权限自检),挂载排查时很省事。**体量**:S。
 
 ---
 
@@ -208,7 +208,7 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 - **建议**:明确"PG 用 `pg_dump`、SQLite 停服拷贝 `pgs.sqlite`、`DATA_DIR` 至少含 `albums/derived/cache/orig/prompts/branding/secret.key`";`pgs backup --out backup.tgz` 只做清单与一致性检查(不打包用户数据)。
 - **体量**:S。
 
-### O2. readiness 暴露"积压"
+### O2. readiness 暴露"积压" ✅ 已完成
 - **建议**:`/health/ready` 增加 `checks.queue = {queued, running, oldestMs}`;`oldestMs > 5min` 时 orchestrator 可只告警不重启。
 - **体量**:S。
 
@@ -230,7 +230,8 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 
 ## 6. 性能与内存
 
-### P1. 真 LRU(同 B3)
+### P1. 真 LRU(同 B3) ✅ 已完成
+> 完成说明:同B3
 - **建议**:`lruSet` 命中重插;`userCache` 可再加 1 秒级"负缓存"防止不存在的 token 打穿。
 - **体量**:S。
 
