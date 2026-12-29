@@ -104,7 +104,9 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       const skipAuth = r.access === "public" && parts[0] === "auth" && parts[1] === "login";
       const user = skipAuth ? null : await authenticate(req, ip);
       // 入口门禁:游客(未登录)必须持有通行证才能访问图库类接口(登录 / 入口 / 在线分享等豁免)
-      if (!user && !isGateExempt(parts) && (await gateBlocks(req, null))) throw gateDenied();
+      // 例外:GET/HEAD /media/:id/file?key=… 带下载密钥的原文件请求与 /f/:id?key= 一致不过门禁(密钥无效时 serveMedia 直接 403,不会回落成预览图)
+      const keyedFile = (req.method === "GET" || req.method === "HEAD") && parts.length === 3 && parts[0] === "media" && parts[2] === "file" && !!new URL(req.url).searchParams.get("key");
+      if (!user && !keyedFile && !isGateExempt(parts) && (await gateBlocks(req, null))) throw gateDenied();
       if (r.access !== "public") {
         if (!user) throw E.unauthorized();
         if (r.access !== "user" && !can(user, r.access)) throw E.forbidden(`需要权限: ${r.access}`);

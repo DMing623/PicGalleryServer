@@ -165,7 +165,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 2. **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
 3. **[读码确认]** gate 判定在 401/403 之前：未登录访问受保护 API 返回 `403 gate_required` 而不是 `401 unauthorized`（客户端无法区分「没登录」和「没过门禁」）。
 4. ✅ **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
-5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
+5. ✅ **[已修复]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
 6. ✅ **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
 7. ✅ **[已修复]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
 8. ✅ **[已修复]** 取消「运行中的解压」后异常路径（`extract.ts:264` 见 `canceled` 直接 return）不清理 `jobs/<id>/archive.zip`，`maintenance` 各分支都跳过它 → 永久占盘。
