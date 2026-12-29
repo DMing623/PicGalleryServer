@@ -147,10 +147,18 @@ async function cleanTmp(olderThanMs = 6 * 3600_000) {
     if (st?.isFile() && now - st.mtimeMs > olderThanMs) {
       await fs.unlink(p).catch(() => undefined);
       removed++;
-    } else if (st?.isDirectory() && f.startsWith("chunks-") && now - st.mtimeMs > olderThanMs) {
-      // 分片上传会话目录(media/chunks.ts):目录 mtime 随分片写入刷新,6h 无活动即视为废弃
-      await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
-      removed++;
+    } else if (st?.isDirectory() && f.startsWith("chunks-")) {
+      // 分片上传会话目录(media/chunks.ts):目录 mtime 随分片写入刷新,6h 无活动即视为废弃;
+      // 另有创建后 24h 的硬上限,避免「每 6h 补传一片」把会话永久保活
+      let expired = now - st.mtimeMs > olderThanMs;
+      if (!expired) {
+        const created = await fs.readFile(path.join(p, "meta.json"), "utf8").then((t) => Number((JSON.parse(t) as { createdAt?: number }).createdAt), () => NaN);
+        expired = Number.isFinite(created) && now - created > 24 * 3600_000;
+      }
+      if (expired) {
+        await fs.rm(p, { recursive: true, force: true }).catch(() => undefined);
+        removed++;
+      }
     }
   }
   if (removed) console.log(`[ready] 已清理 ${removed} 个遗留临时文件`);

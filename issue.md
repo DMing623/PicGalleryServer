@@ -177,7 +177,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 14. ✅ **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
 15. **[读码确认]** `blocklist.ts` 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
 16. ✅ **[已修复]** `webdav` 文件被「移出」(A6 已改为明确拒绝)到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
-17. **[读码确认]** 分片会话每用户 8 个的检查是「先读目录再判断」（read-then-check），并发 init 可突破；会话只按目录 mtime 6h 清扫，每 6h 传一片即可永久保活。
+17. ✅ **[已修复]** 分片会话每用户 8 个的检查是「先读目录再判断」（read-then-check），并发 init 可突破；会话只按目录 mtime 6h 清扫，每 6h 传一片即可永久保活。
 
 ---
 
