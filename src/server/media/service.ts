@@ -10,6 +10,8 @@ import { E } from "../http";
 import { favIdsOf } from "../favorites";
 import { addDaysYmd, daysInMonth, zonedDayStartMs } from "@/lib/tzday";
 import { enqueue } from "../queue";
+import { keyedAsyncCache } from "../async-cache";
+import { createHash } from "node:crypto";
 import { markForce } from "./limits";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
 
@@ -264,7 +266,16 @@ export async function listFavoriteMedia(o: FavListOptions) {
  * 某个月里每天的文件数(时间线日历用):「一天」按 tz 时区计算;by=upload 按上传时间,否则按 sort_at。
  * 同时返回可见范围内最早/最晚的时间(用于限定日历可翻页的月份范围)。
  */
+const daysCache = keyedAsyncCache<Awaited<ReturnType<typeof mediaDaysUncached>>>(5000, 128);
+
+/** 带 5s 分桶缓存(key = 可见相册集合 + 月份 + 时区 + 口径):日历翻页每次都是 31 个 CASE 的聚合,大库下是稳定的 CPU 消耗点 */
 export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
+  const { allowed } = await visibleIds(user);
+  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
+  return daysCache.get(`${vis}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by));
+}
+
+async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!m || Number(m[1]) < 1970 || Number(m[1]) > 2999) throw E.badRequest("month 格式应为 YYYY-MM");
   const y = Number(m[1]);

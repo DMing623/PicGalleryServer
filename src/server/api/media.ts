@@ -20,6 +20,8 @@ import { parseUpload, type UploadedTmp } from "../media/upload";
 import { deleteMediaByIds } from "../albums";
 import { enqueue, idleIds, limiter } from "../queue";
 import { hit } from "../rate";
+import { keyedAsyncCache } from "../async-cache";
+import { createHash } from "node:crypto";
 import { route, type Ctx } from "../router";
 
 /** 媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出 */
@@ -429,11 +431,16 @@ route("POST", "/media/:id/compat/resume", "media.edit", async (ctx) => {
   return { paused: false };
 });
 
+/** 时间轴按月聚合是全库 GROUP BY:按「可见相册集合」分桶缓存 5s(同时合并并发请求),大库下避免每次请求都全表聚合 */
+const timelineCache = keyedAsyncCache<{ months: unknown[] }>(5000, 64);
+
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */
 route("GET", "/media-timeline", "public", async (ctx) => {
   const { visibleIds } = await import("../albums");
   const { allowed } = await visibleIds(ctx.user);
   if (allowed && !allowed.size) return { months: [] };
+  const key = allowed ? `a:${createHash("sha1").update([...allowed].sort().join(",")).digest("hex")}` : "*";
+  return timelineCache.get(key, async () => {
   const cond = allowed ? sql`album_id IN (${sql.join([...allowed].map((i) => sql`${i}`), sql`, `)})` : sql`true`;
   // SQLite 没有 to_char,用 substr 截取 ISO 时间串的年月
   const month = dbKind === "sqlite" ? sql`substr(sort_at, 1, 7)` : sql`to_char(sort_at, 'YYYY-MM')`;
@@ -441,6 +448,7 @@ route("GET", "/media-timeline", "public", async (ctx) => {
     sql`SELECT ${month} AS m, CAST(count(*) AS INTEGER) AS n FROM pgs_media WHERE ${cond} AND missing_at IS NULL GROUP BY 1 ORDER BY 1 DESC`,
   );
   return { months: rows.rows };
+  });
 });
 
 /**

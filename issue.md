@@ -183,7 +183,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 # 三、DO 与可用性风险（非漏洞，值得改）
 
-- `media-days` 生成最多 31 个按日 `CASE` 表达式、`media-timeline` 全库 `GROUP BY`，每次请求都全表聚合，大库下是稳定 CPU 消耗点（`/media` 匿名搜索有 `searchRatePerMin`，这两个没有）。
+- ✅ `media-days` 生成最多 31 个按日 `CASE` 表达式、`media-timeline` 全库 `GROUP BY`，每次请求都全表聚合(已加 5s 分桶缓存)，大库下是稳定 CPU 消耗点（`/media` 匿名搜索有 `searchRatePerMin`，这两个没有）。
 - `hd/guard.ts` 的批量访问检测与封禁只按 IP（`distinct` 无 user 维度），NAT/公司出口正常浏览大相册（查看器预取）会误封整段共享 IP；`hdStrike` 的 20 次拒绝也把「90s 令牌过期重试」算进去。
 - ✅ `/s/<token>` 对**有效**令牌零限流（仅无效令牌按 IP 计数），单链接可被无限整包下载。(已加单链接并发流上限 6)
 - `statusCache` 为模块级 5s 缓存，多实例不一致（文档已声明单实例部署）。
@@ -233,7 +233,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 14. 相册级 ACL（现在只有 public/private 两档 + 称号），至少支持「把某个私有相册授权给指定账号/访客组」——这能顺带解决 1.1 类问题的产品需求。
 15. ✅ 「移动/复制到…」对跨存储统一语义（复制 vs 移动），并在 UI 明确「WebDAV 只读」。
 16. 分享链接支持「随时失效/绑定 IP/次数上限」，以及到期前的提醒。
-17. 大库优化：`media-days`/`media-timeline` 加缓存或物化统计表；`/status` 已有 5s 缓存可复用同一套 `asyncCache`。
+17. ✅ 大库优化：`media-days`/`media-timeline` 加缓存或物化统计表；`/status` 已有 5s 缓存可复用同一套 `asyncCache`。
 18. 压缩包解压：`autoSub` 加「目录数量上限」与「只建一层」选项。
 19. 处理失败文件的「重试/清理」提供可见的审计日志（谁在什么时候物理删了什么）。
 
