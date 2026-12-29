@@ -454,7 +454,7 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
 
   const width = snapWidth(url.searchParams.get("w") ?? String(tk.payload.w));
   // 失效代数必须在任何耗时操作之前取得:此后若该图被替换/删除/重处理,本次结果不得写入缓存
-  const gen0 = genOf(row.id);
+  let gen0 = genOf(row.id);
   const ver = await versionOf(row);
   if (!ver) {
     await invalidateHd(row.id); // 原文件已不存在:旧缓存立即失效
@@ -516,7 +516,8 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
           wmCache = "hit";
           hdStats.hits++;
         } else {
-          await invalidateHd(row.id);
+          // 缓存损坏:清除后刷新代数,否则本次重新转换的结果会被 putCached 当作「过期」拒绝,该图此后永远 miss
+          gen0 = await invalidateHd(row.id);
         }
       }
     }
@@ -531,7 +532,7 @@ export async function serveHd(req: Request, id: string, user: AuthUser | null, i
           state = "hit";
           hdStats.hits++;
         } else {
-          await invalidateHd(row.id);
+          gen0 = await invalidateHd(row.id);
         }
       }
       if (!baseConv) {
