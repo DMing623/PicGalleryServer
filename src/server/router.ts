@@ -6,6 +6,7 @@ import { authenticate, can, renewCookie, type AuthUser, type Perm } from "./auth
 import { config } from "./config";
 import { gateBlocks, gateDenied, isGateExempt } from "./gate";
 import { ApiError, E, fail, hasNul, ok } from "./http";
+import { requestContext } from "./log";
 import { ensureReady } from "./ready";
 
 /** 极简路由器:method + 路径模板 + 访问级别。所有 /api/v1 路由在 src/server/api/* 中注册。 */
@@ -98,8 +99,12 @@ export function clientIpMode(req: Request): "xff" | "x-real-ip" | "fingerprint" 
   return "x-real-ip";
 }
 
-export async function dispatch(req: Request, parts: string[]): Promise<Response> {
+export function dispatch(req: Request, parts: string[]): Promise<Response> {
   const requestId = req.headers.get("x-request-id")?.slice(0, 64) || randomUUID();
+  return requestContext.run({ requestId }, () => handle(req, parts, requestId));
+}
+
+async function handle(req: Request, parts: string[], requestId: string): Promise<Response> {
   try {
     await ensureReady();
     const method = req.method === "HEAD" ? "GET" : req.method;

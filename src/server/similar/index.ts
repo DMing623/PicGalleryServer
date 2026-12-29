@@ -503,5 +503,16 @@ export function startSimilarIndexer(): void {
 
 /** 供 /status 或测试观察 */
 export function similarStatus() {
-  return { indexSlots: S.idx?.n ?? 0, indexCap: S.idx?.cap ?? 0, budgetMB: Math.round(indexBudgetBytes() / 1048576), batch: S.ix.batch, ...S.counts };
+  const p = pressure();
+  return { indexed: S.counts.hashed, total: S.counts.images, tier: S.idx ? "memory" : "stream", pausedReason: p === "normal" ? null : `内存压力 ${p}`, indexSlots: S.idx?.n ?? 0, indexCap: S.idx?.cap ?? 0, budgetMB: Math.round(indexBudgetBytes() / 1048576), batch: S.ix.batch, ...S.counts };
+}
+
+/** 重建内存索引(P5):丢弃索引与排名缓存,下次查询按库内指纹重建;同时清掉「无法计算」记录让后台重试 */
+export async function rebuildSimilarIndex(): Promise<{ retried: number }> {
+  S.idx = null;
+  S.rank.clear();
+  S.counts.at = 0;
+  const r = await db.delete(mediaPhash).where(eq(mediaPhash.bits, 0)).returning({ id: mediaPhash.mediaId });
+  wake();
+  return { retried: r.length };
 }

@@ -7,7 +7,7 @@ import { getVisible, visibleMediaByIds } from "../media/service";
 import { can } from "../auth";
 import { hit } from "../rate";
 import { clientIp, route } from "../router";
-import { findDuplicates, rankSimilar, rankUploaded } from "../similar";
+import { rebuildSimilarIndex, findDuplicates, rankSimilar, rankUploaded } from "../similar";
 
 /**
  * 找相似(感知哈希,见 server/similar 与 project.md §6.19)。与文件详情同样的可见范围:能看到这张图就能找它的相似图,
@@ -62,3 +62,5 @@ route("GET", "/similar/duplicates", "user", async (ctx) => {
     .map((items) => ({ keep: items[0].id, items }));
   return { groups, compared: r.compared, truncated: r.truncated };
 });
+
+route("POST", "/similar/rebuild", "status", async () => rebuildSimilarIndex());

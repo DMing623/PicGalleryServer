@@ -163,9 +163,10 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
       h["content-length"] = String(remote.buf.length);
       return new Response(req.method === "HEAD" ? null : new Uint8Array(remote.buf), { headers: h });
     }
-    return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), {
-      headers: { "content-type": "image/svg+xml", "cache-control": "no-store", "x-pgs-state": "processing" },
-    });
+    // P3:占位图带弱 ETag + 1 秒缓存,轮询可拿 304
+    const ph = { etag: `W/"ph-${id}-${variant}"`, "content-type": "image/svg+xml", "cache-control": "private, max-age=1", "x-pgs-state": "processing" };
+    if (req.headers.get("if-none-match") === ph.etag) return new Response(null, { status: 304, headers: ph });
+    return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), { headers: ph });
   }
   const etag = `"${id}-${variant}-${st.mtimeMs.toString(36)}-${st.size}"`;
   const lastModified = new Date(Math.floor(st.mtimeMs / 1000) * 1000).toUTCString();

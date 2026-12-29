@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { totalCache } from "../async-cache";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { favorites, media } from "@/db/schema";
@@ -135,7 +136,7 @@ export function idCandidate(term: string): string | null {
   return m ? m[1] : null;
 }
 
-export async function listMedia(o: ListOptions) {
+export async function listMedia(o: ListOptions & { idsOnly?: number }) {
   const { t, allowed } = await visibleIds(o.user);
   const conds: SQL[] = [];
 
@@ -167,8 +168,14 @@ export async function listMedia(o: ListOptions) {
 
   const asc_ = o.order === "asc";
   const bySize = o.sort === "size";
+  if (o.idsOnly) {
+    const ids = await db.select({ id: media.id }).from(media).where(and(...conds)).orderBy(desc(tcol), desc(media.id)).limit(o.idsOnly);
+    return { items: ids as unknown as ReturnType<typeof mediaDto>[], nextCursor: null };
+  }
+  // P4:总数按「用户 + 筛选条件」缓存 10 秒,媒体变化时清空
   const total = o.withTotal
-    ? Number((await db.select({ n: sql<number>`count(*)` }).from(media).where(and(...conds)))[0]?.n ?? 0)
+    ? await totalCache.get(JSON.stringify([o.user?.id ?? "", o.user?.role ?? "", o.album, o.recursive, o.q, o.kind, o.by, from, to, o.ids, o.includeFailed, allowed ? allowed.size : -1]), async () =>
+        Number((await db.select({ n: sql<number>`count(*)` }).from(media).where(and(...conds)))[0]?.n ?? 0))
     : undefined;
   const offset = o.offset !== undefined ? Math.min(100000, Math.max(0, Math.floor(o.offset) || 0)) : undefined;
   if (o.cursor && offset === undefined) {
@@ -536,7 +543,7 @@ export interface BatchScope {
 }
 
 /** 范围选择的上限:与列表翻页同一套可见性规则,避免一次操作拖垮进程 */
-export const SCOPE_MAX = 50_000;
+export const SCOPE_MAX = 20_000;
 
 function parseScope(raw: unknown): BatchScope {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -546,15 +553,9 @@ function parseScope(raw: unknown): BatchScope {
 
 /** 按范围逐页(200/页)翻出所有可见文件 id,去掉 exclude;不返回完整对象,内存只占 id */
 export async function resolveScopeIds(scope: BatchScope, exclude: Set<string>, user: AuthUser): Promise<string[]> {
-  const out: string[] = [];
-  let cursor: string | null = null;
-  for (let guard = 0; guard < Math.ceil(SCOPE_MAX / 200) + 5; guard++) {
-    const page: { items: Array<{ id: string }>; nextCursor: string | null } = await listMedia({ user, ...scope, cursor, limit: 200, order: "desc", sort: "time", includeFailed: can(user, "media.edit") });
-    for (const it of page.items) if (!exclude.has(it.id)) out.push(it.id);
-    if (!page.nextCursor || out.length >= SCOPE_MAX) break;
-    cursor = page.nextCursor;
-  }
-  return out.slice(0, SCOPE_MAX);
+  // P2:与列表同一套 where 条件,一次 SQL 只取 id(不再 200/页翻几百次)
+  const page = await listMedia({ user, ...scope, order: "desc", sort: "time", includeFailed: can(user, "media.edit"), idsOnly: SCOPE_MAX + Math.min(exclude.size, SCOPE_MAX) });
+  return page.items.map((x) => x.id).filter((id) => !exclude.has(id)).slice(0, SCOPE_MAX);
 }
 
 export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown; note?: unknown; compatRetentionDays?: unknown }, user: AuthUser) {

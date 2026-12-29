@@ -22,6 +22,8 @@ import { startCorruptSweeper } from "./media/corrupt";
 import { startJobMaintenance } from "./archive/maintenance";
 import { startMetrics } from "./metrics";
 import { startSimilarIndexer } from "./similar";
+import { acquireInstanceLock } from "./instance-lock";
+import { setupLogging } from "./log";
 import { enqueue, setProber, setRunner } from "./queue";
 
 /**
@@ -56,6 +58,7 @@ function assertSecureConfig() {
 }
 
 async function init() {
+  setupLogging(config.logFormat);
   assertSecureConfig();
   for (const w of config.warnings) console.warn(`[config] ${w}`);
   startMetrics();
@@ -63,6 +66,7 @@ async function init() {
   await loadPermissions();
   await Promise.all(Object.values(dirs).map((d) => fs.mkdir(d, { recursive: true })));
   await syncEnvAdmin();
+  await acquireInstanceLock(config.dataDir);
   // 先清理上次进程遗留的临时文件,再启动队列:启动即恢复的任务会立刻在 tmp/ 里创建私有副本,
   // 若清理(异步)晚于入队,可能把刚创建的临时文件删掉。进程刚启动时不可能有正在进行的上传,
   // tmp/ 里的文件必然是异常中断(崩溃、kill -9)留下的残骸。

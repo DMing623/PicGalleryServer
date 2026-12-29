@@ -12,7 +12,9 @@ import { users } from "@/db/schema";
 import { fatalConfigError } from "../ready";
 import { can, hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
-import { getMount, listMounts, quotaOf } from "../storage/webdav";
+import { davStatus, getMount, listMounts, quotaOf } from "../storage/webdav";
+import { instanceConflict } from "../instance-lock";
+import { similarStatus } from "../similar";
 import { E, json, ok, readJson, str, intParam } from "../http";
 import { createFileKey, createKey, rotateKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
@@ -202,6 +204,8 @@ route("GET", "/health/ready", "public", async (ctx) => {
   }
   const fatal = fatalConfigError();
   checks.config = fatal ? { ok: false, detail: fatal.slice(0, 200) } : { ok: true };
+  const conflict = config.allowMultiInstance ? null : instanceConflict();
+  checks.singleInstance = conflict ? { ok: false, detail: conflict } : { ok: true };
   const ok = Object.values(checks).every((c) => c.ok);
   return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, clientIp: { mode: clientIpMode(ctx.req), ok: clientIpMode(ctx.req) !== "fingerprint" }, queue: { running: queueStats().running, waiting: queueStats().waiting }, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
 });
@@ -332,8 +336,18 @@ async function buildStatus(): Promise<Record<string, unknown>> {
   const disk = await fs.statfs(config.dataDir).catch(() => null);
   const rt = runtimeSnapshot();
   const storage = await storageSplit(disk);
+  // 容量预测(O4):按最近 7 天入库量估算可用天数
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const g7 = await rawQuery(sql`SELECT CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes FROM pgs_media WHERE storage = 'local' AND created_at >= ${since}`);
+  const perDay = Number((g7.rows[0] as { bytes?: number } | undefined)?.bytes ?? 0) / 7;
+  const usable = disk ? Math.max(0, Number(disk.bavail) * Number(disk.bsize) - config.minFreeDiskMb * 1048576) : null;
+  const daysLeft = usable !== null && perDay > 0 ? Math.floor(usable / perDay) : null;
+  const capacity = { bytesPerDay: Math.round(perDay), daysLeft, level: usable === 0 || (daysLeft !== null && daysLeft < 7) ? "red" : daysLeft !== null && daysLeft < 30 ? "yellow" : "green" };
   const value = {
     storage,
+    capacity,
+    similar: similarStatus(),
+    webdav: davStatus(),
     app: config.appName,
     version: config.version,
     uptimeSec: Math.round(process.uptime()),

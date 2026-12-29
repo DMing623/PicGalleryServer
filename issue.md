@@ -219,16 +219,19 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 - **建议**:`/health/ready` 增加 `checks.queue = {queued, running, oldestMs}`;`oldestMs > 5min` 时 orchestrator 可只告警不重启。
 - **体量**:S。
 
-### O3. 单实例硬约束的运行时检测
+### O3. 单实例硬约束的运行时检测 ✅ 已完成
+> 完成说明:DATA_DIR/.instance.lock + checks.singleInstance
 - **现状**:文档写了"仅支持单实例",但没有运行期提示。
 - **建议**:`DATA_DIR/.instance.lock`(pid + hostname + 心跳)被占用且心跳新鲜时,启动打印醒目告警并让 `/health/ready` 报 `checks.singleInstance.ok=false`;允许 `ALLOW_MULTI_INSTANCE=1` 显式忽略。
 - **体量**:S。
 
-### O4. `/status` 增加容量预测
+### O4. `/status` 增加容量预测 ✅ 已完成
+> 完成说明:/status capacity + 系统页
 - **建议**:按最近 7 天增长量估算"剩余天数",并与 `MIN_FREE_DISK_MB` 一起给出分级(绿/黄/红);前端 `SystemTab` 直接展示。
 - **体量**:S。
 
-### O5. 日志结构化 + 贯穿 requestId
+### O5. 日志结构化 + 贯穿 requestId ✅ 已完成
+> 完成说明:LOG_FORMAT=json + requestId
 - **现状**:`console.log("[audit] ...")` 与 `console.error` 混排,业务日志不带 `x-request-id`。
 - **建议**:`server/log.ts` 统一 `log.info/warn/error(fields)`,自动带 `requestId`(`AsyncLocalStorage`),输出单行 JSON;反代按行采集即可。
 - **体量**:M。
@@ -242,25 +245,30 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 - **建议**:`lruSet` 命中重插;`userCache` 可再加 1 秒级"负缓存"防止不存在的 token 打穿。
 - **体量**:S。
 
-### P2. `batch` 全选解析的分页查询
+### P2. `batch` 全选解析的分页查询 ✅ 已完成
+> 完成说明:scope 单次 SQL,SCOPE_MAX=20000
 - **现状**:scope 模式按 200/页翻到 50000,最坏 250 次 `SELECT`。
 - **建议**:直接用与 `listMedia` 相同的 where 条件取 id(`select id ... order by sort_at, id`),一次 SQL + 流式游标;`SCOPE_MAX` 可降到 20000(前端全选也够)。
 - **体量**:S。
 
-### P3. 缩略图占位与 304
+### P3. 缩略图占位与 304 ✅ 已完成
+> 完成说明:占位 ETag
 - **现状**:未生成时每次返回占位 SVG(`x-pgs-state: processing`,不缓存)。
 - **建议**:占位也带弱 `ETag` + `max-age=1`,轮询请求可 304;或在图库列表接口直接给 `status` 让前端不请求。
 - **体量**:S。
 
-### P4. `total=1` 的计数缓存
+### P4. `total=1` 的计数缓存 ✅ 已完成
+> 完成说明:total 缓存 10s
 - **建议**:`{album,q,kind}` 维度缓存 10~30s;或对超大相册返回近似值并标注 `totalApprox:true`。
 - **体量**:S。
 
-### P5. 相似索引的可观测性
+### P5. 相似索引的可观测性 ✅ 已完成
+> 完成说明:/status similar + 重建按钮
 - **建议**:`/status` 增加 `similar = {indexed, total, bits, tier, batchSize, pausedReason}`;`GET /media/:id/similar` 的 `state.note` 已做,补一个"重建索引"按钮(后台任务,可取消)。
 - **体量**:S。
 
-### P6. WebDAV 大流量说明
+### P6. WebDAV 大流量说明 ✅ 已完成
+> 完成说明:/status webdav;说明见 docs
 - **建议**:文档写清"WebDAV 相册的缩略图默认存本地,首次浏览会从远端拉原图一次;`derived:"webdav"` 会把派生图也放远端(省本地空间、费带宽)";`/status` 暴露 `webdav` 连接数与最近错误。
 - **体量**:S。
 

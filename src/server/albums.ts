@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { albumTotals } from "./album-totals";
-import { asyncCache } from "./async-cache";
+import { asyncCache, totalCache } from "./async-cache";
 import { deleteFavoritesForMedia } from "./favorites";
 import fs from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -57,6 +57,7 @@ export function invalidateAlbums() {
  */
 let statsTimer: NodeJS.Timeout | null = null;
 export function invalidateMediaCaches() {
+  totalCache.clear();
   if (statsTimer) return;
   statsTimer = setTimeout(() => {
     statsTimer = null;
