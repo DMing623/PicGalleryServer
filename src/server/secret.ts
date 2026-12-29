@@ -26,6 +26,21 @@ const PLACEHOLDERS = new Set([
   "pgs-derived:admin123456",
 ]);
 
+const WEAK_ADMIN_BASES = new Set([
+  "admin", "administrator", "root", "password", "passwd", "pass", "changeme", "change-me", "change-this-password",
+  "change-me-to-a-long-random-string", "secret", "your-secret", "your-password", "pgs", "picgallery", "test", "demo",
+]);
+
+/** 管理员口令是否为公开已知的占位/弱口令:去掉末尾数字与符号后命中黑名单(admin123456 / changeme123 / admin1234567 / change-me 均命中) */
+export function isWeakAdminPassword(pw: string | undefined | null): boolean {
+  if (!pw) return true;
+  const s = pw.trim().toLowerCase();
+  if (s.length < 8) return true;
+  if (PLACEHOLDERS.has(s)) return true;
+  const base = s.replace(/[\d!@#$%^&*._\-+=\s]+$/, "");
+  return base === "" || WEAK_ADMIN_BASES.has(base) || /^(.)\1+$/.test(s);
+}
+
 export function isPlaceholderSecret(v: string | undefined | null): boolean {
   if (v === undefined || v === null) return true;
   const s = v.trim();

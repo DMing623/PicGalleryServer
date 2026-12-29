@@ -286,7 +286,10 @@ export async function syncEnvAdmin(): Promise<void> {
   } else {
     const [same] = await db.select().from(users).where(eq(users.username, config.adminUser)).limit(1);
     if (same) {
-      await db.update(users).set({ role: "admin", source: "env", passwordHash: hash, disabled: false }).where(eq(users.id, same.id));
+      // 不再静默接管同名账户(会覆盖其密码并提权为 admin):与「改名撞名拒绝启动」保持一致
+      throw new Error(
+        `ADMIN_USER=${config.adminUser} 与已有的非 env 账户同名,拒绝接管(会覆盖其密码并提升为 admin)。请改用其它 ADMIN_USER,或先删除/改名该账户后再启动。`,
+      );
     } else {
       await db.insert(users).values({ id: randomUUID(), username: config.adminUser, passwordHash: hash, role: "admin", source: "env" });
     }

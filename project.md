@@ -132,7 +132,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
-│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs
+│    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs  unit/secret.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
 │    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
 │    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限、静默刷新尾部对账)  unit/perf-boot.test.mjs(网络慢判定规则与内联脚本一致)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
@@ -301,7 +301,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ v/[token]/page.tsx          在线分享页 /v/<token>:不经门禁、不含 Shell,渲染 `ShareView`
    │   ├─ v/[token]/[...rest]/page.tsx  令牌后多余路径 → 重定向主页
    │   ├─ f/[id]/route.ts             公开文件链接 /f/<id>[.ext][?key=][&dl=1]
-   │   ├─ api/health/route.ts         平台健康检查(DB select 1)
+   │   ├─ api/health/route.ts         平台健康检查(liveness;启动期致命配置错误如占位管理员密码时返回 503)
    │   └─ api/v1/[[...path]]/route.ts REST 入口:GET/POST/PUT/PATCH/DELETE 全部转交 server/router.dispatch(HEAD 当 GET 处理)
    └─ components/                     前端组件(全部 "use client",除特别说明)
        ├─ AppProvider.tsx             上下文:me(user/perms/site/features)、can(perm)、reload() + 零延迟客户端路由与滚动记忆(navigateApp/replaceAppUrl/useAppLocation)
@@ -465,7 +465,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 - 游客(未登录)访问公开图库必须持有通行证 Cookie `pgs_gate`(HttpOnly、SameSite=Lax、默认 24 小时,1~168 可配)。没有通行证时,**页面**:根布局与 `(app)/layout.tsx` 经 `pageAccess()` 渲染入口页(URL 不变,所以删减 / 乱改后缀都落在入口页);**接口**:`router.ts#dispatch` 对未豁免前缀返回 `403 gate_required`;`/f/:id`(无 `key=`)同理,浏览器导航请求(`Sec-Fetch-Mode: navigate`)改为 302 回主页。登录用户不受影响。
 - 豁免前缀(`isGateExempt`):`auth`(登录页要用)、`gate`、`share`(自带令牌)、`branding`、`site`、`health`。**登录页 `/login` 不在 `(app)` 分组内,不含任何图库内容**;入口页右下「我有许可」进入它。
-- 通行证两种来源,**无其他后门**:① 小游戏通关:`POST /gate/challenge` 签发(种子 + 难度 + 一次性 nonce,签名令牌);客户端按同一份确定性规则(`lib/gate-games.ts`)游玩并记录操作日志;`POST /gate/solve` 由服务端**重放日志**核验目标,同时要求墙钟时间 ≥ 对局最短耗时(防瞬间伪造),挑战只能提交一次;② 星座暗号:背景里的十二宫可点击,每个星座都有各自的点击动画(与暗号是否正确无关,一视同仁);点击历史静默提交 `POST /gate/sigil`,服务端只比较**末尾**是否等于暗号,**无论对错都返回 200**,失败按 IP 计数 / 限流后静默拒绝,界面无任何提示。
+- 通行证两种来源,**无其他后门**:① 小游戏通关:`POST /gate/challenge` 签发(种子 + 难度 + 一次性 nonce,签名令牌);客户端按同一份确定性规则(`lib/gate-games.ts`)游玩并记录操作日志;`POST /gate/solve` 由服务端**重放日志**核验目标,同时要求墙钟时间 ≥ 对局最短耗时(防瞬间伪造),挑战只能提交一次;② 星座暗号:背景里的十二宫可点击,每个星座都有各自的点击动画(与暗号是否正确无关,一视同仁);点击历史静默提交 `POST /gate/sigil`,服务端只比较**末尾**是否等于暗号,**无论对错都返回 200**,失败按 IP 计数 / 限流后静默拒绝,界面无任何提示;另有**与来源无关的全站失败总闸**(每小时累计失败 ≥ 200 次后本窗口内一律拒绝,含正确暗号),防止伪造 IP / 多出口分布式穷举。
 - **难度四档(v1.6.14 重新标定,`lib/gate-games.ts` 的 `*_LEVELS` 表)**:入门 = 谁都能过;普通(默认)= 第一次玩的人多试几轮能过(即旧版「地狱」参数);困难 = 熟练玩家才稳;地狱 = 逼近人类极限,完美执行的程序能过、真人几乎过不了。访客可在已启用的游戏里挑最容易的玩,所以三个游戏同一档位强度要对齐:
 
   | 档位 | 2048(目标 / 限时) | 贪吃蛇(颗数 / 限时 / 每格) | 钓鱼(分数 / 限时 / 浮标周期 tick / 基础绿区) |
@@ -536,7 +536,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `route(method, "/path/:param", access, handler)`;`access` ∈ `"public" | "user" | Perm`。
 - `handler(ctx)`,`ctx = {req, url, q(URLSearchParams), params, user|null, ip, requestId}`;返回 `Response` 原样输出,否则自动包装为 `ok(返回值)`。
 - `dispatch(req, pathParts)`:`await ensureReady()` → 匹配 → 鉴权 → 调用 → 统一错误处理;路径存在但方法不符返回 405;`decodeURIComponent` 失败返回 400;每个请求生成 `X-Request-Id` 并写入响应头与错误体。
-- `clientIp(req)`:默认只信任反代覆盖写入的 `X-Real-IP`;`TRUST_PROXY=n` 时取 `X-Forwarded-For` 倒数第 n 段。
+- `clientIp(req)`:默认只信任反代覆盖写入且格式合法(`net.isIP`)的 `X-Real-IP`,**不读** `X-Forwarded-For`;`TRUST_PROXY=n` 时取 `X-Forwarded-For` 倒数第 n 段(同样须是合法 IP)。取不到合法 IP 时不再回落全站共享的 `local` 桶,而是按 `UA+语言` 指纹分桶并告警一次(直接暴露端口时 `X-Real-IP` 可伪造,生产务必只经反代访问)。
 - **新增接口只需在 `server/api/*.ts` 里 `route(...)`**,新文件要在 `api/index.ts` 里 import。
 
 ### 6.4 `auth.ts`
@@ -546,7 +546,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `authenticate(req, ip)`:依次尝试 `Authorization: Bearer <token>` → `Authorization: Basic base64(user:pass)` → Cookie `pgs_session`;返回 `AuthUser|null`。令牌带 `v`(token_version),与数据库不一致即视为失效。Basic 成功结果缓存 60 秒(上限 1000 条 LRU),用户对象缓存 15 秒(上限 2000 条)。
 - `verifyCredentials(username, password, ip)`:先查 IP 与用户名两个维度的失败限流,再校验;失败路径只跑 1 次 scrypt(时序均衡复用固定哈希);失败同时计入 IP 与用户名。
 - `bumpTokenVersion(userId)`:改密码/管理员重置时调用,使该用户所有旧令牌立即失效。
-- `syncEnvAdmin()`:启动时把 `ADMIN_USER/ADMIN_PASSWORD` 同步到 `source=env` 的账户(改 .env 重启即生效);**改名撞到已有用户名时抛错拒绝启动**,不会删除任何账户。
+- `syncEnvAdmin()`:启动时把 `ADMIN_USER/ADMIN_PASSWORD` 同步到 `source=env` 的账户(改 .env 重启即生效);**改名撞到已有用户名、或库里没有 env 行但存在同名(非 env)账户时都抛错拒绝启动**(不再静默接管同名账户:不覆盖其密码、不提权),不会删除任何账户。
 - `checkLoginRate / checkUserRate / recordLoginFailure / clearLoginFailures`:IP 维度 10 次/10 分钟、用户名维度 20 次/10 分钟,超限 429。**用户名维度只拦「陌生来源」**:曾用正确密码从同一 IP 登录过的 (用户名, IP) 不受锁定影响(`trustedSources`,进程内存),防止匿名刷错误密码把真实用户/env 管理员锁死;`POST /auth/password` 的旧密码校验共用同一套限流。
 
 ### 6.5 `settings.ts`
@@ -993,7 +993,7 @@ POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack 
 | 方法 路径 | 权限 | 说明 |
 |---|---|---|
 | GET `/health` | public | liveness:`{status:"ok",version}`,不查数据库(容器 HEALTHCHECK 用;平台用 `/api/health` 同为 liveness) |
-| GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余;不满足返回 503 |
+| GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余 + 启动配置安全检查(`config`);不满足返回 503 |
 | GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒;同一时刻只允许一个在算)。`storage` 里的慢项(derived/cache 目录体积、WebDAV 按连接聚合与服务器配额)由 `admin.ts#slow()` **后台刷新、请求最多等 800ms**,未就绪时 `derivedBytes/cacheBytes` 为 `null`、`webdav.quotaPending=true`,前端显示「统计中…」(v1.6.20 修复 3 秒轮询导致遍历堆积、反代 524);没有 WebDAV 连接时完全不触碰 WebDAV 逻辑 |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
@@ -1184,7 +1184,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `SQLITE_FILE` | `DATA_DIR/pgs.sqlite` | SQLite 数据文件(`DB_DRIVER=sqlite`) |
 | `TZ` | `Asia/Shanghai` | 站点默认时区(IANA);通知发布时间与日期分组按它换算,部署后可在设置页改 |
 | `PORT` | 3000 | 服务端口(`next start` 直接读取) |
-| `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin123456` | 超级管理员;每次启动同步到数据库。**生产环境若仍是占位密码会拒绝启动** |
+| `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin123456` | 超级管理员;每次启动同步到数据库。**生产环境若仍是占位/弱口令会拒绝启动**(`secret.ts#isWeakAdminPassword`:去掉末尾数字符号后命中 admin/password/changeme/change-me 等黑名单,或 <8 位);拒绝时 `/api/health` 与 `/api/v1/health/ready` 返回 503,容器会显示 unhealthy |
 | `SESSION_SECRET` | 自动生成 | 令牌签名密钥;留空时生产环境自动生成并持久化到 `DATA_DIR/secret.key`(0600) |
 | `SESSION_DAYS` | 30 | 登录令牌有效天数 |
 | `COOKIE_SECURE` | 未设置时:`PUBLIC_BASE_URL` 为 https 则 true,否则 false | HTTPS 反代后建议显式设为 true |

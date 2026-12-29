@@ -9,6 +9,7 @@ import { scanAllMounted } from "./albums";
 import { syncEnvAdmin } from "./auth";
 import { loadPermissions } from "./permissions";
 import { config, dirs } from "./config";
+import { isWeakAdminPassword } from "./secret";
 import { BLOCKLIST_PRUNE_INTERVAL_MS, pruneMissingBlocked } from "./blocklist";
 import { purgeExpiredKeys } from "./keys";
 import { sweepHdCache } from "./hd/cache";
@@ -28,7 +29,15 @@ import { enqueue, setProber, setRunner } from "./queue";
  * 由 instrumentation.ts 与每个 API 请求(await ensureReady())触发。
  */
 
-const g = globalThis as typeof globalThis & { __pgsReady?: Promise<void> };
+const g = globalThis as typeof globalThis & { __pgsReady?: Promise<void>; __pgsFatal?: string };
+
+/** 配置不安全等「不应继续对外服务」的致命错误:/api/health 与 /health/ready 会据此返回 503,让编排层看得见 */
+export class ConfigFatalError extends Error {}
+
+/** 启动期致命配置错误信息(无 = 正常) */
+export function fatalConfigError(): string | null {
+  return g.__pgsFatal ?? null;
+}
 
 /**
  * 启动安全校验(issue §1.3):生产环境不允许用仓库里公开的占位密码上线。
@@ -38,11 +47,8 @@ function assertSecureConfig() {
   if (process.env.NODE_ENV !== "production") return;
   if (process.env.NEXT_PHASE === "phase-production-build") return;
   const pw = config.adminPassword;
-  const weak = ["admin123456", "change-this-password", "changeme", "admin", "password"].includes(pw.toLowerCase());
-  if (weak || pw.length < 8) {
-    throw new Error(
-      "ADMIN_PASSWORD 仍是默认/占位值,拒绝在生产环境启动。请在 .env 中设置一个足够强的管理员密码后重启。",
-    );
+  if (isWeakAdminPassword(pw)) {
+    throw new ConfigFatalError("ADMIN_PASSWORD 仍是默认/占位/弱口令值,拒绝在生产环境启动。请在 .env 中设置一个足够强的管理员密码(至少 8 位,不要以 admin/password/changeme 等开头加数字)后重启。");
   }
   if (config.sessionSecretSource === "derived") {
     console.warn("[ready] 未能持久化 SESSION_SECRET,当前使用由管理员密码派生的密钥(修改密码会使所有会话失效)");
@@ -153,6 +159,7 @@ export function ensureReady(): Promise<void> {
   if (!g.__pgsReady) {
     g.__pgsReady = init().catch((e) => {
       g.__pgsReady = undefined;
+      if (e instanceof ConfigFatalError) g.__pgsFatal = e.message;
       console.error("[ready] init failed", e);
       throw e;
     });

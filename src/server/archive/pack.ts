@@ -228,6 +228,10 @@ async function runPack(id: string): Promise<void> {
     const total = plan.entries.reduce((n, e) => n + e.size, 0);
     progress(id, { totalFiles: plan.entries.length, totalBytes: total, doneFiles: 0, doneBytes: 0, stage: "开始打包…" });
 
+    // 创建时要求加密:解不出密码(secret.key 丢失 / SESSION_SECRET 轮换 / 库迁移)必须失败,绝不能静默降级成无密码 ZIP
+    const pwPlain = p.pw ? openSecret(p.pw) ?? undefined : undefined;
+    if (p.pw && !pwPlain) return await failIt("无法解密打包密码(密钥已变更),为避免生成未加密的压缩包已中止,请重新创建打包任务");
+
     let doneBytes = 0;
     async function* sources(): AsyncGenerator<ZipSource> {
       for (let i = 0; i < plan.entries.length; i++) {
@@ -237,7 +241,7 @@ async function runPack(id: string): Promise<void> {
       }
     }
     const r = await writeZip(part, sources(), {
-      password: openSecret(p.pw) ?? undefined,
+      password: pwPlain,
       signal: ctl.signal,
       onProgress: (x) => {
         doneBytes += x.bytes;

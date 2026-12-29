@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { authenticate, can, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
 import { gateBlocks, gateDenied, isGateExempt } from "./gate";
@@ -54,23 +55,32 @@ function match(segs: string[], parts: string[]): Record<string, string> | null {
 }
 
 /**
- * 客户端 IP(issue §1.2)。
- *  - TRUST_PROXY=0(默认):只信任反代「覆盖写入」的 X-Real-IP,不读客户端可伪造的 XFF;
- *  - TRUST_PROXY=n:信任 n 层反代,取 X-Forwarded-For 的倒数第 n 段(而不是第一段)。
- * Next.js 的 Route Handler 拿不到 socket 地址,所以 0 时只能依赖反代覆盖 X-Real-IP。
+ * 客户端 IP。
+ *  - TRUST_PROXY=0(默认):只信任反代「覆盖写入」且格式合法的 X-Real-IP;**绝不读**客户端可伪造的 X-Forwarded-For;
+ *  - TRUST_PROXY=n:信任 n 层反代,取 X-Forwarded-For 的倒数第 n 段(而不是第一段),且必须是合法 IP;
+ *  - 取不到合法 IP(反代漏写头 / 直接暴露端口)时不再回落到全站共享的 "local" 桶(否则 10 次错误密码即可锁死所有人),
+ *    而是按「UA + 语言」指纹分桶并告警一次。直接暴露在公网时 X-Real-IP 可被伪造,生产务必只经反代访问。
+ * Next.js 的 Route Handler 拿不到 socket 地址,所以只能依赖反代覆盖写入的头。
  */
+let warnedNoIp = false;
 export function clientIp(req: Request): string {
-  const real = req.headers.get("x-real-ip")?.trim();
-  const hops = (req.headers.get("x-forwarded-for") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const real = req.headers.get("x-real-ip")?.trim() ?? "";
   const n = config.trustProxy;
-  let ip = "";
-  if (n > 0 && hops.length >= n) ip = hops[hops.length - n];
-  else if (real) ip = real;
-  else if (hops.length) ip = hops[hops.length - 1]; // 未配置反代时取最后一段(最接近服务端)
-  return (ip || "local").slice(0, 64);
+  if (n > 0) {
+    const hops = (req.headers.get("x-forwarded-for") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const h = hops.length >= n ? hops[hops.length - n] : "";
+    if (h && isIP(h)) return h.slice(0, 64);
+  }
+  if (real && isIP(real)) return real.slice(0, 64);
+  if (!warnedNoIp) {
+    warnedNoIp = true;
+    console.warn("[router] 请求缺少可用的客户端 IP(X-Real-IP / TRUST_PROXY 配置有误或直接暴露了端口):限流将按 UA 指纹分桶,请检查反向代理配置");
+  }
+  const fp = `${req.headers.get("user-agent") ?? ""}|${req.headers.get("accept-language") ?? ""}`;
+  return `noip:${createHash("sha1").update(fp).digest("hex").slice(0, 12)}`;
 }
 
 export async function dispatch(req: Request, parts: string[]): Promise<Response> {

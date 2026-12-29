@@ -77,7 +77,7 @@ admin 把相册改成 readonly=false → cur1 purge → 200，远端文件被删
 ```
 即只要挂载可写（`album.mount` 允许建可写挂载、README 也允许关只读），curator 就能借 corrupt 通道删用户 Nextcloud 上的原件，不进黑名单、不可恢复。`CORRUPT_AUTO_PURGE_HOURS`（默认 5h）自动清理走同一条路，无人值守也会删。
 
-## A4 [已复现·中] 所有 IP 维度限流都建立在可伪造的 `X-Real-IP` 上
+## ✅ [已修复] A4 [已复现·中] 所有 IP 维度限流都建立在可伪造的 `X-Real-IP` 上
 `router.ts#clientIp`：`TRUST_PROXY=0` 时**无条件**取 `X-Real-IP`；无该头则回落 `X-Forwarded-For` **最后一段**——与函数自己的注释「不读客户端可伪造的 XFF」直接矛盾，也与 project.md §1.2/§539 冲突。
 
 实测登录限流：15 次错误密码每次换 `X-Real-IP` → 全 401；不带头 13 次 → 第 6 次起 429。
@@ -86,7 +86,7 @@ admin 把相册改成 readonly=false → cur1 purge → 200，远端文件被删
 
 叠加无头回落 `"local"`：反代漏写头时**全站共享一个桶**（10 次错误密码可锁死所有人登录）。
 
-## A5 [已复现·中] 星座暗号可被暴力穷举，入口门禁形同虚设
+## ✅ [已修复] A5 [已复现·中] 星座暗号可被暴力穷举，入口门禁形同虚设
 `gate.ts#checkSigil` 只比对提交序列的末尾 L 位；默认 L=5、12 个星座（相邻不重复）≈ 17.5 万种。保护是 150 次/小时/IP + 90 次/分钟/IP，**都按可伪造 IP 记账**。
 
 实测（我把暗号临时设为 [0,1,2] 以降低请求量）：
@@ -111,7 +111,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 ```
 后果：文件「显示在本地相册里、实际躺在远端」；后续 purge 会去删远端（用户以为已移走）；readonly 挂载下改名/改归属都不被拦（该分支没有 readonly 检查，只有 ext 分支有）。
 
-## A7 [读码确认·中高] 打包密码解密失败时**静默降级为无密码 ZIP**
+## ✅ [已修复] A7 [读码确认·中高] 打包密码解密失败时**静默降级为无密码 ZIP**
 `archive/pack.ts:240` `password: openSecret(p.pw) ?? undefined`，`zipwrite.ts` 里 `const aes = !!pw` → 明文存储。而 `params.hasPw`/`jobDto.hasPassword` 仍为 true，前端显示「已加密」。
 
 触发：`DATA_DIR/secret.key` 丢失/重建、`SESSION_SECRET` 轮换、把库迁到别的实例、非生产环境改 `ADMIN_PASSWORD`（secret 由它派生：`pgs-derived:<pw>`）。
@@ -128,14 +128,14 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 ## A10 [读码确认·中] 抽帧成品无总量上限
 `media/frame.ts` 每个 token 保留一张**原分辨率无损 PNG** 30 分钟，`frameGate` 只限并发（≤2），没有任何「每用户/全局条目数或字节数」上限。`upload`+`original` 的账号循环抽帧即可在 `DATA_DIR/tmp` 堆数 GB（6h 清扫才回收）。
 
-## A11 [读码确认·中] `ADMIN_PASSWORD` 占位符黑名单与 `secret.ts` 不一致，`change-me` 可通过生产检查
+## ✅ [已修复] A11 [读码确认·中] `ADMIN_PASSWORD` 占位符黑名单与 `secret.ts` 不一致，`change-me` 可通过生产检查
 `ready.ts:41` 只拦 `admin123456 / change-this-password / changeme / admin / password` + 长度<8。
 `secret.ts:19` 的占位符集合却包含 `change-me`、`change-me-to-a-long-random-string`、`your-secret`、`secret`。
 → `ADMIN_PASSWORD=change-me`（9 字符、公开已知）在生产照常启动，默认口令可直接登录；`changeme123`、`admin1234567` 同理。
 
 配套问题：`ready.ts` 的「拒绝启动」实际是抛错后由 `instrumentation.ts` 吞掉 → **进程照常启动、所有 `/api/v1` 返回 500**，而 `/api/health` 仍是纯 liveness → 容器一直 `healthy`，编排层不重启不告警（静默全站 500）。
 
-## A12 [读码确认·中] `syncEnvAdmin` 会静默接管同名 API 账户
+## ✅ [已修复] A12 [读码确认·中] `syncEnvAdmin` 会静默接管同名 API 账户
 `auth.ts:287-289`：库里没有 `source='env'` 行、但存在同名（`ADMIN_USER`）账户时，直接把该账户改成 `role=admin, source=env` 并**重置密码为 ADMIN_PASSWORD**。
 场景：恢复他处备份的库 / 手工删掉 env 行 / `ADMIN_USER` 改成一个已有用户名 → 该用户的密码被覆盖、权限被提到 admin。文档只声明「改名撞到已有用户名时抛错拒绝启动」，未提这条接管路径。
 
@@ -162,7 +162,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 # 二、功能与逻辑 bug（不带安全性质）
 
 1. **[已复现]** WebDAV 改名/移动纯 DB 变更（见 A6）。
-2. ✅ **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
+2. **[读码确认]** `PATCH /albums/:code` 接受 `patch.readonly` 作用于**受管/WebDAV 相册**，但 `readonly` 的强制点只覆盖 `ext`（上传/改名/移动/物理删除）与 `webdav`（上传/删除/blocklist），WebDAV 的**改名/移出**没有检查（见 A6），受管 local 相册的 `readonly` 实际上是纯 UI 标记（改文件名、移动、删除、上传都不拦）。
 3. **[读码确认]** gate 判定在 401/403 之前：未登录访问受保护 API 返回 `403 gate_required` 而不是 `401 unauthorized`（客户端无法区分「没登录」和「没过门禁」）。
 4. **[读码确认]** `GET /albums/:code/status` 的 `descendants` 未按可见性过滤（同函数 `children` 过滤了）→ 游客从公开相册能数出隐藏子相册数量。已复现：`children:1, descendants:2`。
 5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
@@ -215,12 +215,12 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 **安全/权限**
 1. ✅ `resolveTarget` 统一接 `visibleIds(user)`（上传/抓帧/直链/导入/抓取全部走同一处），并校验 `album.readonly` 对 webdav 也生效。
 2. ✅ `corrupt/purge` 改成 `media.purge`，或把 `purgeCorrupt` 的物理删除限制为 `local` 且要求 `media.purge`；对 `webdav` 只允许「删除记录 + 加黑名单」，不要删远端。
-3. 客户端 IP：`TRUST_PROXY=0` 时不读 XFF；并且**取消**无头回落 `"local"`（改成「按 Cookie/会话计」或直接拒绝），对 `X-Real-IP` 增加「仅当 peer 是私网/本机」的判定（可通过 `PUBLIC_BASE_URL` 必须配置来强制）。
-4. 入口暗号：加入「全站失败总配额 + 指数退避 + 按 Cookie/IP 双维度」，或改成「暗号 + 服务器下发的一次性 nonce」，避免纯 IP 计数。
+3. ✅ 客户端 IP：`TRUST_PROXY=0` 时不读 XFF；并且**取消**无头回落 `"local"`（改成「按 Cookie/会话计」或直接拒绝），对 `X-Real-IP` 增加「仅当 peer 是私网/本机」的判定（可通过 `PUBLIC_BASE_URL` 必须配置来强制）。
+4. ✅ 入口暗号：加入「全站失败总配额 + 指数退避 + 按 Cookie/IP 双维度」，或改成「暗号 + 服务器下发的一次性 nonce」，避免纯 IP 计数。
 5. 打包链路：`hasPassword` 与真实 `aes` 必须同源（解不出密码就让任务失败并告知）；打包与 `sharedAlbumIds` 统一用「只含 public 子相册」还是「含可见子相册」，一处定义。
 6. 打包下载端做「可见性复查」（对比创建时的 owner 与当前权限），或在 DTO 上明确标注「快照式分享，改权限不失效」。
-7. `ADMIN_PASSWORD` 占位符检查复用 `isPlaceholderSecret()`；`/health/ready` 里带上 `assertSecureConfig` 的结果，让编排层能看到「配置不安全」。
-8. `syncEnvAdmin` 遇到同名 API 账户时**报错**而不是接管（与「改名冲突拒绝启动」保持一致）。
+7. ✅ `ADMIN_PASSWORD` 占位符检查复用 `isPlaceholderSecret()`；`/health/ready` 里带上 `assertSecureConfig` 的结果，让编排层能看到「配置不安全」。
+8. ✅ `syncEnvAdmin` 遇到同名 API 账户时**报错**而不是接管（与「改名冲突拒绝启动」保持一致）。
 
 **健壮性**
 9. webdav 的 rename/move 要么实现远端 `MOVE`，要么直接拒绝并提示「WebDAV 相册不支持改名/跨相册移动」——不要静默只改库。
@@ -260,7 +260,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 2. `project.md:699` 称生图 `baseUrl`「仅 `settings` 权限可配置」，实际是 `imagegen` 权限（两者默认都是 admin）。
 3. `project.md:238` 称 WebDAV「不会把凭据降级到明文竞速」，实际 https 失败会回退 http 并明文发 Basic（见 A16）。
 4. `project.md:718` 未说明 `GET /media/:id/similar` 的 `total/indexed` 是**全库**口径（见 A17）。
-5. `router.ts#clientIp` 的注释与实现矛盾（注释：不读 XFF；实现：无 X-Real-IP 时读 XFF 末段）。
+5. ✅ `router.ts#clientIp` 的注释与实现矛盾（注释：不读 XFF；实现：无 X-Real-IP 时读 XFF 末段）。
 6. `§4.5` 与 `§8.7` 对 `status/corrupt/purge` 的权限描述互相冲突（见 A2）。
 7. CLI 头注释写「Node 20+」，`project.md` 与 `package.json engines` 是 22+。
 

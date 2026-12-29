@@ -177,7 +177,7 @@ npm start                # 端口由 .env 中的 PORT 决定,默认 3000
 
 放在 Nginx/Caddy 之后时,请在 `.env` 设置 `PUBLIC_BASE_URL=https://你的域名` 与 `COOKIE_SECURE=true`,并转发 `X-Forwarded-Proto`/`X-Forwarded-For`。
 
-**真实 IP**:应用默认(`TRUST_PROXY=0`)只信任反向代理**覆盖写入**的 `X-Real-IP`。请务必用 `proxy_set_header X-Real-IP $remote_addr;`(**不要**用 `$proxy_add_x_forwarded_for`,那会把客户端自带的值排在最前,限流可被绕过)。若确实要信任多层代理,设 `TRUST_PROXY=n` 取 `X-Forwarded-For` 的倒数第 n 段。
+**真实 IP**:应用默认(`TRUST_PROXY=0`)只信任反向代理**覆盖写入**的 `X-Real-IP`。请务必用 `proxy_set_header X-Real-IP $remote_addr;`(**不要**用 `$proxy_add_x_forwarded_for`,那会把客户端自带的值排在最前,限流可被绕过)。若确实要信任多层代理,设 `TRUST_PROXY=n` 取 `X-Forwarded-For` 的倒数第 n 段。**不要把应用端口直接暴露到公网**(此时 `X-Real-IP` 可被客户端伪造,所有按 IP 的限流都会失效);未收到合法 IP 头时,应用会按 UA 指纹分桶并在日志里告警。
 
 **上传相关**(Nginx 默认 `client_max_body_size` 只有 1MB,不配会直接 413):
 
