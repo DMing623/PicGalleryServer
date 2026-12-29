@@ -232,7 +232,17 @@ async function runPack(id: string): Promise<void> {
     if (!user) return await failIt("任务所属用户不存在或已被禁用");
     const plan = await planPack(user, { mode: p.mode === "album" ? "album" : "files", ids: p.ids as string[] | undefined, album: (p.album as string) ?? undefined, includeSub: p.includeSub !== false, includePrivate: p.includePrivate === true });
     if (!plan.entries.length) return await failIt("没有可打包的文件(内容已被移除或不可见)");
+    // 创建后到执行前相册可能变大:重算计划后必须复查文件数与磁盘,与创建时同口径
+    if (plan.entries.length > MAX_FILES) return await failIt(`文件过多(${plan.entries.length} > ${MAX_FILES}),请分批打包`);
     const total = plan.entries.reduce((n, e) => n + e.size, 0);
+    {
+      await fs.mkdir(dirs.shares, { recursive: true });
+      const fst = await fs.statfs(dirs.shares).catch(() => null);
+      const free = fst ? Number(fst.bavail) * Number(fst.bsize) : null;
+      if (free !== null && free < total + config.minFreeDiskMb * 1048576) {
+        return await failIt(`服务器剩余空间不足(需要 ${Math.ceil(total / 1048576)}MB + 预留 ${config.minFreeDiskMb}MB,剩余 ${Math.round(free / 1048576)}MB)`);
+      }
+    }
     progress(id, { totalFiles: plan.entries.length, totalBytes: total, doneFiles: 0, doneBytes: 0, stage: "开始打包…" });
 
     // 创建时要求加密:解不出密码(secret.key 丢失 / SESSION_SECRET 轮换 / 库迁移)必须失败,绝不能静默降级成无密码 ZIP
