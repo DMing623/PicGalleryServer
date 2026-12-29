@@ -197,7 +197,7 @@ route("GET", "/health/ready", "public", async () => {
   const fatal = fatalConfigError();
   checks.config = fatal ? { ok: false, detail: fatal.slice(0, 200) } : { ok: true };
   const ok = Object.values(checks).every((c) => c.ok);
-  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks } }, { status: ok ? 200 : 503 });
+  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
 });
 
 /**

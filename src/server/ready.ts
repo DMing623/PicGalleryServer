@@ -57,6 +57,7 @@ function assertSecureConfig() {
 
 async function init() {
   assertSecureConfig();
+  for (const w of config.warnings) console.warn(`[config] ${w}`);
   startMetrics();
   await runBootstrap();
   await loadPermissions();

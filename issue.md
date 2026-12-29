@@ -189,8 +189,8 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 - `statusCache` 为模块级 5s 缓存，多实例不一致（文档已声明单实例部署）。
 - `GET /security/watermark?code=` 每次全表载入 users 再逐个比较短码（admin 可用，用户量大时 CPU 放大）。
 - `listBlocklist()` 无分页，黑名单大时一次返回全部行。
-- `config.int()/num()` 是「部分解析 + 区间钳制」：`MAX_UPLOAD_MB=0abc`/`-1` → `0` = **不限**；`MIN_FREE_DISK_MB=-1` → 关闭磁盘检查；`MEDIA_BUDGET_MB=0abc` → 关闭内存预算；`flag()` 对拼错值（`ture`）静默为 false（关闭转码/压力保护）。没有任何启动告警。
-- `router.ts` 无任何 IP 头时回落 `"local"`。
+- ✅ `config.int()/num()` 是「部分解析 + 区间钳制」：`MAX_UPLOAD_MB=0abc`/`-1` → `0` = **不限**；`MIN_FREE_DISK_MB=-1` → 关闭磁盘检查；`MEDIA_BUDGET_MB=0abc` → 关闭内存预算；`flag()` 对拼错值（`ture`）静默为 false（关闭转码/压力保护）。没有任何启动告警。
+- ✅ `router.ts` 无任何 IP 头时回落 `"local"`。(A4 已取消)
 - 登录用户名维度锁定 20 次/10 分钟可被用来锁死真实管理员（`trustedSources` 只救「曾成功登录过的 IP」）。
 
 ---
