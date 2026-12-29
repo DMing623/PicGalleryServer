@@ -16,7 +16,7 @@ import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } 
 import { downloadToTmp } from "../media/fetch-url";
 import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
 import { markForce } from "../media/limits";
-import { batchAction, filterVisibleIds, getVisible, listMedia, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
+import { batchAction, filterVisibleIds, getVisible, listMedia, albumFilterIds, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
 import { getSite, isValidTimezone } from "../settings";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
@@ -469,9 +469,12 @@ route("GET", "/media-timeline", "public", async (ctx) => {
   const { visibleIds } = await import("../albums");
   const { allowed } = await visibleIds(ctx.user);
   if (allowed && !allowed.size) return { months: [] };
-  const key = allowed ? `a:${createHash("sha1").update([...allowed].sort().join(",")).digest("hex")}` : "*";
+  const scoped = await albumFilterIds(ctx.user, ctx.q.get("album"), boolParam(ctx.q.get("recursive"), false));
+  if (scoped && !scoped.length) return { months: [] };
+  const ids = scoped ?? (allowed ? [...allowed] : null);
+  const key = ids ? `a:${createHash("sha1").update([...ids].sort().join(",")).digest("hex")}` : "*";
   return timelineCache.get(key, async () => {
-  const cond = allowed ? sql`album_id IN (${sql.join([...allowed].map((i) => sql`${i}`), sql`, `)})` : sql`true`;
+  const cond = ids ? sql`album_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})` : sql`true`;
   // SQLite 没有 to_char,用 substr 截取 ISO 时间串的年月
   const month = dbKind === "sqlite" ? sql`substr(sort_at, 1, 7)` : sql`to_char(sort_at, 'YYYY-MM')`;
   const rows = await rawQuery(
@@ -489,5 +492,6 @@ route("GET", "/media-days", "public", async (ctx) => {
   let tz = ctx.q.get("tz") || (await getSite()).timezone;
   if (!isValidTimezone(tz)) throw E.badRequest("tz 不是合法的 IANA 时区");
   tz = tz.trim();
-  return mediaDays(ctx.user, ctx.q.get("month") ?? "", tz, ctx.q.get("by") === "sort" ? "sort" : "upload");
+  const ids = await albumFilterIds(ctx.user, ctx.q.get("album"), boolParam(ctx.q.get("recursive"), false));
+  return mediaDays(ctx.user, ctx.q.get("month") ?? "", tz, ctx.q.get("by") === "sort" ? "sort" : "upload", ids);
 });

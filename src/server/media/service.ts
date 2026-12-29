@@ -282,13 +282,22 @@ export async function listFavoriteMedia(o: FavListOptions) {
 const daysCache = keyedAsyncCache<Awaited<ReturnType<typeof mediaDaysUncached>>>(5000, 128);
 
 /** 带 5s 分桶缓存(key = 可见相册集合 + 月份 + 时区 + 口径):日历翻页每次都是 31 个 CASE 的聚合,大库下是稳定的 CPU 消耗点 */
-export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
-  const { allowed } = await visibleIds(user);
-  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
-  return daysCache.get(`${vis}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by));
+/** 时间线按相册过滤(F4):返回该相册(可含子相册)与可见范围的交集;无 album 返回 null */
+export async function albumFilterIds(user: AuthUser | null, album: string | null, recursive: boolean): Promise<string[] | null> {
+  if (!album) return null;
+  const { t, allowed } = await visibleIds(user);
+  const found = await resolveAlbum(album, user);
+  return scopeIds(t, found.album, recursive, allowed);
 }
 
-async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
+export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload", albumIds: string[] | null = null) {
+  const { allowed } = await visibleIds(user);
+  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
+  const scope = albumIds ? createHash("sha1").update([...albumIds].sort().join(",")).digest("hex") : "";
+  return daysCache.get(`${vis}|${scope}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by, albumIds));
+}
+
+async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload", albumIds: string[] | null) {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!m || Number(m[1]) < 1970 || Number(m[1]) > 2999) throw E.badRequest("month 格式应为 YYYY-MM");
   const y = Number(m[1]);
@@ -298,7 +307,10 @@ async function mediaDaysUncached(user: AuthUser | null, month: string, tz: strin
   if (allowed && !allowed.size) return empty;
   const col = by === "upload" ? media.createdAt : media.sortAt;
   const base: SQL[] = [sql`${media.missingAt} IS NULL`, sql`${media.status} <> 'failed'`];
-  if (allowed) base.push(inArray(media.albumId, [...allowed]));
+  if (albumIds) {
+    if (!albumIds.length) return empty;
+    base.push(inArray(media.albumId, albumIds));
+  } else if (allowed) base.push(inArray(media.albumId, [...allowed]));
 
   const n = daysInMonth(y, mo);
   const first = `${m[1]}-${m[2]}-01`;

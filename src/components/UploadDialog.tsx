@@ -321,7 +321,7 @@ const URL_BATCH = 5;
 /** 单轮最多处理的链接数(与服务端单次请求 ≤50 条的约束一致,超出的留在文本框里下一轮继续) */
 const URL_ROUND_MAX = 50;
 /** 后台静默下载单个任务最多的链接数(与服务端 FETCH_MAX_URLS 一致) */
-const URL_BG_MAX = 200;
+const URL_BG_MAX = 2000;
 
 /**
  * 历史列表自动跟随:上传期间把「第一个未完成的行」滚到列表顶部,
@@ -550,7 +550,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     try {
       await api("/jobs/fetch", {
         method: "POST",
-        json: { urls: list, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName, notify: "summary" },
+        json: { urls: list, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName, notify: localStorage.getItem("pgs-notify") ?? "summary" },
       });
       setUrlText(rest.join("\n"));
       setUrlJobs([]);

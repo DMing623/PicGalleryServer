@@ -15,7 +15,7 @@ export interface JobDto {
   createdAt: string;
   finishedAt: string | null;
   clearedAt: string | null;
-  params: { album: string | null; albumName: string | null; autoSub: boolean; hasPassword: boolean; mode: string | null; includeSub: boolean; filename: string | null; source: "url" | "upload" };
+  params: { album: string | null; albumName: string | null; autoSub: boolean; hasPassword: boolean; mode: string | null; includeSub: boolean; filename: string | null; source: "url" | "upload"; batchId?: string | null };
   detail: {
     source: "album" | "files";
     albumName: string | null;
@@ -33,6 +33,38 @@ export interface JobDto {
 export const jobActive = (j: Pick<JobDto, "status">) => j.status === "uploading" || j.status === "downloading" || j.status === "queued" || j.status === "running";
 
 /** 进度 0..1:有字节总量按字节,否则按文件数 */
+/** 同一批次(batchId)的直链任务在托盘里折叠成一行总进度(A10) */
+export function groupBatches<T extends JobDto>(list: T[]): T[] {
+  const out: T[] = [];
+  const seen = new Map<string, number>();
+  for (const j of list) {
+    const id = j.kind === "fetch" ? j.params.batchId : null;
+    if (!id) {
+      out.push(j);
+      continue;
+    }
+    const at = seen.get(id);
+    if (at === undefined) {
+      seen.set(id, out.length);
+      out.push({ ...j, title: j.title });
+      continue;
+    }
+    const g = out[at];
+    out[at] = {
+      ...g,
+      status: g.status === "running" || j.status === "running" ? "running" : g.status,
+      title: "批量直链导入",
+      progress: {
+        doneFiles: g.progress.doneFiles + j.progress.doneFiles,
+        totalFiles: g.progress.totalFiles + j.progress.totalFiles,
+        doneBytes: g.progress.doneBytes + j.progress.doneBytes,
+        totalBytes: g.progress.totalBytes + j.progress.totalBytes,
+      },
+    };
+  }
+  return out;
+}
+
 export function jobFraction(j: JobDto): number {
   const p = j.progress;
   // 直链下载:总字节未知,按「已完成文件数 + 正在下载各文件的完成度」估算

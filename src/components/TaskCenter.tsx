@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
-import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
+import { type JobDto, jobActive, jobFraction, groupBatches } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 
@@ -218,7 +218,7 @@ export default function TaskCenter() {
         <div className="fixed left-3 z-[110]" style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 66px)" }}>
           {open && (
             <div className="glass-strong fade-in mb-2 w-[min(22rem,calc(100vw-1.5rem))] space-y-2 rounded-2xl p-3 text-sm shadow-2xl">
-              {active.map((j) => {
+              {groupBatches(active).map((j) => {
                 const f = jobFraction(j);
                 return (
                   <div key={j.id} className="space-y-1">

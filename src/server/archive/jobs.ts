@@ -339,6 +339,7 @@ export function jobDto(raw: JobRow) {
       includeSub: p.includeSub === true,
       filename: (p.filename as string | undefined) ?? null,
       source: p.source === "url" ? "url" : "upload",
+      batchId: (p.batchId as string | null | undefined) ?? null,
     },
     detail: row.detail ?? null,
     share:

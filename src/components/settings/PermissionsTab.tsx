@@ -116,6 +116,7 @@ export default function PermissionsTab() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const [onlyDiff, setOnlyDiff] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -193,6 +194,25 @@ export default function PermissionsTab() {
 
   const allOpen = open.size === PERM_DEFS.length;
 
+  const exportJson = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ matrix: draft }, null, 2)], { type: "application/json" }));
+    a.download = "pgs-permissions.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const importJson = async (file: File) => {
+    setErr("");
+    try {
+      const m = (JSON.parse(await file.text()) as { matrix?: PermMatrix }).matrix;
+      if (!m || PERM_DEFS.some((d) => m[d.id] !== undefined && !Array.isArray(m[d.id]))) throw new Error("不是权限矩阵 JSON");
+      setDraft((cur) => (cur ? { ...cur, ...m } : cur));
+      setMsg("已载入,检查后点「保存」生效");
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
   return (
     <div className="space-y-4 pb-24">
       <section className="panel rounded-2xl p-5">
@@ -206,6 +226,12 @@ export default function PermissionsTab() {
           <div className="flex gap-2">
             <button className="btn !py-1 text-xs" onClick={() => setOpen(allOpen ? new Set() : new Set(PERM_DEFS.map((d) => d.id)))}>{allOpen ? "全部收起" : "全部展开"}</button>
             <button className="btn !py-1 text-xs" disabled={busy || (!saved.customized && !dirtyIds.length)} onClick={reset}>恢复默认</button>
+            <button className="btn !py-1 text-xs" aria-pressed={onlyDiff} onClick={() => setOnlyDiff((v) => !v)}>{onlyDiff ? "显示全部" : "只看与默认不同"}</button>
+            <button className="btn !py-1 text-xs" onClick={exportJson}>导出 JSON</button>
+            <label className="btn cursor-pointer !py-1 text-xs">
+              导入 JSON
+              <input type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importJson(f); }} />
+            </label>
           </div>
         </div>
         <ol className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -223,7 +249,7 @@ export default function PermissionsTab() {
           <h3 className="font-semibold">{g.title}</h3>
           <p className="muted mb-1 text-xs">{g.brief}</p>
           <ul>
-            {PERM_DEFS.filter((d) => d.group === g.id).map((d) => (
+            {PERM_DEFS.filter((d) => d.group === g.id && (!onlyDiff || !same(saved.defaults[d.id], draft[d.id]))).map((d) => (
               <Option
                 key={d.id}
                 def={d}
