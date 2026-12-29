@@ -167,7 +167,9 @@ async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string)
       const ids = results.map((r) => r.id).filter((v): v is string => !!v);
       await idleIds(ids, Math.min(60_000, Math.max(1, Number(param("waitMs")) || 20_000)));
     }
-    const body = { target: { album: target.album?.code ?? null, albumName: target.album?.name ?? null, storage: target.storage }, summary, results };
+    // 写字段缺权限 → 忽略并在响应里列出(A1):调用方能看到 note 没有被写入
+    const ignored = param("note") && !can(ctx.user, "media.edit") ? ["note"] : [];
+    const body = { target: { album: target.album?.code ?? null, albumName: target.album?.name ?? null, storage: target.storage }, summary, results, ...(ignored.length ? { ignored } : {}) };
     // 全部失败时返回 ok:false,避免客户端按 ok 判断误以为成功(issue §3.1)
     if (!summary.created && !summary.duplicate) {
       return json(
@@ -407,8 +409,17 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
   // 游客 4 次/分钟/IP、登录用户 20 次/分钟,防止匿名者逐个触发 libx264 全片转码占满转码通道
   const onStart = () => hit(ctx.user ? `playprep:u:${ctx.user.id}` : `playprep:ip:${ctx.ip}`, ctx.user ? 20 : 4, "启动兼容转换过于频繁,请稍后再试");
   const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false), onStart);
+  // 游客只拿到粗粒度状态(A7):排队/运行/暂停都是 running,不暴露进度与队列深度,失败原因统一;登录用户返回完整字段
+  const view = ctx.user
+    ? st
+    : {
+        ...st,
+        status: st.status === "queued" || st.status === "paused" ? ("running" as const) : st.status,
+        progress: null,
+        error: st.status === "failed" ? "视频兼容转换失败" : st.status === "disabled" ? "当前不支持兼容转换" : null,
+      };
   return {
-    ...st,
+    ...view,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
   };
 });

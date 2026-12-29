@@ -97,7 +97,8 @@ route("GET", "/fs/roots", "album.mount", async () => detectMountRoots());
 
 route("GET", "/albums/:code", "public", async (ctx) => albumDetail(ctx.params.code, ctx.user));
 
-route("GET", "/albums/:code/status", "public", async (ctx) => albumStatus(ctx.params.code, ctx.user));
+/** 扫描状态(A8):需要登录,游客不能轮询 */
+route("GET", "/albums/:code/status", "user", async (ctx) => albumStatus(ctx.params.code, ctx.user));
 
 route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
   // 对象级校验:看不见的相册视同不存在(404),不能借写接口改它

@@ -83,6 +83,18 @@ export function clientIp(req: Request): string {
   return `noip:${createHash("sha1").update(fp).digest("hex").slice(0, 12)}`;
 }
 
+/** 当前请求的客户端 IP 来源(S3):x-forwarded-for(TRUST_PROXY>0 且命中)/ x-real-ip / fingerprint(UA 指纹兜底,限流粒度很粗) */
+export function clientIpMode(req: Request): "xff" | "x-real-ip" | "fingerprint" {
+  const ip = clientIp(req);
+  if (ip.startsWith("noip:")) return "fingerprint";
+  const n = config.trustProxy;
+  if (n > 0) {
+    const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (hops.length >= n && hops[hops.length - n] === ip) return "xff";
+  }
+  return "x-real-ip";
+}
+
 export async function dispatch(req: Request, parts: string[]): Promise<Response> {
   const requestId = req.headers.get("x-request-id")?.slice(0, 64) || randomUUID();
   try {

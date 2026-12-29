@@ -13,7 +13,7 @@ import { fatalConfigError } from "../ready";
 import { can, hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
 import { getMount, listMounts, quotaOf } from "../storage/webdav";
-import { E, json, readJson, str, intParam } from "../http";
+import { E, json, ok, readJson, str, intParam } from "../http";
 import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
 import { corruptSummary, purgeCorrupt } from "../media/corrupt";
@@ -21,7 +21,7 @@ import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
 import { runtimeSnapshot } from "../metrics";
 import { deletePromptsForUser } from "../prompts/store";
-import { route } from "../router";
+import { clientIpMode, route } from "../router";
 
 /** 下载密钥、用户账户、系统状态 */
 
@@ -40,12 +40,15 @@ route("DELETE", "/keys/:id", "keys", async (ctx) => {
   return { deleted: true };
 });
 
-/** 按明文密钥删除: DELETE /keys?key=xxxx(兼容旧写法) */
+/** 兼容入口(B6):明文密钥会出现在访问日志里,仅为旧脚本保留;新代码请用 POST /keys/revoke。响应带 Deprecation 头 */
+const DEPRECATED_KEY_HEADERS = { deprecation: "true", "cache-control": "no-store", warning: '299 - "key in query string is logged by proxies; use the POST variant"' };
+
+/** 按明文密钥删除: DELETE /keys?key=xxxx(兼容旧写法,已弃用) */
 route("DELETE", "/keys", "keys", async (ctx) => {
   const k = ctx.q.get("key");
   if (!k) throw E.badRequest("缺少 key 参数");
   if (!(await deleteKeyByValue(k))) throw E.notFound("密钥不存在");
-  return { deleted: true };
+  return ok({ deleted: true }, { headers: DEPRECATED_KEY_HEADERS });
 });
 
 /** 推荐写法:密钥放 body,避免明文进访问日志(issue §1.5) */
@@ -57,7 +60,8 @@ route("POST", "/keys/revoke", "keys", async (ctx) => {
   return { deleted: true };
 });
 
-route("GET", "/keys/verify", "keys", async (ctx) => ({ valid: await verifyKey(ctx.q.get("key"), false, ctx.q.get("media")) }));
+/** 兼容入口(已弃用,B6):query 里的明文密钥会进访问日志;新代码请用 POST /keys/verify */
+route("GET", "/keys/verify", "keys", async (ctx) => ok({ valid: await verifyKey(ctx.q.get("key"), false, ctx.q.get("media")) }, { headers: DEPRECATED_KEY_HEADERS }));
 
 route("POST", "/keys/verify", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
@@ -172,7 +176,7 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
  */
 route("GET", "/health", "public", async () => ({ status: "ok", version: config.version }));
 
-route("GET", "/health/ready", "public", async () => {
+route("GET", "/health/ready", "public", async (ctx) => {
   const checks: Record<string, { ok: boolean; detail?: string }> = {};
   try {
     await pingDb();
@@ -197,7 +201,7 @@ route("GET", "/health/ready", "public", async () => {
   const fatal = fatalConfigError();
   checks.config = fatal ? { ok: false, detail: fatal.slice(0, 200) } : { ok: true };
   const ok = Object.values(checks).every((c) => c.ok);
-  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
+  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, clientIp: { mode: clientIpMode(ctx.req), ok: clientIpMode(ctx.req) !== "fingerprint" }, queue: { running: queueStats().running, waiting: queueStats().waiting }, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
 });
 
 /**
@@ -357,13 +361,18 @@ async function buildStatus(): Promise<Record<string, unknown>> {
   return value;
 }
 
-route("GET", "/status", "status", async () => {
+route("GET", "/status", "status", async (ctx) => {
   // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3);同一时刻只允许一个在算,避免请求堆积
-  if (statusCache && Date.now() - statusCache.at < 5000) return statusCache.value;
-  statusRunning ??= buildStatus().finally(() => {
-    statusRunning = null;
-  });
-  return statusRunning;
+  let value: Record<string, unknown>;
+  if (statusCache && Date.now() - statusCache.at < 5000) value = statusCache.value;
+  else {
+    statusRunning ??= buildStatus().finally(() => {
+      statusRunning = null;
+    });
+    value = await statusRunning;
+  }
+  // 客户端 IP 来源按当前请求实时计算(不进缓存):fingerprint = 反代没传 X-Real-IP,限流按 UA 指纹分桶
+  return { ...value, clientIp: { mode: clientIpMode(ctx.req), ok: clientIpMode(ctx.req) !== "fingerprint" } };
 });
 
 route("GET", "/status/queue", "status", async () => queueStats());

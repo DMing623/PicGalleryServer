@@ -195,6 +195,12 @@ export async function listMedia(o: ListOptions) {
   const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
   return {
     ...(total !== undefined ? { total } : {}),
+    // 分页语义回显(A4):offset 与 cursor 互斥(给了 offset 就忽略 cursor);mode=offset 时用 offset+items.length 翻页,
+    // mode=cursor 用 nextCursor。页码式 UI 用 offset,无限滚动用 cursor;total 需 ?total=1,是额外一次 count,请前端缓存
+    mode: offset !== undefined ? ("offset" as const) : ("cursor" as const),
+    offset: offset ?? 0,
+    limit,
+    hasMore: more,
     items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false)),
     nextCursor: more && last ? (bySize ? encSize(last.size, last.id) : enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id)) : null,
   };

@@ -9,6 +9,8 @@ import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 
 interface Status {
+  /** 客户端 IP 来源:fingerprint 表示反代没设置 X-Real-IP,限流按浏览器指纹分桶 */
+  clientIp?: { mode: "xff" | "x-real-ip" | "fingerprint"; ok: boolean };
   app: string;
   version: string;
   uptimeSec: number;
@@ -226,6 +228,11 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="min-w-0 space-y-4">
+      {s?.clientIp && !s.clientIp.ok && (
+        <div className="rounded-2xl p-3 text-sm" style={{ background: "color-mix(in srgb, #dc2626 14%, var(--surface))", color: "#b91c1c" }} role="alert">
+          ⚠️ 限流按浏览器指纹分桶:未收到可用的客户端 IP。请在反向代理里设置 X-Real-IP(多层反代再配 TRUST_PROXY),否则登录 / 搜索 / 高清预览限流粒度会很粗。
+        </div>
+      )}
       <section className="panel rounded-2xl p-4 text-sm">
         <h3 className="mb-1 font-semibold">时区</h3>
         <p className="muted mb-2 text-xs">
