@@ -149,7 +149,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 ## ✅ [已修复] A15 [读码确认·中] `share` 权限等价于 `original`（原文件）权限
 `pack.ts:236` 打包时 `materialize(e.storage, e.key)` 直接读原文件字节。默认矩阵里 `share` 与 `original` 都是 manager 所以看不出，但权限页面允许把 `share` 单独授予 curator/viewer → 该称号即可通过打包拿到全部原图/原视频（§4.3 特别强调视频原片需要密钥或 `original`）。
 
-## A16 [读码确认·中低] WebDAV 的 https 连接失败会自动回退 http 并**明文发送 Basic 凭据**
+## ✅ [已修复] A16 [读码确认·中低] WebDAV 的 https 连接失败会自动回退 http 并**明文发送 Basic 凭据**
 `storage/webdav.ts#resolveDavUrl`：https 探测失败（TLS 握手被打断）→ 换 `http:` 再试，`sameHost` 成立时照常带 `authorization: Basic ...`；`davFetch` 对 3xx 也按 hostname 跟随（**不含端口**）继续发凭据。
 → 主动 MITM 只需让 TLS 失败即可把口令逼到明文通道；同主机另一端口上的服务（`:8080` 管理面板）也能收到该口令。文档 `project.md:238` 说「不会把凭据降级到明文竞速」，与行为不符。
 
@@ -258,7 +258,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 1. `project.md` §5 把 `pgs_settings` 的 key 写成 `imagegen/permissions/site`，漏了 `webdav`。
 2. `project.md:699` 称生图 `baseUrl`「仅 `settings` 权限可配置」，实际是 `imagegen` 权限（两者默认都是 admin）。
-3. `project.md:238` 称 WebDAV「不会把凭据降级到明文竞速」，实际 https 失败会回退 http 并明文发 Basic（见 A16）。
+3. ✅ `project.md:238` 称 WebDAV「不会把凭据降级到明文竞速」，实际 https 失败会回退 http 并明文发 Basic（见 A16）。
 4. `project.md:718` 未说明 `GET /media/:id/similar` 的 `total/indexed` 是**全库**口径（见 A17）。
 5. ✅ `router.ts#clientIp` 的注释与实现矛盾（注释：不读 XFF；实现：无 X-Real-IP 时读 XFF 末段）。
 6. `§4.5` 与 `§8.7` 对 `status/corrupt/purge` 的权限描述互相冲突（见 A2）。
