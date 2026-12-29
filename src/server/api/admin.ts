@@ -376,7 +376,7 @@ route("POST", "/status/corrupt/purge", "media.delete", async (ctx) => {
   const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
   const ids = Array.isArray(body.ids) ? body.ids.map(String).slice(0, 5000) : undefined;
   // 物理删除源文件(仅 local)需要 media.purge;没有该权限时只删登记并加入黑名单
-  const r = await purgeCorrupt(ids?.length ? ids : undefined, { physical: can(ctx.user, "media.purge") });
+  const r = await purgeCorrupt(ids?.length ? ids : undefined, { physical: can(ctx.user, "media.purge"), actor: ctx.user!.username });
   invalidateMediaCaches();
   invalidateAlbums();
   return r;

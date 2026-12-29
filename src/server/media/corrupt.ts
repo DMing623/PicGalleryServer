@@ -101,10 +101,10 @@ export async function corruptSummary(limit = 20): Promise<CorruptSummary> {
  * 只有 local(受管本地存储)且调用方具备物理删除资格(physical=true,即 media.purge / 自动清理)时才连源文件一并删除;
  * ext(挂载目录)与 webdav(用户云盘)一律只删登记并加入删除黑名单(扫描不再入库),**绝不**物理删除用户自己的文件。
  */
-export async function purgeCorrupt(ids?: string[], opts: { physical?: boolean } = {}): Promise<{ removed: number; failed: number }> {
+export async function purgeCorrupt(ids?: string[], opts: { physical?: boolean; actor?: string } = {}): Promise<{ removed: number; failed: number }> {
   const physical = opts.physical !== false;
   const where = ids?.length ? and(corruptWhere(), inArray(media.id, ids)) : corruptWhere();
-  const rows = await db.select({ id: media.id, storage: media.storage }).from(media).where(where);
+  const rows = await db.select({ id: media.id, storage: media.storage, filename: media.filename }).from(media).where(where);
   if (!rows.length) return { removed: 0, failed: 0 };
 
   const owned = physical ? rows.filter((r) => r.storage === "local").map((r) => r.id) : [];
@@ -127,6 +127,19 @@ export async function purgeCorrupt(ids?: string[], opts: { physical?: boolean } 
     removed += r.removed;
     failed += r.failed.length;
   }
+  // 审计日志:谁在什么时候物理删除/移除了什么(进程日志;actor 为空 = 自动清理)
+  console.log(
+    "[audit] corrupt.purge",
+    JSON.stringify({
+      at: new Date().toISOString(),
+      by: opts.actor ?? "system:auto-purge",
+      physicalDeleted: owned.length,
+      recordOnly: others.length,
+      removed,
+      failed,
+      sample: rows.slice(0, 10).map((r) => `${r.storage}:${r.filename}`),
+    }),
+  );
   return { removed, failed };
 }
 

@@ -226,7 +226,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 9. ✅ webdav 的 rename/move 要么实现远端 `MOVE`，要么直接拒绝并提示「WebDAV 相册不支持改名/跨相册移动」——不要静默只改库。
 10. ✅ 上传/直链/分片统一成「全局并发信号量 + 下载过程周期性磁盘复查 + 每人配额」；`limiter` 提到模块级。
 11. ✅ 抽帧成品加「每用户/全局条目数与字节上限」，超限直接拒绝新的抽帧请求。
-12. `corrupt` 自动清理默认值改保守（例如 0=不自动），并对 webdav/ext 一律只加黑名单。
+12. ✅ `corrupt` 自动清理默认值改保守（例如 0=不自动），并对 webdav/ext 一律只加黑名单。
 13. ✅ 转码 `prepare` 加 per-IP/全站配额（与 HD 令牌同一套 guard），或要求登录。
 
 **功能**
@@ -235,7 +235,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 16. 分享链接支持「随时失效/绑定 IP/次数上限」，以及到期前的提醒。
 17. ✅ 大库优化：`media-days`/`media-timeline` 加缓存或物化统计表；`/status` 已有 5s 缓存可复用同一套 `asyncCache`。
 18. 压缩包解压：`autoSub` 加「目录数量上限」与「只建一层」选项。
-19. 处理失败文件的「重试/清理」提供可见的审计日志（谁在什么时候物理删了什么）。
+19. ✅ 处理失败文件的「重试/清理」提供可见的审计日志（谁在什么时候物理删了什么）。
 
 ---
 
