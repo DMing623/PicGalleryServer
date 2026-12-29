@@ -557,12 +557,13 @@ export async function resolveScopeIds(scope: BatchScope, exclude: Set<string>, u
   return out.slice(0, SCOPE_MAX);
 }
 
-export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown}, user: AuthUser) {
+export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown; note?: unknown; compatRetentionDays?: unknown }, user: AuthUser) {
   // 权限校验先于任何「结果为空」的早退(B4/A1):请求能否成功不应取决于数据状态
   if (body.action === "delete") {
     if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
     if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
   }
+  if ((body.action === "note" || body.action === "retention") && !can(user, "media.edit")) throw E.forbidden("需要权限: media.edit");
   // 范围模式(前端「全选」):不传 ids,而是传列表筛选条件 + 被反选掉的 exclude,由后端解析成 id
   if (body.scope && typeof body.scope === "object") {
     const exclude = new Set(Array.isArray(body.exclude) ? body.exclude.slice(0, 20_000).map(String) : []);
@@ -570,32 +571,30 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
     if (body.action === "count") return { affected: resolved.length, capped: resolved.length >= SCOPE_MAX };
     if (body.action === "ids") return { affected: resolved.length, ids: resolved.slice(0, 5000), capped: resolved.length > 5000 };
     if (!resolved.length) {
-      if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
-      if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
-      return { affected: 0 };
+      if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }>, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+      return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
     }
     // 分块执行,避免单条 SQL 参数过多(pg 上限 65535 / sqlite 32766)
     let affected = 0;
     const failed: Array<{ id: string; error: string }> = [];
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
     for (let i = 0; i < resolved.length; i += 1000) {
-      const r = (await batchAction({ action: body.action, ids: resolved.slice(i, i + 1000), album: body.album, purge: body.purge }, user)) as { affected: number; failed?: typeof failed; results?: typeof results };
+      const r = (await batchAction({ action: body.action, ids: resolved.slice(i, i + 1000), album: body.album, purge: body.purge, note: body.note, compatRetentionDays: body.compatRetentionDays }, user)) as { affected: number; failed?: typeof failed; results?: typeof results };
       affected += r.affected;
       if (r.failed) failed.push(...r.failed);
       if (r.results) results.push(...r.results);
     }
-    if (body.action === "delete") return { affected, purge: body.purge === true, failed };
-    if (body.action === "move") return { affected, results };
-    return { affected };
+    // 所有动作统一返回逐项 results[](A3);delete 额外保留 purge / failed
+    if (body.action === "delete") return { affected, purge: body.purge === true, failed, results };
+    return { affected, results };
   }
   if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 2000) throw E.badRequest("ids 必须是 1~2000 个 id 的数组");
   const requested = [...new Set(body.ids.map(String))];
   // 对象级可见性:看不见的文件视同不存在(静默忽略,不泄露存在性)
   const ids = await filterVisibleIds(requested, user);
   if (!ids.length) {
-    if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
-    if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
-    return { affected: 0 };
+    if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }>, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+    return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
   }
   switch (body.action) {
     case "delete": {
@@ -603,7 +602,8 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       // 物理删除源文件需要更高权限(admin),manager 的"删除"保持"排除/回收站"语义(issue §1.10)
       if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
       const r = await deleteMediaByIds(ids, body.purge === true, { user });
-      return { affected: r.removed, purge: body.purge === true, failed: r.failed };
+      const bad = new Map(r.failed.map((f: { id: string; error: string }) => [f.id, f.error]));
+      return { affected: r.removed, purge: body.purge === true, failed: r.failed, results: ids.map((id) => (bad.has(id) ? { id, ok: false, error: bad.get(id) } : { id, ok: true })) };
     }
     case "move": {
       const t = await loadTree();
@@ -649,9 +649,26 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       markForce(ids); // 用户手动重新处理:放宽像素 / 内存上限,独占处理一次(media/limits.ts)
       await db.update(media).set({ status: "pending", error: null, attempts: 0, processingStartedMs: null }).where(inArray(media.id, ids));
       ids.forEach((i) => enqueue(i, true));
-      return { affected: ids.length };
+      return { affected: ids.length, results: ids.map((id) => ({ id, ok: true })) };
+    case "note":
+    case "retention": {
+      // 批量写同一备注 / 兼容播放缓存留存天数:逐项调用 updateMedia(与单个 PATCH 同一套校验),失败不影响其它文件
+      const patch = body.action === "note" ? { note: body.note } : { compatRetentionDays: body.compatRetentionDays };
+      if (body.action === "note" && typeof body.note !== "string") throw E.badRequest("note 必须是字符串");
+      if (body.action === "retention" && body.compatRetentionDays === undefined) throw E.badRequest("缺少 compatRetentionDays(\"default\" | \"forever\" | 1~3650)");
+      const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+      for (const id of ids) {
+        try {
+          await updateMedia(id, patch, user);
+          results.push({ id, ok: true });
+        } catch (e) {
+          results.push({ id, ok: false, error: String((e as Error)?.message ?? e) });
+        }
+      }
+      return { affected: results.filter((r) => r.ok).length, results };
+    }
     default:
-      throw E.badRequest("action 只能是 delete | move | reprocess");
+      throw E.badRequest("action 只能是 delete | move | reprocess | note | retention | count | ids");
   }
 }
 

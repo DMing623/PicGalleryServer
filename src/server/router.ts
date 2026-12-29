@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
+import { AUDITED, audit, type AuditSpec } from "./audit";
 import { authenticate, can, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
 import { gateBlocks, gateDenied, isGateExempt } from "./gate";
@@ -30,12 +31,14 @@ interface Route {
   segs: string[];
   access: Access;
   handler: Handler;
+  /** 命中 audit.ts 的 AUDITED 表时为对应规格 */
+  audit?: AuditSpec;
 }
 
 const routes: Route[] = [];
 
 export function route(method: string, pattern: string, access: Access, handler: Handler) {
-  routes.push({ method, segs: pattern.split("/").filter(Boolean), access, handler });
+  routes.push({ method, segs: pattern.split("/").filter(Boolean), access, handler, audit: AUDITED[`${method} ${pattern}`] });
 }
 
 function match(segs: string[], parts: string[]): Record<string, string> | null {
@@ -126,7 +129,27 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       const url = new URL(req.url);
       for (const [k, v] of url.searchParams) if (hasNul(k) || hasNul(v)) throw E.badRequest("查询参数包含非法字符");
       for (const v of Object.values(params)) if (hasNul(v)) throw E.badRequest("路径参数包含非法字符");
-      const out = await r.handler({ req, url, q: url.searchParams, params, user, ip, requestId });
+      const hctx: Ctx = { req, url, q: url.searchParams, params, user, ip, requestId };
+      let out: unknown;
+      if (r.audit) {
+        // 审计(S2):处理完成后统一落一条;读请求体用 clone,不影响 handler
+        const spec = r.audit;
+        const body = spec.peek ? await req.clone().json().catch(() => ({})) : {};
+        const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+        const wanted = !spec.when || spec.when(hctx, b);
+        const rec = (result: string) => {
+          if (wanted) audit({ actor: user?.username ?? null, ip, action: spec.action, target: spec.target ? spec.target(hctx, b) : null, result, requestId });
+        };
+        try {
+          out = await r.handler(hctx);
+        } catch (e) {
+          rec(`error:${e instanceof ApiError ? e.code : "internal"}`);
+          throw e;
+        }
+        rec("ok");
+      } else {
+        out = await r.handler(hctx);
+      }
       if (out instanceof Response) {
         if (!out.headers.has("x-request-id")) out.headers.set("x-request-id", requestId);
         return out;

@@ -21,6 +21,7 @@ import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
 import { runtimeSnapshot } from "../metrics";
 import { deletePromptsForUser } from "../prompts/store";
+import { readAudit } from "../audit";
 import { clientIpMode, route } from "../router";
 
 /** 下载密钥、用户账户、系统状态 */
@@ -376,6 +377,13 @@ route("GET", "/status", "status", async (ctx) => {
 });
 
 route("GET", "/status/queue", "status", async () => queueStats());
+
+/** 审计日志(S2):最近 N 条敏感操作(新→旧)。?limit=1~500(默认 100)&day=YYYY-MM-DD(UTC)&action=media.purge */
+route("GET", "/audit", "status", async (ctx) => {
+  const day = ctx.q.get("day");
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw E.badRequest("day 必须是 YYYY-MM-DD");
+  return { items: await readAudit({ limit: intParam(ctx.q.get("limit"), 100, 1, 500), day, action: ctx.q.get("action") }) };
+});
 
 /* ---------- 疑似损坏文件(处理失败) ---------- */
 
