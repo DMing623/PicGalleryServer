@@ -173,7 +173,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 10. **[读码确认]** `runPack` 重算计划后不复查 `MAX_FILES`/磁盘；`doneFiles` 与实际写入数不同源，百分比会失真。
 11. **[读码确认]** `hd/cache.ts` 代数表超过 5000 条时 `gen.clear()` 会把**所有**代数归零，在途转换会把旧图写回缓存（重处理后仍可能命中旧图）。
 12. **[读码确认]** `hd/service.ts`：`validateCachedWebp` 失败后 `invalidateHd(id)`，之后 `putCached(..., gen0)` 永远被拒 → 该图从此每次访问都重转不缓存（持续 `x-pgs-cache: miss`）。
-13. **[读码确认]** `upload.ts` 写流出错时该文件从未 push 进 `files`，`cleanupAll` 清不到 → 半截 `tmp/up-*` 残留到 6h 清扫。
+13. ✅ **[已修复]** `upload.ts` 写流出错时该文件从未 push 进 `files`，`cleanupAll` 清不到 → 半截 `tmp/up-*` 残留到 6h 清扫。
 14. ✅ **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
 15. **[读码确认]** `blocklist.ts` 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
 16. **[读码确认]** `webdav` 文件被「移出」到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
