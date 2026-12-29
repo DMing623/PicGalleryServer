@@ -256,11 +256,11 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 
 # 七、文档不一致（不影响安全，建议同步）
 
-1. `project.md` §5 把 `pgs_settings` 的 key 写成 `imagegen/permissions/site`，漏了 `webdav`。
-2. `project.md:699` 称生图 `baseUrl`「仅 `settings` 权限可配置」，实际是 `imagegen` 权限（两者默认都是 admin）。
+1. ✅ `project.md` §5 把 `pgs_settings` 的 key 写成 `imagegen/permissions/site`，漏了 `webdav`。
+2. ✅ `project.md:699` 称生图 `baseUrl`「仅 `settings` 权限可配置」，实际是 `imagegen` 权限（两者默认都是 admin）。
 3. ✅ `project.md:238` 称 WebDAV「不会把凭据降级到明文竞速」，实际 https 失败会回退 http 并明文发 Basic（见 A16）。
 4. ✅ `project.md:718` 未说明 `GET /media/:id/similar` 的 `total/indexed` 是**全库**口径（见 A17）。
 5. ✅ `router.ts#clientIp` 的注释与实现矛盾（注释：不读 XFF；实现：无 X-Real-IP 时读 XFF 末段）。
-6. `§4.5` 与 `§8.7` 对 `status/corrupt/purge` 的权限描述互相冲突（见 A2）。
-7. CLI 头注释写「Node 20+」，`project.md` 与 `package.json engines` 是 22+。
+6. ✅ `§4.5` 与 `§8.7` 对 `status/corrupt/purge` 的权限描述互相冲突（见 A2）。
+7. ✅ CLI 头注释写「Node 20+」，`project.md` 与 `package.json engines` 是 22+。
 

@@ -404,6 +404,8 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 
 ## ⚙️ 配置(.env)
 
+> 数值 / 开关类变量按严格格式解析:非法值(如 `MAX_UPLOAD_MB=0abc`、`VIDEO_TRANSCODE=ture`)回落默认值,越界值被钳制;所有这类问题都会在启动日志(`[config]`)与 `/api/v1/health/ready` 的 `configWarnings` 中提示。
+
 私密与运行参数都在 `.env`(完整说明见 `.env.example`):
 
 | 变量 | 说明 |

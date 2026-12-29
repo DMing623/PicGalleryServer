@@ -500,7 +500,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有三个 key:`"imagegen"`(生图接口 `{profiles[{id,name,baseUrl,apiKey(AES-GCM 密文),models[]}], activeId, model, timeoutSec}`;旧版单配置字段首次读取时自动迁移为名为「默认」的配置)、`"permissions"`(权限矩阵覆盖项,见 §4.5)与 `"site"`,后者内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有四个 key:`"imagegen"`(生图接口 `{profiles[{id,name,baseUrl,apiKey(AES-GCM 密文),models[]}], activeId, model, timeoutSec}`;旧版单配置字段首次读取时自动迁移为名为「默认」的配置)、`"permissions"`(权限矩阵覆盖项,见 §4.5)、`"webdav"`(WebDAV 挂载连接列表,凭据 AES-GCM 加密,见 `storage/webdav.ts`)与 `"site"`,其中 `site` 内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -579,7 +579,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ### 6.8 `media/*`
 - `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
 - `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
-- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/全局会话数 ≤200 且**单用户 ≤8**,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
+- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/全局会话数 ≤200 且**单用户 ≤8**,`init` 内部串行化防并发穿过配额;会话另有创建后 24h 硬上限,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
 - `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
 - `ingest.ts`:
   - `resolveTarget({album,dir,storage}, actor)` → `{album,storage,dirKey}`(`actor` = 发起请求的用户 / null 游客 / `"internal"` 仅后台任务复查):非 internal 时目标相册必须对 actor 可见(不可见 = 404,不回显相册名);`dir=` 下新建子目录/子相册需 `album.mount`。`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
@@ -696,7 +696,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 6.17 `imagegen/*`(AI 生图工作台)
 
-- `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(仅 `settings` 权限可配置)。
+- `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(需 `imagegen` 权限才能配置,默认仅 admin)。
 - `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
 - `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**删除记录可同时删文件**:任务卡「删除记录」在有结果图且有 `media.purge` 时弹出带勾选项的确认框「同时删除本地文件」,勾选则调用 `DELETE /imagegen/tasks/:id?files=1`(见 §8.16),并广播 `pgs:albums` / `pgs:changed` 刷新图库。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
 
@@ -993,7 +993,7 @@ POST /jobs/pack {ids[] | album+includeSub+includePrivate?, password?, expireHour
 | 方法 路径 | 权限 | 说明 |
 |---|---|---|
 | GET `/health` | public | liveness:`{status:"ok",version}`,不查数据库(容器 HEALTHCHECK 用;平台用 `/api/health` 同为 liveness) |
-| GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余 + 启动配置安全检查(`config`);不满足返回 503 |
+| GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余 + 启动配置安全检查(`config`);不满足返回 503。环境变量拼写错误 / 越界钳制不影响就绪,但会出现在 `data.configWarnings`(同样打印在启动日志 `[config]`) |
 | GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒;同一时刻只允许一个在算)。`storage` 里的慢项(derived/cache 目录体积、WebDAV 按连接聚合与服务器配额)由 `admin.ts#slow()` **后台刷新、请求最多等 800ms**,未就绪时 `derivedBytes/cacheBytes` 为 `null`、`webdav.quotaPending=true`,前端显示「统计中…」(v1.6.20 修复 3 秒轮询导致遍历堆积、反代 524);没有 WebDAV 连接时完全不触碰 WebDAV 逻辑 |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
@@ -1003,7 +1003,7 @@ POST /jobs/pack {ids[] | album+includeSub+includePrivate?, password?, expireHour
 
 | 方法 路径 | 权限 | 说明 |
 |---|---|---|
-| GET `/blocklist` | media.delete | `{items:[{id,mediaId,albumId,albumCode,albumName,kind,filename,mime,size,storage,storageKey,note,createdBy,createdAt,folder}]}`;`kind="folder"` 表示整个相册文件夹(`folder={files,albums,size}`,`storageKey`=文件夹绝对路径) |
+| GET `/blocklist` | media.delete | 默认返回最近 5000 条,`?limit=`(1~20000)/`?offset=` 分页;`{items:[{id,mediaId,albumId,albumCode,albumName,kind,filename,mime,size,storage,storageKey,note,createdBy,createdAt,folder}]}`;`kind="folder"` 表示整个相册文件夹(`folder={files,albums,size}`,`storageKey`=文件夹绝对路径) |
 | POST `/blocklist/:id/restore` | media.delete | 解除黑名单:恢复记录并重新生成缩略图,返回 `{id,albumId}`;文件夹条目恢复相册到原层级并后台重扫,返回 `{id,albumId,albumCode,folder:true}`;源文件/文件夹不存在 → 400 `source_missing`,所属挂载已不在登记中 → 400 `mount_missing` |
 | POST `/blocklist/prune` | media.delete | 立即检测并清除「源文件已不存在」的记录(服务器每 10 分钟也会自动做一次,见 §6.12),返回 `{checked,removed,skipped}` |
 | DELETE `/blocklist/:id` | media.purge(仅 admin) | 彻底删除:移除服务器源文件(文件夹条目 = 递归删除整个文件夹)并删除黑名单行;挂载文件所在目录为只读、或挂载登记已被移除 → 403 |
@@ -1063,7 +1063,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | GET `/jobs/archive/:id` | upload | — | 已收分片(断点续传) |
 | PUT `/jobs/archive/:id/chunk` | upload | query `index`;body 原始二进制 | 上传一个分片(并行/乱序/幂等,长度须等于应有大小) |
 | POST `/jobs/archive/:id/complete` | upload | `{password?, album?, autoSub?, duplicate?, keepName?}` | 分片齐全后入队解压;缺片 409 `chunks_missing` |
-| GET `/jobs` | user | — | 我的进行中任务 + 最近 5 分钟内结束的任务(全局托盘用) |
+| GET `/jobs` | user | — | 我的进行中任务 + 最近 5 分钟内结束的任务(全局托盘用);另含已停滞(>60s 没有新分片)的未完成压缩包上传(`status=uploading`),托盘可见并可取消 |
 | GET `/jobs/:id` | user | — | 任务详情与实时进度(所有者或管理员) |
 | POST `/jobs/:id/background` | user | — | 标记「后台执行」 |
 | POST `/jobs/:id/retry` | user | — | 重试解压(压缩包仍保留时);`fetch` 任务只重试失败的链接 |
@@ -1220,6 +1220,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | 视频工具路径 |
 | `HD_*` | 见 §10.1 | 高清预览:宽度/质量/并发/缓存/令牌/限流/水印 |
 
+**解析规则(`config.ts`)**:`int()/num()` 只接受严格的整数 / 数字(`0abc` 不再被部分解析成 `0`),非法值回落默认值;超出允许范围会被钳制;`flag()` 只认 `1/true/yes/on` 与 `0/false/no/off`,拼错(如 `ture`)回落默认值而不是静默关闭。以上情况都会写入 `config.warnings`,启动时打印 `[config]` 警告并出现在 `/api/v1/health/ready` 的 `configWarnings`。
+
 ### 10.1 `HD_*` 变量(`config.hd`)
 
 | 变量 | 默认 | 范围 | 说明 |
@@ -1256,7 +1258,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 队列重试与崩溃回路上限 | 3 次(运行时退避 1s/4s/16s;崩溃中断达 3 次写 `[INTERRUPTED]`) | `queue.ts` / `ready.ts` | — |
 | 老化阈值 `agingMs` / HD 等待超时 | 30s / 15s | `admission.ts` / `hd/service.ts` | 防大任务饥饿 / 超时返回 503 `hd_busy` |
 | 启动恢复 pending 上限 | 20000 条 | `ready.ts` | 超出只警告 |
-| 缓存 TTL | 相册树 10s、相册统计 5s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
+| 缓存 TTL | 相册树 10s、相册统计 5s、`/media-timeline` 与 `/media-days` 5s(按可见相册集合分桶,`async-cache.ts#keyedAsyncCache`)、水印短码反查索引 30s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
 | 流式大图低内存通道 | `LARGE_STREAM_COEFS`:derive = 210MB + 0.25MB/MP,hd-miss = 330MB + 0.25MB/MP(v1.6.6 按 490MP 真实扫描图实测重标定,此前 40MB + 1.0MB/MP 在 512MB~1GB 容器里把 490MP 估成 530MB 而误拒);`streamSafe` 判定:JPEG SOF0/1·8 位·1/3 分量、PNG 非隔行、TIFF 条带/瓦片未压缩块 ≤32MB(`TIFF_STREAM_BLOCK_BYTES`)·非 CMYK·8/16 位 | `media/estimate.ts` / `media/headers.ts` | 数百 MB 艺术扫描图不再被误判超限 |
 | 软删除宽限期 `MISSING_GRACE_MS` | 7 天 | `albums.ts` | — |
 | 原图原画预览(仅 admin) | 切片 512px;direct 阈值 ≤16MP 且 ≤48MB(多帧动图一律 direct);切片缓存 `cache/orig/` ≤8GB、3 天未访问过期、遗留 `.tmp-*` 30 分钟清除;失败任务保留 10 分钟;生成串行(`limiter(1,"orig")`)并按 `hardLimitMB(true)` 做内存准入、等待 ≤180s | `hd/original.ts` / `hd/origcache.ts` | 调整需同步 §7.6.1 |
@@ -1272,6 +1274,9 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 导入/上传并发 | 上传 `concurrency` 默认 4(≤`THUMB_CONCURRENCY`);直链上传 `min(3, THUMB_CONCURRENCY)`;服务器路径导入默认 4(≤`THUMB_CONCURRENCY`),单次最多 20000 个文件 | `api/media.ts` | 只影响入库(落盘+哈希),不是解码并发 |
 | 压缩包/打包常量 | 断点续传保留 24 小时;同时未完成上传 单用户 ≤4/全站 ≤40;解压/打包各一条串行泳道;进度 2 秒节流落库;清扫周期 1 分钟;打包有效期最长 87600 小时(10 年)或永久;单次打包 ≤200000 文件;压缩包条目 ≤100000;直链令牌 24 字节随机 | `archive/*` | — |
 | 直链下载 | 连接+响应头超时 120s、最多 5 次重定向;正文空闲 30s、**总时长 30 分钟**;下载中每 64MB 复查剩余磁盘(低于 `MIN_FREE_DISK_MB` 中止);`/media/upload-url` 的并发闸是进程级共享(`min(3, THUMB_CONCURRENCY)`) | `media/fetch-url.ts` / `api/media.ts` | — |
+| 在线分享并发流 | 单个 `/s/<token>` 同时最多 6 条下载流(超出 429) | `app/s/[token]/[[...name]]/route.ts` | 有效令牌不能被无限并发整包下载;无效令牌另按 IP 限流 |
+| 解压自动建子相册上限 | 单个压缩包最多 2000 个含文件的不同目录(超出的文件记失败) | `archive/extract.ts` | 每个新目录都要建相册行并读全表 |
+| 分片上传会话 | `init` 串行化(配额检查不被并发穿过);创建后 24h 硬上限(即使一直有分片也回收) | `media/chunks.ts` `ready.ts#cleanTmp` | — |
 | 视频截图暂存上限 | 每人 6 张 / 全局 40 张 / 全局 1GB(超限 429) | `media/frame.ts` | 成品为原分辨率无损 PNG,保留 30 分钟 |
 | 兼容转码启动限流 | 只在「新建转码任务」时计数:游客 4 次/分钟/IP、登录用户 20 次/分钟(轮询已有任务不计) | `api/media.ts` + `media/compat.ts#compatStatus(onStart)` | 防匿名者逐个触发全片转码占满通道 |
 | 星座暗号全站失败总闸 | 每小时累计失败 ≥ 200 次后窗口内拒绝一切暗号 | `gate.ts` | 与来源无关,防分布式穷举 |
