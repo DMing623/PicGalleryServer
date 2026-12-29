@@ -21,12 +21,26 @@ function readVersion(): string {
 }
 const appVersion = readVersion();
 
+/** 配置解析告警:拼写错误 / 越界被钳制等「静默生效」的情况都记录在这里,启动时打印并在 /api/v1/health/ready 暴露 */
+const configWarnings: string[] = [];
+
+function clampWarn(name: string, n: number, min: number, max: number): number {
+  const c = Math.min(max, Math.max(min, n));
+  if (c !== n) configWarnings.push(`${name}=${n} 超出允许范围 [${min}, ${max}],已钳制为 ${c}`);
+  return c;
+}
+
 function int(name: string, def: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return def;
+  // 严格整数:`0abc` 不再被 parseInt 部分解析成 0(0 往往意味着「不限 / 关闭」)
+  if (!/^[+-]?\d+$/.test(raw.trim())) {
+    configWarnings.push(`${name}="${raw}" 不是合法整数,已使用默认值 ${def}`);
+    return def;
+  }
   const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n)) return def;
-  return Math.min(max, Math.max(min, n));
+  return clampWarn(name, n, min, max);
 }
 
 function list(name: string): string[] {
@@ -39,15 +53,23 @@ function list(name: string): string[] {
 function num(name: string, def: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return def;
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(raw.trim())) {
+    configWarnings.push(`${name}="${raw}" 不是合法数字,已使用默认值 ${def}`);
+    return def;
+  }
   const n = Number.parseFloat(raw);
   if (!Number.isFinite(n)) return def;
-  return Math.min(max, Math.max(min, n));
+  return clampWarn(name, n, min, max);
 }
 
 function flag(name: string, def: boolean): boolean {
   const raw = process.env[name]?.trim().toLowerCase();
   if (!raw) return def;
-  return ["1", "true", "yes", "on"].includes(raw);
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  // 拼错的值(如 ture)不再静默当作 false 而关闭转码 / 压力保护等开关
+  configWarnings.push(`${name}="${process.env[name]}" 不是合法布尔值(1/true/yes/on 或 0/false/no/off),已使用默认值 ${def}`);
+  return def;
 }
 
 function enumOf<T extends string>(name: string, def: T, allowed: readonly T[]): T {
@@ -131,6 +153,8 @@ export const config = {
   appName: "PicGalleryServer",
   // 版本号以根目录 VERSION 文件为唯一来源,避免"发了新版但 health 仍报旧版本"
   version: appVersion,
+  /** 环境变量解析告警(拼写错误 / 越界钳制),启动日志与 /api/v1/health/ready 可见 */
+  warnings: configWarnings,
   adminUser: process.env.ADMIN_USER?.trim() || "admin",
   adminPassword,
   /** 会话/令牌签名密钥来源:env | file | generated | derived(见 secret.ts) */

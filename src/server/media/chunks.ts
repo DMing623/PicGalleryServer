@@ -68,7 +68,16 @@ async function loadMeta(id: string, owner: string): Promise<ChunkMeta> {
 }
 
 /** 声明一个分片上传会话 */
-export async function initChunked(input: { owner: string; filename: unknown; size: unknown; mime?: unknown }) {
+const cg = globalThis as typeof globalThis & { __pgsChunkInit?: Promise<unknown> };
+
+/** init 串行化:「读目录计数 → 判断配额 → 建目录」不再被并发请求同时穿过(原先 read-then-check 可突破每用户/全局会话上限) */
+export function initChunked(input: { owner: string; filename: unknown; size: unknown; mime?: unknown }) {
+  const run = (cg.__pgsChunkInit ?? Promise.resolve()).then(() => initChunkedLocked(input));
+  cg.__pgsChunkInit = run.catch(() => undefined);
+  return run;
+}
+
+async function initChunkedLocked(input: { owner: string; filename: unknown; size: unknown; mime?: unknown }) {
   if (!chunkingEnabled()) throw E.badRequest("分片上传已关闭(UPLOAD_CHUNK_MB=0),请直接上传", "chunk_disabled");
   const filename = typeof input.filename === "string" ? input.filename.trim().slice(0, 255) : "";
   if (!filename) throw E.badRequest("缺少 filename");

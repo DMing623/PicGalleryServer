@@ -122,7 +122,7 @@ export async function addToBlocklist(rows: Row[], user: AuthUser | null) {
   invalidateBlocklist();
 }
 
-export async function listBlocklist() {
+export async function listBlocklist(limit = 5000, offset = 0) {
   const rows = await db
     .select({
       id: blocklist.id,
@@ -143,7 +143,9 @@ export async function listBlocklist() {
     })
     .from(blocklist)
     .leftJoin(albums, eq(blocklist.albumId, albums.id))
-    .orderBy(desc(blocklist.createdAt));
+    .orderBy(desc(blocklist.createdAt))
+    .limit(limit)
+    .offset(offset);
   // 文件条目的 meta 体积大且列表用不到,只对文件夹条目提取摘要
   return rows.map(({ meta, ...r }) => {
     if (r.kind !== FOLDER_KIND) return { ...r, folder: null as null | { files: number; albums: number; size: number } };
@@ -180,6 +182,7 @@ export async function unblock(id: string) {
     filename: b.filename,
     mime: b.mime,
     size: info.size,
+    mtimeMs: Math.round(info.mtimeMs), // 恢复后「同尺寸覆盖」检测依赖 mtime,缺失会让它失效
     hash: b.hash,
     takenAt: b.takenAt,
     sortAt: b.sortAt ?? new Date(),

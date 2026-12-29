@@ -3,13 +3,15 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { favorites, media } from "@/db/schema";
 import { can, issueStreamToken, type AuthUser } from "../auth";
-import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
+import { breadcrumbs, deleteMediaByIds, invalidateAlbums, loadTree, assertWebdavMovable, relocateExtFile, relocateLocalFile, renameMediaFile, resolveAlbum, scopeIds, visibleIds } from "../albums";
 import { config } from "../config";
 import { applyCompatRetention, compatRetentionInfo, describePlayback, parseRetentionDays } from "./compat";
 import { E } from "../http";
 import { favIdsOf } from "../favorites";
 import { addDaysYmd, daysInMonth, zonedDayStartMs } from "@/lib/tzday";
 import { enqueue } from "../queue";
+import { keyedAsyncCache } from "../async-cache";
+import { createHash } from "node:crypto";
 import { markForce } from "./limits";
 import { buildSearchText, type MediaMeta, type Scalar } from "./metadata";
 
@@ -264,7 +266,16 @@ export async function listFavoriteMedia(o: FavListOptions) {
  * 某个月里每天的文件数(时间线日历用):「一天」按 tz 时区计算;by=upload 按上传时间,否则按 sort_at。
  * 同时返回可见范围内最早/最晚的时间(用于限定日历可翻页的月份范围)。
  */
+const daysCache = keyedAsyncCache<Awaited<ReturnType<typeof mediaDaysUncached>>>(5000, 128);
+
+/** 带 5s 分桶缓存(key = 可见相册集合 + 月份 + 时区 + 口径):日历翻页每次都是 31 个 CASE 的聚合,大库下是稳定的 CPU 消耗点 */
 export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
+  const { allowed } = await visibleIds(user);
+  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
+  return daysCache.get(`${vis}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by));
+}
+
+async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!m || Number(m[1]) < 1970 || Number(m[1]) > 2999) throw E.badRequest("month 格式应为 YYYY-MM");
   const y = Number(m[1]);
@@ -475,6 +486,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>, us
   }
   // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删(issue §2.2)
   if (set.albumId !== undefined && set.albumId !== row.albumId) {
+    assertWebdavMovable(row, set.albumId);
     if (row.storage === "ext") {
       const moved = await relocateExtFile(row, set.albumId);
       if (moved) {
@@ -598,6 +610,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       for (const r of rows) {
         try {
           const set: Partial<typeof media.$inferInsert> = { albumId };
+          assertWebdavMovable(r, albumId);
           if (r.storage === "ext" && albumId !== r.albumId) {
             const moved = await relocateExtFile(r, albumId);
             if (moved) {

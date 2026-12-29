@@ -98,33 +98,48 @@ export async function corruptSummary(limit = 20): Promise<CorruptSummary> {
 
 /**
  * 删除疑似损坏文件。ids 为空 = 删除全部 failed 记录。
- * 受管存储(local/webdav)连源文件一并删除;挂载目录(ext)只删登记并加入删除黑名单(扫描不再入库),不动服务器上的文件。
+ * 只有 local(受管本地存储)且调用方具备物理删除资格(physical=true,即 media.purge / 自动清理)时才连源文件一并删除;
+ * ext(挂载目录)与 webdav(用户云盘)一律只删登记并加入删除黑名单(扫描不再入库),**绝不**物理删除用户自己的文件。
  */
-export async function purgeCorrupt(ids?: string[]): Promise<{ removed: number; failed: number }> {
+export async function purgeCorrupt(ids?: string[], opts: { physical?: boolean; actor?: string } = {}): Promise<{ removed: number; failed: number }> {
+  const physical = opts.physical !== false;
   const where = ids?.length ? and(corruptWhere(), inArray(media.id, ids)) : corruptWhere();
-  const rows = await db.select({ id: media.id, storage: media.storage }).from(media).where(where);
+  const rows = await db.select({ id: media.id, storage: media.storage, filename: media.filename }).from(media).where(where);
   if (!rows.length) return { removed: 0, failed: 0 };
 
-  const owned = rows.filter((r) => r.storage !== "ext").map((r) => r.id);
-  const mounted = rows.filter((r) => r.storage === "ext").map((r) => r.id);
+  const owned = physical ? rows.filter((r) => r.storage === "local").map((r) => r.id) : [];
+  const ownedSet = new Set(owned);
+  const others = rows.filter((r) => !ownedSet.has(r.id)).map((r) => r.id);
 
   let removed = 0;
   let failed = 0;
-  // 受管存储:记录与源文件一起删
+  // 受管本地存储:记录与源文件一起删(文件已随记录消失,不存在重复入库问题,所以 block: false)
   if (owned.length) {
     const r = await deleteMediaByIds(owned, true, { user: null, block: false });
     removed += r.removed;
     failed += r.failed.length;
   }
-  // 挂载目录:只删登记,绝不物理删除用户自己的文件。
-  // 必须写入删除黑名单(block: true):源文件仍留在磁盘上,否则下一次扫描会把它当新文件重新入库 →
+  // 其余(挂载目录 / WebDAV / 无物理删除权限):只删登记。
+  // 必须写入删除黑名单(block: true):源文件仍留在原处,否则下一次扫描会把它当新文件重新入库 →
   // 再次解码失败 → 再次进入「疑似损坏」→ 再次清理,形成无限循环。
-  // (受管存储连源文件一起删了,不存在重复入库问题,所以上面 block: false)
-  if (mounted.length) {
-    const r = await deleteMediaByIds(mounted, false, { user: null, block: true });
+  if (others.length) {
+    const r = await deleteMediaByIds(others, false, { user: null, block: true });
     removed += r.removed;
     failed += r.failed.length;
   }
+  // 审计日志:谁在什么时候物理删除/移除了什么(进程日志;actor 为空 = 自动清理)
+  console.log(
+    "[audit] corrupt.purge",
+    JSON.stringify({
+      at: new Date().toISOString(),
+      by: opts.actor ?? "system:auto-purge",
+      physicalDeleted: owned.length,
+      recordOnly: others.length,
+      removed,
+      failed,
+      sample: rows.slice(0, 10).map((r) => `${r.storage}:${r.filename}`),
+    }),
+  );
   return { removed, failed };
 }
 

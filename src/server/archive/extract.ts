@@ -74,6 +74,9 @@ function hashingSink(tmp: string, hash: ReturnType<typeof createHash>) {
   });
 }
 
+/** 单个压缩包最多自动创建的(含文件的)不同目录数 */
+const MAX_AUTO_SUB_DIRS = 2000;
+
 export function scheduleExtract(id: string): void {
   abortOf(id); // 先登记中止句柄:排队期间也可取消
   inLane("extract", () => runExtract(id));
@@ -160,7 +163,7 @@ async function runExtract(id: string): Promise<void> {
     const albumsBefore = tree0.rows.length;
     let baseTarget: IngestTarget;
     try {
-      baseTarget = await resolveTarget({ album: albumCode, storage: albumCode ? null : storage });
+      baseTarget = await resolveTarget({ album: albumCode, storage: albumCode ? null : storage }, "internal");
     } catch (e) {
       return await fail(row0, (e as Error).message, false);
     }
@@ -177,15 +180,17 @@ async function runExtract(id: string): Promise<void> {
       const key = segs.join("\u0000");
       const cached = cache.get(key);
       if (cached) return cached;
+      // 自动建子相册上限:每个新目录都要 createManaged + loadTree(全表读),不设上限时数万目录的 ZIP 会 O(n²) 并建出海量相册行
+      if (cache.size >= MAX_AUTO_SUB_DIRS) throw new Error(`自动创建的子相册目录超过上限(${MAX_AUTO_SUB_DIRS} 个),该文件未入库;请拆分压缩包或关闭「自动创建子相册」`);
       let cur: AlbumRow | null = baseAlbum;
       let target: IngestTarget | null = null;
       for (let i = 0; i < segs.length && !target; i++) {
         if (cur && cur.kind === "mounted") {
           // 挂载相册:在服务器目录下建同名文件夹,并在相册 UI 中以子相册链接显示(resolveTarget 负责 mkdir + 建挂载子相册)
-          target = await resolveTarget({ dir: path.join(cur.rootPath!, ...segs.slice(i)) });
+          target = await resolveTarget({ dir: path.join(cur.rootPath!, ...segs.slice(i)) }, "internal");
         } else cur = await childOf(cur, segs[i]);
       }
-      target ??= await resolveTarget({ album: cur!.code });
+      target ??= await resolveTarget({ album: cur!.code }, "internal");
       cache.set(key, target);
       return target;
     };
@@ -264,6 +269,7 @@ async function runExtract(id: string): Promise<void> {
   } catch (e) {
     const cur = await getJob(id);
     if (cur && cur.status !== "canceled") await fail(cur, `解压中断:${(e as Error).message}`);
+    else await fs.rm(sessionDir(id), { recursive: true, force: true }).catch(() => undefined); // 取消后的异常路径也要清掉 archive.zip,否则永久占盘
   } finally {
     await reader.close().catch(() => undefined);
     dropLive(id);

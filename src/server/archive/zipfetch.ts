@@ -35,7 +35,7 @@ export async function createZipFetchJob(user: AuthUser, b: Record<string, unknow
   if (!raw) throw E.badRequest("缺少 url(.zip 文件直链)");
   if (raw.length > 4096) throw E.badRequest("链接过长");
   const url = normalizeUrl(raw);
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, user);
   const pw = cleanPassword(b.password);
   if (pw === "") throw E.badRequest("密码无效(1~128 个字符,不含控制字符)");
 

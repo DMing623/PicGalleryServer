@@ -2,6 +2,7 @@
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { json } from "../http";
+import { asyncCache } from "../async-cache";
 import { RateLimited, recentSecurityEvents } from "../hd/guard";
 import { originalInfo, serveOriginalFile, serveOriginalTile } from "../hd/original";
 import { requestHdToken, serveHd } from "../hd/service";
@@ -43,10 +44,22 @@ route("GET", "/media/:id/hd", "public", async (ctx) => {
 
 route("GET", "/security/events", "status", async (ctx) => ({ events: recentSecurityEvents(Math.min(300, Number(ctx.q.get("limit")) || 100)) }));
 
+/** 水印短码 → 用户 的反查表,缓存 30s:避免每次反查都全表载入 users 并逐个计算短码(用户量大时的 CPU 放大) */
+const markIndex = asyncCache(30_000, async () => {
+  const rows = await db.select({ id: users.id, username: users.username, role: users.role }).from(users);
+  const m = new Map<string, Array<{ id: string; username: string; role: string }>>();
+  for (const u of rows) {
+    const c = userMarkCode(u.id);
+    const list = m.get(c);
+    if (list) list.push(u);
+    else m.set(c, [u]);
+  }
+  return m;
+});
+
 route("GET", "/security/watermark", "users", async (ctx) => {
   const code = (ctx.q.get("code") ?? "").trim().toUpperCase();
-  const rows = await db.select({ id: users.id, username: users.username, role: users.role }).from(users);
-  return { matches: rows.filter((u) => userMarkCode(u.id) === code) };
+  return { matches: (await markIndex.get()).get(code) ?? [] };
 });
 
 /**

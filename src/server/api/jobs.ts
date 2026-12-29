@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import fs from "node:fs/promises";
-import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { jobs } from "@/db/schema";
 import { can } from "../auth";
@@ -28,10 +28,11 @@ async function mine(ctx: Ctx, id: string): Promise<JobRow> {
 
 /** 校验压缩包的目标:相册可见、非只读、自动建子相册需 album.manage;提前失败比解压到一半才失败友好 */
 async function checkArchiveTarget(ctx: Ctx, album: unknown, storage: unknown, autoSub: unknown) {
+  if (album !== undefined && album !== null && typeof album !== "string") throw E.badRequest("album 必须是相册代码字符串");
   const code = typeof album === "string" && album ? album : null;
   if (code) await resolveAlbum(code, ctx.user);
   if (autoSub === true && !can(ctx.user, "album.manage")) throw E.forbidden("自动创建子相册需要「管理相册」权限");
-  await resolveTarget({ album: code, storage: code ? null : typeof storage === "string" && storage ? storage : "local" });
+  await resolveTarget({ album: code, storage: code ? null : typeof storage === "string" && storage ? storage : "local" }, ctx.user);
 }
 
 /* ---------- 压缩包上传(分片 + 断点续传)与解压 ---------- */
@@ -73,10 +74,12 @@ route("POST", "/jobs/fetch", "upload", async (ctx) => jobDto(await createFetchJo
 /** 我的任务:进行中 + 最近 5 分钟内结束的(供全局任务托盘与完成后的静默刷新) */
 route("GET", "/jobs", "user", async (ctx) => {
   const recent = new Date(Date.now() - 5 * 60_000);
+  // 已停止推进(>60s 没收到分片)的未完成上传也列出,用户才能在托盘里看到并取消;上传中的分片会每 5s 刷新 updatedAt,不会误列
+  const stale = new Date(Date.now() - 60_000);
   const rows = await db
     .select()
     .from(jobs)
-    .where(and(eq(jobs.ownerId, ctx.user!.id), or(inArray(jobs.status, ["downloading", "queued", "running"]), and(inArray(jobs.status, ["done", "failed"]), gt(jobs.finishedAt, recent)))))
+    .where(and(eq(jobs.ownerId, ctx.user!.id), or(inArray(jobs.status, ["downloading", "queued", "running"]), and(eq(jobs.status, "uploading"), lt(jobs.updatedAt, stale)), and(inArray(jobs.status, ["done", "failed"]), gt(jobs.finishedAt, recent)))))
     .orderBy(desc(jobs.createdAt))
     .limit(30);
   return { items: rows.map((r) => ({ ...jobDto(r), detail: null })) };

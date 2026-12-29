@@ -6,7 +6,7 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { jobs, media } from "@/db/schema";
 import { type AlbumRow, resolveAlbum, visibleIds } from "../albums";
-import { type AuthUser, loadUser } from "../auth";
+import { type AuthUser, can, loadUser } from "../auth";
 import { config, dirs } from "../config";
 import { ApiError, E } from "../http";
 import { filterVisibleIds } from "../media/service";
@@ -25,6 +25,8 @@ export interface PackBody {
   ids?: unknown;
   album?: unknown;
   includeSub?: unknown;
+  /** 相册打包时是否包含「私有」子相册(默认否:与在线分享口径一致,只递归 public 子相册;需要调用者本身可见) */
+  includePrivate?: unknown;
   password?: unknown;
   /** 过期小时数;null = 永久;缺省 24 */
   expireHours?: unknown;
@@ -90,7 +92,7 @@ async function rowsByAlbums(albumIds: string[]) {
 }
 
 /** 生成打包计划(创建任务时与真正执行时各算一次,保证以执行时刻的相册内容为准) */
-export async function planPack(user: AuthUser, p: { mode: "files" | "album"; ids?: string[]; album?: string; includeSub?: boolean }): Promise<Plan> {
+export async function planPack(user: AuthUser, p: { mode: "files" | "album"; ids?: string[]; album?: string; includeSub?: boolean; includePrivate?: boolean }): Promise<Plan> {
   const entries: PlanEntry[] = [];
   const folderMap = new Map<string, FolderStat>();
   const addFolder = (pth: string) => {
@@ -129,6 +131,8 @@ export async function planPack(user: AuthUser, p: { mode: "files" | "album"; ids
     const used = new Set<string>();
     for (const c of t.children.get(a.id) ?? []) {
       if (allowed && !allowed.has(c.id)) continue;
+      // 打包产物是持链接即可下载的公开直链:默认只含 public 子相册(与 shares.ts#sharedAlbumIds 同口径),私有子相册需显式 includePrivate
+      if (c.visibility !== "public" && !p.includePrivate) continue;
       walk(c, `${dir}/${uniqueName(used, cleanEntry(c.name, "未命名相册"))}`);
     }
   };
@@ -172,11 +176,14 @@ export async function createPack(user: AuthUser, body: PackBody): Promise<JobRow
   if (pw === "") throw E.badRequest("密码无效(1~128 个字符,不含控制字符)");
   const expires = expiryOf(body.expireHours, 24);
   const includeSub = body.includeSub !== false;
+  const includePrivate = body.includePrivate === true;
+  // 打包读取的是原文件字节:等价于「下载原图/原视频」,必须同时具备 original 权限,否则 share 权限可绕过原文件保护
+  if (!can(user, "original")) throw E.forbidden("打包会包含原图/原视频,需要「下载原图」(original)权限");
 
   const active = await db.select({ n: sql<number>`count(*)` }).from(jobs).where(and(eq(jobs.kind, "pack"), eq(jobs.ownerId, user.id), inArray(jobs.status, ["queued", "running"])));
   if (Number(active[0]?.n ?? 0) >= 5) throw E.tooMany("同时进行的打包任务过多(上限 5 个),请等待完成", 10);
 
-  const plan = await planPack(user, { mode, ids, album: typeof body.album === "string" ? body.album : undefined, includeSub });
+  const plan = await planPack(user, { mode, ids, album: typeof body.album === "string" ? body.album : undefined, includeSub, includePrivate });
   if (!plan.entries.length) throw E.badRequest("没有可打包的文件(相册为空或文件不可见)");
   if (plan.entries.length > MAX_FILES) throw E.badRequest(`文件过多(${plan.entries.length} > ${MAX_FILES}),请分批打包`);
   const total = plan.entries.reduce((n, e) => n + e.size, 0);
@@ -191,7 +198,7 @@ export async function createPack(user: AuthUser, body: PackBody): Promise<JobRow
   await insertJob({
     id, kind: "pack", ownerId: user.id, ownerName: user.username, status: "queued", title: plan.title, stage: "排队中",
     totalFiles: plan.entries.length, totalBytes: total, fileName: plan.zipName, expiresAt: expires,
-    params: { mode, ids, album: typeof body.album === "string" ? body.album : null, albumName: plan.albumName, includeSub, hasPw: !!pw, ...(pw ? { pw: sealSecret(pw) } : {}), expireHours: body.expireHours === undefined ? 24 : body.expireHours, background: false },
+    params: { mode, ids, album: typeof body.album === "string" ? body.album : null, albumName: plan.albumName, includeSub, includePrivate, hasPw: !!pw, ...(pw ? { pw: sealSecret(pw) } : {}), expireHours: body.expireHours === undefined ? 24 : body.expireHours, background: false },
     detail: { source: mode, albumName: plan.albumName, includeSub: mode === "album" ? includeSub : null, files: plan.entries.length, bytes: total, images: plan.images, videos: plan.videos, folders: plan.folders.slice(0, 500), foldersTruncated: plan.folders.length > 500 },
   });
   await jobLog("pack.create", { id, user: user.username, mode, files: plan.entries.length, bytes: total });
@@ -223,10 +230,24 @@ async function runPack(id: string): Promise<void> {
     await patchJob(id, { status: "running", stage: "正在生成打包计划…", error: null });
     const user = await loadUser(row.ownerId);
     if (!user) return await failIt("任务所属用户不存在或已被禁用");
-    const plan = await planPack(user, { mode: p.mode === "album" ? "album" : "files", ids: p.ids as string[] | undefined, album: (p.album as string) ?? undefined, includeSub: p.includeSub !== false });
+    const plan = await planPack(user, { mode: p.mode === "album" ? "album" : "files", ids: p.ids as string[] | undefined, album: (p.album as string) ?? undefined, includeSub: p.includeSub !== false, includePrivate: p.includePrivate === true });
     if (!plan.entries.length) return await failIt("没有可打包的文件(内容已被移除或不可见)");
+    // 创建后到执行前相册可能变大:重算计划后必须复查文件数与磁盘,与创建时同口径
+    if (plan.entries.length > MAX_FILES) return await failIt(`文件过多(${plan.entries.length} > ${MAX_FILES}),请分批打包`);
     const total = plan.entries.reduce((n, e) => n + e.size, 0);
+    {
+      await fs.mkdir(dirs.shares, { recursive: true });
+      const fst = await fs.statfs(dirs.shares).catch(() => null);
+      const free = fst ? Number(fst.bavail) * Number(fst.bsize) : null;
+      if (free !== null && free < total + config.minFreeDiskMb * 1048576) {
+        return await failIt(`服务器剩余空间不足(需要 ${Math.ceil(total / 1048576)}MB + 预留 ${config.minFreeDiskMb}MB,剩余 ${Math.round(free / 1048576)}MB)`);
+      }
+    }
     progress(id, { totalFiles: plan.entries.length, totalBytes: total, doneFiles: 0, doneBytes: 0, stage: "开始打包…" });
+
+    // 创建时要求加密:解不出密码(secret.key 丢失 / SESSION_SECRET 轮换 / 库迁移)必须失败,绝不能静默降级成无密码 ZIP
+    const pwPlain = p.pw ? openSecret(p.pw) ?? undefined : undefined;
+    if (p.pw && !pwPlain) return await failIt("无法解密打包密码(密钥已变更),为避免生成未加密的压缩包已中止,请重新创建打包任务");
 
     let doneBytes = 0;
     async function* sources(): AsyncGenerator<ZipSource> {
@@ -237,7 +258,7 @@ async function runPack(id: string): Promise<void> {
       }
     }
     const r = await writeZip(part, sources(), {
-      password: openSecret(p.pw) ?? undefined,
+      password: pwPlain,
       signal: ctl.signal,
       onProgress: (x) => {
         doneBytes += x.bytes;

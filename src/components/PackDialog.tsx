@@ -19,6 +19,7 @@ export type PackTarget = { mode: "files"; ids: string[] } | { mode: "album"; cod
  */
 export default function PackDialog({ target, onClose }: { target: PackTarget; onClose: () => void }) {
   const [includeSub, setIncludeSub] = useState(true);
+  const [includePrivate, setIncludePrivate] = useState(false);
   const [hasPw, setHasPw] = useState(false);
   const [password, setPassword] = useState("");
   const [pwOpen, setPwOpen] = useState(false);
@@ -65,7 +66,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
       if (expiry === "custom" && (!Number.isFinite(hours) || (hours as number) < 1)) throw new Error("请输入有效的过期小时数(≥1)");
       const j = await api<JobDto>("/jobs/pack", {
         method: "POST",
-        json: target.mode === "files" ? { ids: target.ids, password: hasPw ? password : undefined, expireHours: hours } : { album: target.code, includeSub: target.hasChildren ? includeSub : false, password: hasPw ? password : undefined, expireHours: hours },
+        json: target.mode === "files" ? { ids: target.ids, password: hasPw ? password : undefined, expireHours: hours } : { album: target.code, includeSub: target.hasChildren ? includeSub : false, includePrivate: target.hasChildren && includeSub ? includePrivate : undefined, password: hasPw ? password : undefined, expireHours: hours },
       });
       jobId.current = j.id;
       setJob(j);
@@ -112,6 +113,11 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
             {target.mode === "album" && target.hasChildren && (
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={includeSub} onChange={(e) => setIncludeSub(e.target.checked)} /> 包含子相册中的内容(保留子相册的文件夹层级)
+              </label>
+            )}
+            {target.mode === "album" && target.hasChildren && includeSub && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={includePrivate} onChange={(e) => setIncludePrivate(e.target.checked)} /> 同时包含「私有」子相册(默认只含公开子相册;直链持有者都能下载,请谨慎)
               </label>
             )}
             <div className="flex flex-wrap items-center gap-2">

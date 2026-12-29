@@ -105,7 +105,8 @@ route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
   const patch = await readJson(ctx.req);
   const mayMount = can(ctx.user, "album.mount");
   // 挂载相册的 只读 / 可见性 / 层级 / 级联 属于「挂载服务器目录」的安全边界:没有 album.mount 不能改
-  if (album.kind === "mounted" && !mayMount) {
+  // WebDAV 挂载落库为 kind=managed/storage=webdav,同样属于挂载边界(否则 curator 可关只读/改公开/写入用户云盘)
+  if ((album.kind === "mounted" || isDavAlbum(album)) && !mayMount) {
     for (const k of ["readonly", "visibility", "parent", "cascade"]) {
       if (patch[k] !== undefined) throw E.forbidden(`修改挂载相册的 ${k} 需要「挂载服务器目录」权限`);
     }

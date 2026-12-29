@@ -213,7 +213,19 @@ function target(c: DavCreds, rel: string, isDir = false): string {
   return p ? `${base}/${p}${isDir ? "/" : ""}` : `${base}/`;
 }
 
-const sameHost = (a: string, b: string) => new URL(a).hostname === new URL(b).hostname;
+/**
+ * 是否允许把 Basic 凭据带到 url(start 是本次请求的起始地址):
+ *  - 同源(协议+主机+端口一致)→ 允许;
+ *  - 仅允许「升级」:起始是 http、目标是同主机的 https(80→443 换端口属正常);
+ *  - https→http 降级、同协议换端口(同主机另一端口上可能是别的服务)一律不带凭据,避免被 MITM / 其它服务截获口令。
+ */
+function credsAllowed(url: string, start: string): boolean {
+  const u = new URL(url);
+  const s = new URL(start);
+  if (u.hostname !== s.hostname) return false;
+  if (u.origin === s.origin) return true;
+  return s.protocol === "http:" && u.protocol === "https:";
+}
 
 async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: boolean; timeoutMs?: number } = {}): Promise<Response> {
   const { dir, timeoutMs, ...rest } = init;
@@ -227,7 +239,7 @@ async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: bo
       const res = await fetch(url, {
         ...rest,
         redirect: canFollow ? "manual" : "follow",
-        headers: { ...(sameHost(url, start) ? authHeader(c) : {}), ...(rest.headers as Record<string, string> | undefined) },
+        headers: { ...(credsAllowed(url, start) ? authHeader(c) : {}), ...(rest.headers as Record<string, string> | undefined) },
         signal: rest.signal ?? AbortSignal.timeout(timeoutMs ?? DAV_TIMEOUT_MS),
       });
       const loc = res.headers.get("location");
@@ -259,7 +271,7 @@ export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: s
       const res = await fetch(cur, {
         method: "PROPFIND",
         redirect: "manual",
-        headers: { depth: "0", ...(sameHost(cur, base) ? authHeader(c) : {}) },
+        headers: { depth: "0", ...(credsAllowed(cur, base) ? authHeader(c) : {}) },
         signal: outer ? AbortSignal.any([outer, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
       });
       await res.body?.cancel().catch(() => undefined);
@@ -329,6 +341,14 @@ export async function resolveDavUrl(c: DavCreds): Promise<{ url: string; note: s
     return { url, note: url !== first ? `服务器把 ${first} 重定向到了 ${url},已自动改用后者` : "" };
   } catch (e) {
     firstErr = e;
+  }
+  // 用户明确填写 https 时,绝不回退到 http:TLS 握手失败可能正是主动 MITM 在逼口令走明文;需要 http 请显式填写 http:// 地址
+  if (new URL(first).protocol === "https:") {
+    const err = firstErr as Error & { cause?: { code?: string; message?: string } };
+    throw E.badRequest(
+      `无法通过 https 连接 WebDAV 服务器:${err?.cause?.code || err?.cause?.message || err?.message}(为避免口令明文传输,不会自动回退 http;如服务器确实只提供 http,请直接填写 http:// 地址)`,
+      "webdav_unreachable",
+    );
   }
   try {
     const r = await probe(altUrl);

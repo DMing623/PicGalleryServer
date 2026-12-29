@@ -19,9 +19,9 @@ import { getSite, patchSite, type GateSetting } from "./settings";
 export const GATE_COOKIE = "pgs_gate";
 
 const g = globalThis as typeof globalThis & {
-  __pgsGate?: { used: Map<string, number>; sigilFails: Map<string, { n: number; first: number }>; seqPromise: Promise<number[]> | null };
+  __pgsGate?: { used: Map<string, number>; sigilFails: Map<string, { n: number; first: number }>; sigilGlobal?: { n: number; first: number }; seqPromise: Promise<number[]> | null };
 };
-const state = (g.__pgsGate ??= { used: new Map(), sigilFails: new Map(), seqPromise: null });
+const state = (g.__pgsGate ??= { used: new Map(), sigilFails: new Map(), sigilGlobal: undefined, seqPromise: null });
 
 function cookieValue(header: string | null, name: string): string | null {
   if (!header) return null;
@@ -99,6 +99,12 @@ export async function gateSequence(): Promise<number[]> {
 const SIGIL_WINDOW_MS = 3_600_000;
 const SIGIL_MAX_PER_WINDOW = 150;
 const SIGIL_MAX_KEYS = 20_000;
+/**
+ * 全站失败总配额:按 IP 的计数在 IP 可伪造 / 多出口时挡不住分布式穷举(默认 5 位暗号约 17.5 万种),
+ * 因此再加一道与来源无关的总闸 —— 每小时累计失败达到上限后,本窗口内一律拒绝(含正确暗号),等窗口过去自动恢复。
+ * 代价:被攻击期间合法访客需改走小游戏通关;好处:穷举 17.5 万种需要数月而不是数分钟。
+ */
+const SIGIL_GLOBAL_MAX_PER_WINDOW = 200;
 
 /** 校验点击历史(只比较末尾);失败按 IP 计入小时窗口,超限后静默拒绝(不泄露任何信息) */
 export async function checkSigil(ip: string, seqRaw: unknown): Promise<boolean> {
@@ -114,11 +120,17 @@ export async function checkSigil(ip: string, seqRaw: unknown): Promise<boolean> 
     state.sigilFails.set(ip, f);
   }
   if (f.n >= SIGIL_MAX_PER_WINDOW) return false;
+  let gl = state.sigilGlobal;
+  if (!gl || now - gl.first > SIGIL_WINDOW_MS) gl = state.sigilGlobal = { n: 0, first: now };
+  if (gl.n >= SIGIL_GLOBAL_MAX_PER_WINDOW) return false;
   const seq = seqRaw.slice(-SEQ_MAX * 2);
   const secret = await gateSequence();
   const tail = seq.slice(-secret.length);
   const ok = tail.length === secret.length && tail.every((v, i) => Number.isInteger(v) && v === secret[i]);
-  if (!ok) f.n++;
+  if (!ok) {
+    f.n++;
+    gl.n++;
+  }
   else state.sigilFails.delete(ip);
   return ok;
 }

@@ -52,7 +52,7 @@ export async function createFetchJob(user: AuthUser, b: Record<string, unknown>)
   if (!urls.length) throw E.badRequest("缺少 urls");
   if (urls.length > FETCH_MAX_URLS) throw E.badRequest(`单个后台任务最多 ${FETCH_MAX_URLS} 条链接,请分批提交`);
   // 提前校验目标(相册可见 / 非只读 / 存储可用),比下载到一半才失败友好
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, user);
   const [act] = await db
     .select({ n: sql<number>`count(*)` })
     .from(jobs)
@@ -117,7 +117,7 @@ async function runFetch(id: string): Promise<void> {
   let target: IngestTarget;
   try {
     const album = typeof p.album === "string" && p.album ? p.album : null;
-    target = await resolveTarget({ album, storage: album ? null : String(p.storage ?? "local") });
+    target = await resolveTarget({ album, storage: album ? null : String(p.storage ?? "local") }, user);
   } catch (e) {
     return fail(row0, (e as Error).message);
   }

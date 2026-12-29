@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 /**
- * PicGalleryServer 命令行管理工具(零依赖,需要 Node 20+)。
+ * PicGalleryServer 命令行管理工具(零依赖,需要 Node 22+)。
  *
  * 认证(按优先级):
  *   1. PGS_TOKEN / --token:个人登录令牌(Bearer,推荐;用 `pgs login` 获取并保存)

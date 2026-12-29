@@ -113,23 +113,27 @@ export interface HdWho {
   mediaId: string;
 }
 
+/** 计数/封禁主体:已登录按账户、游客按 IP —— 公司/校园 NAT 出口下,一个人的批量浏览不再连坐同 IP 的其他登录用户 */
+const subjectOf = (ip: string, userId: string | null) => (userId ? `u:${userId}` : ip);
+
 export async function guardHd(who: HdWho, kind: "token" | "serve"): Promise<void> {
   startGc();
   const r = config.hd.rate;
   const now = Date.now();
-  const until = S.blocked.get(who.ip);
-  if (until && until > now) {
-    await securityLog("hd_blocked", { ip: who.ip, user: who.userId, media: who.mediaId }, `blk:${who.ip}`);
+  const subject = subjectOf(who.ip, who.userId);
+  const until = Math.max(S.blocked.get(subject) ?? 0, who.userId ? S.blocked.get(who.ip) ?? 0 : 0);
+  if (until > now) {
+    await securityLog("hd_blocked", { ip: who.ip, user: who.userId, media: who.mediaId }, `blk:${subject}`);
     throw new RateLimited(Math.ceil((until - now) / 1000), "blocked");
   }
 
   // 异常批量访问:窗口内访问的不同图片数过多
-  const seen = S.distinct.get(who.ip) ?? new Map<string, number>();
+  const seen = S.distinct.get(subject) ?? new Map<string, number>();
   for (const [id, t] of seen) if (now - t > r.scanWindowSec * 1000) seen.delete(id);
   seen.set(who.mediaId, now);
-  S.distinct.set(who.ip, seen);
+  S.distinct.set(subject, seen);
   if (seen.size > r.scanDistinct) {
-    S.blocked.set(who.ip, now + r.blockSec * 1000);
+    S.blocked.set(subject, now + r.blockSec * 1000);
     seen.clear();
     await securityLog("hd_scan_detected", { ip: who.ip, user: who.userId, media: who.mediaId, detail: `>${r.scanDistinct} distinct media in ${r.scanWindowSec}s; blocked ${r.blockSec}s` });
     throw new RateLimited(r.blockSec, "scan");
@@ -156,13 +160,14 @@ export async function guardHd(who: HdWho, kind: "token" | "serve"): Promise<void
 export async function hdStrike(ip: string, userId: string | null, mediaId: string, reason: string) {
   startGc();
   const now = Date.now();
-  const arr = (S.strikes.get(ip) ?? []).filter((t) => now - t < 60_000);
+  const subject = subjectOf(ip, userId);
+  const arr = (S.strikes.get(subject) ?? []).filter((t) => now - t < 60_000);
   arr.push(now);
-  S.strikes.set(ip, arr);
+  S.strikes.set(subject, arr);
   await securityLog("hd_denied", { ip, user: userId, media: mediaId, detail: reason }, `deny:${ip}:${reason}`);
   if (arr.length >= 20) {
-    S.blocked.set(ip, now + config.hd.rate.blockSec * 1000);
-    S.strikes.delete(ip);
+    S.blocked.set(subject, now + config.hd.rate.blockSec * 1000);
+    S.strikes.delete(subject);
     await securityLog("hd_abuse_blocked", { ip, user: userId, detail: `20 denied requests/min; blocked ${config.hd.rate.blockSec}s` });
   }
 }

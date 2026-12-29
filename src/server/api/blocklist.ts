@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { listBlocklist, pruneMissingBlocked, purgeBlocked, unblock } from "../blocklist";
+import { intParam } from "../http";
 import { route } from "../router";
 
 /**
@@ -10,7 +11,12 @@ import { route } from "../router";
  *   POST   /blocklist/prune        立即检测并清除「源文件已不存在」的记录(服务器每 10 分钟也会自动做一次)
  */
 
-route("GET", "/blocklist", "media.delete", async () => ({ items: await listBlocklist() }));
+/** 默认最多返回最近 5000 条;更多用 ?limit=(1~20000)&offset= 分页 */
+route("GET", "/blocklist", "media.delete", async (ctx) => {
+  const limit = intParam(ctx.q.get("limit"), 5000, 1, 20_000);
+  const offset = intParam(ctx.q.get("offset"), 0, 0, 10_000_000);
+  return { items: await listBlocklist(limit, offset), limit, offset };
+});
 
 route("POST", "/blocklist/:id/restore", "media.delete", async (ctx) => unblock(ctx.params.id));
 

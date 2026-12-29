@@ -22,3 +22,35 @@ export function asyncCache<T>(ttlMs: number, load: () => Promise<T>, now = Date.
     },
   };
 }
+
+/** 按 key 分桶的短 TTL 缓存(同 key 并发请求共用一次查询;最多保留 maxKeys 个 key,先进先出淘汰)。 */
+export function keyedAsyncCache<T>(ttlMs: number, maxKeys = 64, now = Date.now) {
+  const done = new Map<string, { data: T; until: number }>();
+  const pend = new Map<string, Promise<T>>();
+  return {
+    get(key: string, load: () => Promise<T>): Promise<T> {
+      const v = done.get(key);
+      if (v && now() < v.until) return Promise.resolve(v.data);
+      const running = pend.get(key);
+      if (running) return running;
+      const p: Promise<T> = Promise.resolve()
+        .then(load)
+        .then((data) => {
+          if (pend.get(key) === p) {
+            if (done.size >= maxKeys && !done.has(key)) done.delete(done.keys().next().value as string);
+            done.set(key, { data, until: now() + ttlMs });
+          }
+          return data;
+        })
+        .finally(() => {
+          if (pend.get(key) === p) pend.delete(key);
+        });
+      pend.set(key, p);
+      return p;
+    },
+    clear() {
+      done.clear();
+      pend.clear();
+    },
+  };
+}

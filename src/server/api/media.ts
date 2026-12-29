@@ -20,6 +20,8 @@ import { parseUpload, type UploadedTmp } from "../media/upload";
 import { deleteMediaByIds } from "../albums";
 import { enqueue, idleIds, limiter } from "../queue";
 import { hit } from "../rate";
+import { keyedAsyncCache } from "../async-cache";
+import { createHash } from "node:crypto";
 import { route, type Ctx } from "../router";
 
 /** 媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出 */
@@ -145,7 +147,7 @@ route("POST", "/system/regenerate-derived", "media.edit", async () => {
 async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string) => string | null): Promise<Response> {
   try {
     if (!files.length) throw E.badRequest("请求中没有文件");
-    const target = await resolveTarget({ album: param("album"), dir: param("dir"), storage: param("storage") });
+    const target = await resolveTarget({ album: param("album"), dir: param("dir"), storage: param("storage") }, ctx.user);
     const concurrency = intParam(param("concurrency"), 4, 1, config.thumbConcurrency);
     const duplicate = param("duplicate") === "keep" ? "keep" : "skip";
     const note = can(ctx.user, "media.edit") ? param("note") ?? "" : "";
@@ -222,16 +224,19 @@ route("DELETE", "/media/upload/:uploadId", "upload", async (ctx) => {
  * stream=true 时响应为 NDJSON 流(start / p 下载进度 / ingest / r 单条结果 / end 汇总),供网页显示实时进度。
  * 一行一个链接;支持裸域名(自动补 https://)与带空格的文件名。
  */
+/** 直链上传的全局并发闸(每请求新建 limiter 只能约束单个请求内部,外部可无限并发请求) */
+const urlFetchGate = limiter(Math.min(3, config.thumbConcurrency), "upload-url");
+
 route("POST", "/media/upload-url", "upload", async (ctx) => {
   const b = await readJson(ctx.req);
   const raw = Array.isArray(b.urls) ? b.urls.map(String) : typeof b.url === "string" ? [b.url] : [];
   const urls = raw.map((s) => s.trim()).filter(Boolean).slice(0, 50);
   if (!urls.length) throw E.badRequest("缺少 urls");
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const duplicate = b.duplicate === "keep" ? "keep" : "skip";
   const note = can(ctx.user, "media.edit") && typeof b.note === "string" ? b.note : "";
   const keepName = b.keepName === true || b.keepName === "1" || b.keepName === "true";
-  const run = limiter(Math.min(3, config.thumbConcurrency));
+  const run = urlFetchGate; // 进程级共享:多个并发请求合计也只有 N 路下载
   if (b.stream === true) {
     // 流式模式(网页前台直链上传):NDJSON 逐行推送「开始 / 单文件下载进度 / 入库中 / 单条结果 / 汇总」,
     // 让界面能像后台任务一样显示当前文件进度与总进度。客户端断开(req.signal)时中止尚未完成的下载。
@@ -332,7 +337,7 @@ route("POST", "/media/exists", "upload", async (ctx) => {
   const hasTarget = b.album !== undefined || b.dir !== undefined;
   let where = inArray(media.hash, hashes);
   if (hasTarget) {
-    const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null });
+    const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null }, ctx.user);
     where = and(where, nullSafeEq(media.albumId, target.album?.id ?? null)) ?? where;
   }
   const rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
@@ -344,7 +349,7 @@ route("POST", "/media/import", "album.mount", async (ctx) => {
   const b = await readJson(ctx.req);
   const paths = Array.isArray(b.paths) ? b.paths.map(String) : typeof b.path === "string" ? [b.path] : [];
   if (!paths.length) throw E.badRequest("缺少 paths");
-  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string });
+  const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const list = await collectFiles(paths, b.recursive !== false);
   if (list.length > 20000) throw E.badRequest("单次导入文件过多(上限 20000)");
   const concurrency = Math.min(config.thumbConcurrency, Math.max(1, Number(b.concurrency) || 4));
@@ -390,7 +395,10 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
   if (row.kind !== "video") throw E.badRequest("仅视频支持兼容播放");
   const info = await (await driverFor(row.storage)).stat(row.storageKey);
   if (!info) throw E.notFound("原文件不存在或已被移除");
-  const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false));
+  // 只在「真正启动一个转码任务」时限流(播放器轮询会反复带 prepare=1,不能按请求计数):
+  // 游客 4 次/分钟/IP、登录用户 20 次/分钟,防止匿名者逐个触发 libx264 全片转码占满转码通道
+  const onStart = () => hit(ctx.user ? `playprep:u:${ctx.user.id}` : `playprep:ip:${ctx.ip}`, ctx.user ? 20 : 4, "启动兼容转换过于频繁,请稍后再试");
+  const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false), onStart);
   return {
     ...st,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
@@ -423,11 +431,16 @@ route("POST", "/media/:id/compat/resume", "media.edit", async (ctx) => {
   return { paused: false };
 });
 
+/** 时间轴按月聚合是全库 GROUP BY:按「可见相册集合」分桶缓存 5s(同时合并并发请求),大库下避免每次请求都全表聚合 */
+const timelineCache = keyedAsyncCache<{ months: unknown[] }>(5000, 64);
+
 /** 按时间(月)聚合,供时间轴/日期跳转使用 */
 route("GET", "/media-timeline", "public", async (ctx) => {
   const { visibleIds } = await import("../albums");
   const { allowed } = await visibleIds(ctx.user);
   if (allowed && !allowed.size) return { months: [] };
+  const key = allowed ? `a:${createHash("sha1").update([...allowed].sort().join(",")).digest("hex")}` : "*";
+  return timelineCache.get(key, async () => {
   const cond = allowed ? sql`album_id IN (${sql.join([...allowed].map((i) => sql`${i}`), sql`, `)})` : sql`true`;
   // SQLite 没有 to_char,用 substr 截取 ISO 时间串的年月
   const month = dbKind === "sqlite" ? sql`substr(sort_at, 1, 7)` : sql`to_char(sort_at, 'YYYY-MM')`;
@@ -435,6 +448,7 @@ route("GET", "/media-timeline", "public", async (ctx) => {
     sql`SELECT ${month} AS m, CAST(count(*) AS INTEGER) AS n FROM pgs_media WHERE ${cond} AND missing_at IS NULL GROUP BY 1 ORDER BY 1 DESC`,
   );
   return { months: rows.rows };
+  });
 });
 
 /**

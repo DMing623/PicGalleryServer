@@ -36,6 +36,8 @@ interface State {
   loaded: Promise<void> | null;
   /** id → 失效代数。转换期间 id 被失效,则丢弃该次转换结果,避免写入过期缓存 */
   gen: Map<string, number>;
+  /** 代数表被整体清空的次数:参与 genOf,保证清表后在途转换(持旧代数)仍会被判定过期 */
+  epoch?: number;
   stats: { hits: number; misses: number; evicted: number; expired: number; invalidated: number; conversions: number; coalesced: number; wmHits: number; wmStores: number };
 }
 
@@ -97,7 +99,7 @@ function ensureIndex(): Promise<void> {
 }
 
 export function genOf(id: string): number {
-  return st.gen.get(id) ?? 0;
+  return (st.epoch ?? 0) * 2 ** 32 + (st.gen.get(id) ?? 0);
 }
 
 export async function getCached(id: string, ver: string, w: number, fp = ""): Promise<Buffer | null> {
@@ -192,10 +194,15 @@ async function evict() {
 }
 
 /** 原文件替换 / 修改 / 删除 / 重处理时调用:清除该图片所有高清缓存,并使在途转换结果作废 */
-export async function invalidateHd(id: string): Promise<void> {
-  if (!ID_RE.test(id)) return;
-  st.gen.set(id, genOf(id) + 1);
-  if (st.gen.size > 5000) st.gen.clear(); // 防止无限增长
+export async function invalidateHd(id: string): Promise<number> {
+  if (!ID_RE.test(id)) return genOf(id);
+  st.gen.set(id, (st.gen.get(id) ?? 0) + 1);
+  if (st.gen.size > 5000) {
+    // 防止无限增长;清表时递增 epoch,使所有在途转换持有的旧代数立即失配(而不是归零后与新代数相撞)
+    st.gen.clear();
+    st.epoch = (st.epoch ?? 0) + 1;
+  }
+  const next = genOf(id);
   void removeOrigFor(id).catch(() => undefined); // 原图原画切片缓存一并失效(admin 原图预览)
   try {
     await ensureIndex();
@@ -213,6 +220,7 @@ export async function invalidateHd(id: string): Promise<void> {
   } catch {
     /* 缓存清理失败不应影响主流程 */
   }
+  return next;
 }
 
 /** 定时清理:过期、超量、遗留临时文件。不触碰原图/缩略图/普通预览图 */

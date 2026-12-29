@@ -42,13 +42,15 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
     const files: UploadedTmp[] = [];
     const fields: Record<string, string> = {};
     const pending: Promise<void>[] = [];
+    /** 所有已创建的临时文件路径(含写流出错、尚未进入 files 的半截文件),失败时统一清理 */
+    const allTmp: string[] = [];
     /** 文件在请求中的先后:临时文件写完的顺序不固定(小文件常先完成),返回前按此还原,保证结果与上传顺序一一对应 */
     const order = new Map<UploadedTmp, number>();
     let seq = 0;
     let failed = false;
     const bb = Busboy({ headers: { "content-type": ct }, defParamCharset: "utf8", limits: { fileSize: maxBytes, files: 5000, fields: 50 } });
 
-    const cleanupAll = () => files.forEach((f) => void fs.unlink(f.tmp).catch(() => undefined));
+    const cleanupAll = () => allTmp.forEach((t) => void fs.unlink(t).catch(() => undefined));
     const abort = (err: unknown) => {
       if (failed) return;
       failed = true;
@@ -67,6 +69,7 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
       const filename = info.filename;
       const at = seq++;
       const tmp = path.join(dirs.tmp, `up-${randomBytes(8).toString("hex")}`);
+      allTmp.push(tmp);
       const ws = createWriteStream(tmp);
       const hash = createHash("sha256");
       let size = 0;
