@@ -115,6 +115,7 @@ services:
       # HTTPS 反代后设为 true,Cookie 加 Secure
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       SESSION_DAYS: ${SESSION_DAYS:-}
+      GATE_BIND: ${GATE_BIND:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
       GUEST_META: ${GUEST_META:-}

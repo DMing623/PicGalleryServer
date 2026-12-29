@@ -32,7 +32,7 @@ route("POST", "/gate/solve", "public", async (ctx) => {
   const body = await readJson(ctx.req);
   const r = solveChallenge(body.challenge, body.log);
   if (!r.ok) throw new ApiError(400, "gate_failed", r.reason ?? "未通过");
-  const pass = await issuePass("game");
+  const pass = await issuePass("game", ctx.req);
   return ok({ passed: true, hours: pass.hours }, { headers: { "set-cookie": pass.cookie } });
 });
 
@@ -46,7 +46,7 @@ route("POST", "/gate/sigil", "public", async (ctx) => {
     good = false; // 限流 / 格式错误也一律静默为 false,不给任何提示
   }
   if (!good) return ok({ ok: false });
-  const pass = await issuePass("sigil");
+  const pass = await issuePass("sigil", ctx.req);
   return ok({ ok: true }, { headers: { "set-cookie": pass.cookie } });
 });
 

@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { AUDITED, audit, type AuditSpec } from "./audit";
-import { authenticate, can, type AuthUser, type Perm } from "./auth";
+import { authenticate, can, renewCookie, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
 import { gateBlocks, gateDenied, isGateExempt } from "./gate";
 import { ApiError, E, fail, hasNul, ok } from "./http";
@@ -150,12 +150,13 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       } else {
         out = await r.handler(hctx);
       }
-      if (out instanceof Response) {
-        if (!out.headers.has("x-request-id")) out.headers.set("x-request-id", requestId);
-        return out;
+      const res = out instanceof Response ? out : ok(out);
+      if (!res.headers.has("x-request-id")) res.headers.set("x-request-id", requestId);
+      // 会话滑动续期(S6):只对常规接口,登录/登出自己管理 Cookie
+      if (user?.sid && parts[0] !== "auth" && !res.headers.has("set-cookie")) {
+        const renewed = await renewCookie(req);
+        if (renewed) res.headers.append("set-cookie", renewed);
       }
-      const res = ok(out);
-      res.headers.set("x-request-id", requestId);
       return res;
     }
     if (pathMatched) return fail(new ApiError(405, "method_not_allowed", "不支持的请求方法"), requestId);

@@ -991,7 +991,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `PORT` | 3000 | 服务端口(`next start` 直接读取) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin123456` | 超级管理员;每次启动同步到数据库。**生产环境若仍是占位/弱口令会拒绝启动**(`secret.ts#isWeakAdminPassword`:去掉末尾数字符号后命中 admin/password/changeme/change-me 等黑名单,或 <8 位);拒绝时 `/api/health` 与 `/api/v1/health/ready` 返回 503,容器会显示 unhealthy |
 | `SESSION_SECRET` | 自动生成 | 令牌签名密钥;留空时生产环境自动生成并持久化到 `DATA_DIR/secret.key`(0600) |
-| `SESSION_DAYS` | 30 | 登录令牌有效天数 |
+| `SESSION_DAYS` | 30 | 登录令牌有效天数(剩余不足一半时滑动续期) |
+| `GATE_BIND` | ua | 门禁通行证绑定来源:`ua` / `ip` / `off` |
 | `COOKIE_SECURE` | 未设置时:`PUBLIC_BASE_URL` 为 https 则 true,否则 false | HTTPS 反代后建议显式设为 true |
 | `PUBLIC_BASE_URL` | 空 | 生成文件链接用的对外地址(空则取请求头,并受 `ALLOWED_HOSTS` 约束) |
 | `ALLOWED_HOSTS` | 空 | 可用于生成链接/水印的 Host 白名单,逗号分隔 |

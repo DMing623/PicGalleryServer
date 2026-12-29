@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqua
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
+import { extendSession, revokeAllSessions, sessionAlive } from "./sessions";
 import { config } from "./config";
 import { isRole, ROLES, type Perm, type Role } from "@/lib/perms";
 import { E } from "./http";
@@ -19,6 +20,8 @@ export interface AuthUser {
   role: Role;
   /** 令牌版本:改密码/重置/强制下线时自增,使旧令牌立即失效(issue §1.4) */
   tokenVersion: number;
+  /** 当前请求所用会话 id(S6);Basic / 旧令牌没有 */
+  sid?: string;
 }
 
 /**
@@ -103,9 +106,35 @@ export function verifyToken<T = Record<string, unknown>>(token: string): T | nul
 
 export const SESSION_COOKIE = "pgs_session";
 
-export function issueSession(userId: string, tokenVersion = 0): { token: string; maxAge: number } {
+export function issueSession(userId: string, tokenVersion = 0, sid?: string): { token: string; maxAge: number } {
   const maxAge = config.sessionDays * 86400;
-  return { token: signToken({ uid: userId, v: tokenVersion, exp: Math.floor(Date.now() / 1000) + maxAge }), maxAge };
+  return { token: signToken({ uid: userId, v: tokenVersion, ...(sid ? { sid } : {}), exp: Math.floor(Date.now() / 1000) + maxAge }), maxAge };
+}
+
+/** 从会话令牌还原用户:校验令牌版本与会话是否被踢下线 */
+async function userFromToken(token: string): Promise<AuthUser | null> {
+  const p = verifyToken<{ uid?: string; v?: number; sid?: string }>(token);
+  if (!p?.uid) return null;
+  const user = await loadUser(p.uid);
+  // 令牌版本不匹配 = 密码已改/已被强制下线
+  if (!user || (typeof p.v === "number" && p.v !== user.tokenVersion)) return null;
+  if (!p.sid) return user;
+  return (await sessionAlive(p.sid, user.id)) ? { ...user, sid: p.sid } : null;
+}
+
+/** 滑动续期(S6):会话 Cookie 剩余寿命不足一半时重签,返回新的 Set-Cookie 值 */
+export async function renewCookie(req: Request): Promise<string | null> {
+  if (req.headers.get("authorization")) return null;
+  const cookie = cookieValue(req.headers.get("cookie"), SESSION_COOKIE);
+  if (!cookie) return null;
+  const p = verifyToken<{ uid?: string; v?: number; sid?: string; exp?: number }>(cookie);
+  if (!p?.uid || !p.exp) return null;
+  if (p.exp - Date.now() / 1000 > (config.sessionDays * 86400) / 2) return null;
+  const user = await userFromToken(cookie);
+  if (!user) return null;
+  if (p.sid) await extendSession(p.sid);
+  const next = issueSession(user.id, user.tokenVersion, p.sid);
+  return sessionCookie(next.token, next.maxAge);
 }
 
 export function sessionCookie(token: string, maxAge: number): string {
@@ -200,14 +229,7 @@ export async function authenticate(req: Request, ip = "local"): Promise<AuthUser
     const sp = header.indexOf(" ");
     const scheme = sp < 0 ? header : header.slice(0, sp);
     const value = sp < 0 ? "" : header.slice(sp + 1);
-    if (/^bearer$/i.test(scheme)) {
-      const p = verifyToken<{ uid?: string; v?: number }>(value.trim());
-      if (!p?.uid) return null;
-      const user = await loadUser(p.uid);
-      // 令牌版本不匹配 = 密码已改/已被强制下线
-      if (user && typeof p.v === "number" && p.v !== user.tokenVersion) return null;
-      return user;
-    }
+    if (/^bearer$/i.test(scheme)) return userFromToken(value.trim());
     if (/^basic$/i.test(scheme)) {
       const decoded = Buffer.from(value.trim(), "base64").toString("utf8");
       const i = decoded.indexOf(":");
@@ -216,14 +238,7 @@ export async function authenticate(req: Request, ip = "local"): Promise<AuthUser
     }
   }
   const cookie = cookieValue(req.headers.get("cookie"), SESSION_COOKIE);
-  if (cookie) {
-    const p = verifyToken<{ uid?: string; v?: number }>(cookie);
-    if (p?.uid) {
-      const user = await loadUser(p.uid);
-      if (user && typeof p.v === "number" && p.v !== user.tokenVersion) return null;
-      return user;
-    }
-  }
+  if (cookie) return userFromToken(cookie);
   return null;
 }
 
@@ -271,6 +286,7 @@ export async function bumpTokenVersion(userId: string): Promise<void> {
     .update(users)
     .set({ tokenVersion: (row?.v ?? 0) + 1 })
     .where(eq(users.id, userId));
+  await revokeAllSessions(userId);
   invalidateUserCache();
 }
 

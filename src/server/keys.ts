@@ -68,6 +68,26 @@ export async function createKey(input: {
   return { id: row.id, key, hint: row.hint, label, expiresAt: row.expiresAt };
 }
 
+/**
+ * 全局密钥轮换(S4):生成新值,旧值在 keepHours 窗口内继续有效。
+ * id 省略时要求当前只有一把未轮换的全局密钥。
+ */
+export async function rotateKey(input: { id?: unknown; keepHours?: unknown; key?: unknown; expires?: unknown; ttlHours?: unknown; createdBy: string }) {
+  const keep = input.keepHours === undefined ? 24 : Number(input.keepHours);
+  if (!Number.isFinite(keep) || keep < 0 || keep > 720) throw E.badRequest("keepHours 应在 [0, 720]");
+  const rows = (await db.select().from(downloadKeys)).filter((r) => !r.mediaId && !r.rotatedAt && !isExpired(r.expiresAt));
+  const targets = typeof input.id === "string" && input.id ? rows.filter((r) => r.id === input.id) : rows;
+  if (!targets.length) throw E.notFound("没有可轮换的全局密钥");
+  if (targets.length > 1) throw E.badRequest("存在多把全局密钥,请用 id 指定要轮换的那一把");
+  const old = targets[0];
+  if (typeof input.key === "string" && hashKey(input.key) === old.keyHash) throw E.badRequest("新密钥不能与旧密钥相同");
+  const created = await createKey({ key: input.key, label: old.label, expires: input.expires, ttlHours: input.ttlHours, createdBy: input.createdBy });
+  const until = new Date(Date.now() + keep * 3600_000);
+  const oldUntil = old.expiresAt && old.expiresAt < until ? old.expiresAt : until;
+  await db.update(downloadKeys).set({ rotatedAt: new Date(), expiresAt: oldUntil }).where(eq(downloadKeys.id, old.id));
+  return { ...created, rotated: { id: old.id, hint: old.hint, expiresAt: oldUntil } };
+}
+
 /** 每个文件最多同时存在的单文件密钥数(防滥用) */
 const MAX_FILE_KEYS = 50;
 
@@ -131,6 +151,7 @@ export async function listKeys() {
   return rows.map(({ k: r, filename }) => ({
     id: r.id, hint: r.hint, label: r.label, expiresAt: r.expiresAt, createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt, useCount: r.useCount, expired: !!r.expiresAt && r.expiresAt.getTime() < now,
+    rotating: !!r.rotatedAt && !!r.expiresAt && r.expiresAt.getTime() >= now,
     scope: r.mediaId ? ("file" as const) : ("global" as const), mediaId: r.mediaId, filename: filename ?? null,
   }));
 }

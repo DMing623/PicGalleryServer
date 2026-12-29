@@ -204,7 +204,18 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "acked_at" timestamp with time zone
 );
+CREATE TABLE IF NOT EXISTS "pgs_sessions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "ip" text DEFAULT '' NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "expires_at" timestamp with time zone NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" USING btree ("user_id");
 -- 老库升级:补齐新增字段(幂等)
+ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "rotated_at" timestamp with time zone;
 ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "dedupe_key" text;
 ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "meta" jsonb;
 ALTER TABLE "pgs_users" ADD COLUMN IF NOT EXISTS "token_version" integer DEFAULT 0 NOT NULL;
@@ -313,6 +324,16 @@ CREATE TABLE IF NOT EXISTS "pgs_media" (
   "uploaded_by" text,
   "created_at" text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS "pgs_sessions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "ip" text DEFAULT '' NOT NULL,
+  "created_at" text NOT NULL,
+  "last_seen_at" text NOT NULL,
+  "expires_at" text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" ("user_id");
 CREATE TABLE IF NOT EXISTS "pgs_blocklist" (
   "id" text PRIMARY KEY NOT NULL,
   "media_id" text,
@@ -467,6 +488,7 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" ("expires_at
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */
 const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
+  { table: "pgs_download_keys", column: "rotated_at", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "rotated_at" text' },
   { table: "pgs_users", column: "token_version", ddl: 'ALTER TABLE "pgs_users" ADD COLUMN "token_version" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "readonly", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "readonly" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "pinned", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "pinned" integer DEFAULT 0 NOT NULL' },

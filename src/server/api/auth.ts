@@ -14,6 +14,7 @@ import { E, ok, readJson, str } from "../http";
 import { parseUpload } from "../media/upload";
 import { unreadCount } from "../notices";
 import { route } from "../router";
+import { createSession, listSessions, revokeSession } from "../sessions";
 import { getSite, patchSite, publicSite, setIcon } from "../settings";
 
 /** 认证、站点公开配置、品牌图标、站点设置 */
@@ -29,11 +30,23 @@ route("POST", "/auth/login", "public", async (ctx) => {
   const user = await verifyCredentials(str(body.username, "username", { max: 64 }), str(body.password, "password", { max: 200 }), ctx.ip);
   if (!user) throw E.unauthorized("用户名或密码错误");
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
-  const { token, maxAge } = issueSession(user.id, user.tokenVersion);
+  const sid = await createSession(user.id, ctx.req.headers.get("user-agent") ?? "", ctx.ip);
+  const { token, maxAge } = issueSession(user.id, user.tokenVersion, sid);
   return ok({ user: userView(user), perms: permsOf(user), token, expiresInSec: maxAge }, { headers: { "set-cookie": sessionCookie(token, maxAge) } });
 });
 
-route("POST", "/auth/logout", "public", () => ok(null, { headers: { "set-cookie": clearCookie() } }));
+route("POST", "/auth/logout", "public", async (ctx) => {
+  if (ctx.user?.sid) await revokeSession(ctx.user.id, ctx.user.sid);
+  return ok(null, { headers: { "set-cookie": clearCookie() } });
+});
+
+/** 我的登录设备(S6) */
+route("GET", "/auth/sessions", "user", async (ctx) => ({ sessions: await listSessions(ctx.user!.id, ctx.user!.sid) }));
+
+route("DELETE", "/auth/sessions/:id", "user", async (ctx) => {
+  if (!(await revokeSession(ctx.user!.id, ctx.params.id))) throw E.notFound("会话不存在");
+  return { revoked: true };
+});
 
 /** 退出所有设备:使该账户已签发的全部令牌(Cookie / Bearer / CLI)立即失效 */
 route("POST", "/auth/logout-all", "user", async (ctx) => {

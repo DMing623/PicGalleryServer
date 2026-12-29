@@ -14,7 +14,7 @@ import { can, hashPassword, invalidateUserCache, isRole, ROLES, validatePassword
 import { config, dirs } from "../config";
 import { getMount, listMounts, quotaOf } from "../storage/webdav";
 import { E, json, ok, readJson, str, intParam } from "../http";
-import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
+import { createFileKey, createKey, rotateKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
 import { corruptSummary, purgeCorrupt } from "../media/corrupt";
 import { invalidateAlbums, invalidateMediaCaches } from "../albums";
@@ -33,6 +33,7 @@ route("GET", "/keys", "keys", async () => ({ keys: await listKeys() }));
 /** 创建或更新全局密钥(相同密钥重复提交 = 更新有效期;不能与有效期内的单文件密钥相同,409)。 body: {key?, label?, expires: never|24h|custom, ttlHours?} */
 route("POST", "/keys", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
+  if (b.rotate === true) return json({ ok: true, data: await rotateKey({ ...b, createdBy: ctx.user!.id }) }, { status: 201 });
   return json({ ok: true, data: await createKey({ ...b, createdBy: ctx.user!.id }) }, { status: 201 });
 });
 

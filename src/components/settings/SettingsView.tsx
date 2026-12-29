@@ -78,7 +78,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     {
       id: "other", label: "其他", icon: "other", nav: "更多", title: "其他",
       desc: "附加工具:AI 生图、Prompt 记录。",
-      secs: [{ id: "other", label: "其他", desc: "", ok: can("settings") || can("imagegen"), node: () => <OtherTab /> }],
+      secs: [{ id: "other", label: "其他", desc: "", ok: !!me?.user || can("settings") || can("imagegen"), node: () => <OtherTab /> }],
     },
     {
       id: "about", label: "关于", icon: "about", nav: "更多", title: "关于",

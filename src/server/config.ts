@@ -161,6 +161,8 @@ export const config = {
   sessionSecret: secret.secret,
   sessionSecretSource: secret.source,
   sessionDays: int("SESSION_DAYS", 30, 1, 365),
+  /** 门禁通行证绑定来源(S5):ua(默认) | ip | off */
+  gateBind: (["ip", "off"].includes(process.env.GATE_BIND?.trim().toLowerCase() ?? "") ? process.env.GATE_BIND!.trim().toLowerCase() : "ua") as "ua" | "ip" | "off",
   // 未显式设置时:PUBLIC_BASE_URL 是 https 就默认给会话 Cookie 加 Secure
   cookieSecure: flag("COOKIE_SECURE", /^https:\/\//i.test(process.env.PUBLIC_BASE_URL?.trim() ?? "")),
   dataDir,

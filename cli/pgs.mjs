@@ -70,6 +70,7 @@ const OPTIONS = {
   "chunk-mb": { type: "string" },
   yes: { type: "boolean", short: "y" },
   hours: { type: "string" },
+  "keep-hours": { type: "string" },
   target: { type: "string" },
   expire: { type: "string" },
   "pack-password": { type: "string" },
@@ -397,6 +398,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   media move <id,id,..> --album 代码|none | media reprocess <id,id,..>
   blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
   key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥 | key verify <密钥> [--media id]
+  key rotate [id] [--keep-hours 24] [--key 新密钥]   轮换全局密钥,旧值在窗口内继续有效
   key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]   为单个文件生成临时密钥(只对该文件有效) | key files <媒体id>   查看该文件的单文件密钥(含明文)
   share create --album <code> [--hours 24] | share create --kind media --target <id> | share list | share rm <id>   在线分享(输出链接)
   pack --album <code> [--pack-password P] [--expire 48h|never] [--wait] | pack <id,id..> | pack ls | pack rm <id>   打包分享(ZIP 直链)
@@ -621,6 +623,8 @@ async function main() {
             }),
           );
         }
+        case "rotate":
+          return out(await call("POST", "/keys", { rotate: true, id: a1, keepHours: flags["keep-hours"] === undefined ? undefined : Number(flags["keep-hours"]), key: flags.key }));
         case "verify": {
           // 走 POST:明文密钥不进访问日志(B6)
           const k = flags.key ?? a1;

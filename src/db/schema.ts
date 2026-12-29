@@ -154,6 +154,8 @@ export const downloadKeys = pgTable("pgs_download_keys", {
   mediaId: text("media_id"),
   /** 单文件密钥的明文(管理员可在详情页随时查看链接);全局密钥永远为空,只存哈希 */
   plainKey: text("plain_key"),
+  /** 非空 = 已被轮换的旧全局密钥,窗口期(expiresAt)内仍有效(S4) */
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
 });
 
 /** 键值设置 */
@@ -335,4 +337,15 @@ export const mediaPhash = pgTable("pgs_media_phash", {
   bits: integer("bits").notNull().default(0),
   hash: text("hash").notNull().default(""),
   computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 登录会话(S6):会话令牌带 sid,删掉对应行即单独踢掉该设备 */
+export const sessions = pgTable("pgs_sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  ua: text("ua").notNull().default(""),
+  ip: text("ip").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
