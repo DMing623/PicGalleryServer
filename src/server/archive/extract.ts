@@ -264,6 +264,7 @@ async function runExtract(id: string): Promise<void> {
   } catch (e) {
     const cur = await getJob(id);
     if (cur && cur.status !== "canceled") await fail(cur, `解压中断:${(e as Error).message}`);
+    else await fs.rm(sessionDir(id), { recursive: true, force: true }).catch(() => undefined); // 取消后的异常路径也要清掉 archive.zip,否则永久占盘
   } finally {
     await reader.close().catch(() => undefined);
     dropLive(id);

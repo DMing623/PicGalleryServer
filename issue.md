@@ -168,7 +168,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 5. **[读码确认]** 全局密钥在 `/api/v1/media/:id/file?key=` 上被门禁拦住（403 gate_required），而 `/f/:id?key=` 放行 → 两个入口不一致（已复现）。
 6. ✅ **[读码确认]** `/jobs/archive/:id/complete` 传非字符串 `album`（如 `123`）会跳过 `checkArchiveTarget` 的可见性复查，最终仍用 init 时的 `p.album`。
 7. **[读码确认]** `GET /jobs` 不含 `uploading` 状态 → 正在分片上传的压缩包不出现在「我的进行中任务」，也没有入口取消。
-8. **[读码确认]** 取消「运行中的解压」后异常路径（`extract.ts:264` 见 `canceled` 直接 return）不清理 `jobs/<id>/archive.zip`，`maintenance` 各分支都跳过它 → 永久占盘。
+8. ✅ **[已修复]** 取消「运行中的解压」后异常路径（`extract.ts:264` 见 `canceled` 直接 return）不清理 `jobs/<id>/archive.zip`，`maintenance` 各分支都跳过它 → 永久占盘。
 9. **[读码确认]** 解压 `autoSub` 每个唯一目录都 `createManaged` + `loadTree()`（全表 SELECT），5 万空目录的 ZIP 会造成 O(n²) 与 5 万相册行（`MAX_ENTRIES=100_000` 只限条目数）。
 10. **[读码确认]** `runPack` 重算计划后不复查 `MAX_FILES`/磁盘；`doneFiles` 与实际写入数不同源，百分比会失真。
 11. ✅ **[已修复]** `hd/cache.ts` 代数表超过 5000 条时 `gen.clear()` 会把**所有**代数归零，在途转换会把旧图写回缓存（重处理后仍可能命中旧图）。
