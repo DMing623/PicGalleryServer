@@ -139,7 +139,9 @@
 
 ---
 
-## 3. CLI 补齐(`cli/pgs.mjs`)
+## 3. CLI 补齐(`cli/pgs.mjs`) ✅ 已完成
+
+> 完成说明:下表 P0~P3 命令全部已实现(share/pack/jobs/archive/batch/media wait/upload --wait/key verify/profile)。
 
 CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量操作、收藏**都没有命令,agent 只能手写 `curl`。建议按优先级补:
 
@@ -157,7 +159,7 @@ CLI 现在是"薄封装 REST",但**在线分享、打包、后台任务、批量
 另外:
 
 - ✅ **C1** `upload` 目前先算 SHA-256 再 `/media/exists`,但只在 `--album` 同时给出时才是"目标相册去重";建议帮助文本里明确"不带 `--album` 时是全库比对,可能跳过本相册其实没有的文件"。
-- **C2** `--json` 目前只影响列表命令;建议 `album create --json` 也只输出 `{code,name}`(现在是整个详情),方便 `jq -r .code`。
+- ✅ **C2** `--json` 目前只影响列表命令;建议 `album create --json` 也只输出 `{code,name}`(现在是整个详情),方便 `jq -r .code`。
 - ✅ **C3** 退出码目前 `0/1/2`;建议加 `3` = 部分失败(批量操作有 `failed[]` 时),便于 CI 判断。
 - ✅ **C4** `album rm` 的危险参数需要显式化(对应 B9 的 CLI 侧):帮助里写清 `--delete-media` / `--purge` 对**受管 / 挂载 / WebDAV** 三种相册分别意味着什么;`--purge` 在可写挂载上要二次确认(或要求 `--yes`);只读挂载删除时提示"去掉 `--purge` 或先关只读",而不是抛一句"不能物理删除"就让命令失败。**体量**:S。
 - ✅ **C5** 建议加 `pgs mount ls`(当前 `GET /webdav/mounts` + 挂载相册列表只能手写 curl)与 `pgs dav-check <url>`(复用 `POST /webdav/browse` 做连通性与权限自检),挂载排查时很省事。**体量**:S。

@@ -69,6 +69,10 @@ const OPTIONS = {
   note: { type: "string" },
   "chunk-mb": { type: "string" },
   yes: { type: "boolean", short: "y" },
+  "auto-sub": { type: "boolean" },
+  "zip-password": { type: "string" },
+  out: { type: "string" },
+  "no-failed": { type: "boolean" },
   background: { type: "boolean" },
   "share-password": { type: "string" },
   only: { type: "string" },
@@ -290,6 +294,7 @@ async function uploadChunked(file, query, chunkMb) {
 }
 
 async function upload(inputs) {
+  const createdIds = [];
   if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
   const { files, skipped } = collect(inputs, !!flags.recursive);
   if (!files.length) throw new Error("没有找到可上传的图片/视频");
@@ -350,6 +355,7 @@ async function upload(inputs) {
         const x = r.results[0];
         if (x.status === "created") {
           ok++;
+          createdIds.push(x.id);
           console.log(`✓ ${f} -> ${x.link}`);
         } else if (x.status === "duplicate") {
           dup++;
@@ -366,6 +372,7 @@ async function upload(inputs) {
   };
   await Promise.all(Array.from({ length: conc }, worker));
   console.log(`完成: 成功 ${ok}, 重复 ${dup}, 失败 ${failed.length}, 共 ${pending.length}`);
+  if (flags.wait && createdIds.length) out(await waitMedia(createdIds));
   if (failed.length) {
     console.log("失败清单:");
     for (const x of failed.slice(0, 50)) console.log(`  ${x.file}: ${x.error}`);
@@ -418,7 +425,100 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   reprocess                                    重新处理失败/待处理文件
   regenerate-derived                           重新生成全部缩略图/预览图
   version                                      显示版本
+  archive upload <file.zip> | archive url <链接> [--album 代码] [--auto-sub] [--zip-password P] [--wait]   压缩包解压入库
+  media wait <id...>                           等待处理完成(upload --wait 同样生效)
+  profile add|use|rm <名> | profile list        多实例凭据
+  backup [--out 清单.json]                      备份清单与一致性检查(不打包数据)
+
+常用但容易忽略:duplicate=skip|keep 与 keepName;上传 ?wait=1;includeFailed=1 排查「传了看不到」;album=_unsorted 收件箱;
+  GET /auth/me 的 features.uploadChunkMb;POST /auth/logout-all 全设备下线;x-request-id 报障定位。
 `;
+
+/** 轮询 GET /media?ids= 直到这些文件处理完(ready / failed) */
+async function waitMedia(ids, timeoutMs = 30 * 60_000) {
+  const end = Date.now() + timeoutMs;
+  const done = new Map();
+  const all = [...new Set(ids)];
+  while (done.size < all.length) {
+    const rest = all.filter((x) => !done.has(x)).slice(0, 200);
+    const r = await call("GET", `/media${qs({ ids: rest.join(","), limit: 200, includeFailed: flags["no-failed"] ? undefined : 1 })}`);
+    for (const m of r.items) if (m.status !== "pending") done.set(m.id, m.status);
+    if (done.size >= all.length) break;
+    if (Date.now() > end) throw new Error(`等待超时,仍有 ${all.length - done.size} 个文件未处理完`);
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  const failed = [...done].filter(([, s]) => s === "failed").map(([id]) => id);
+  if (failed.length) process.exitCode = failed.length < all.length ? 3 : 1;
+  return { ready: done.size - failed.length, failed };
+}
+
+/** 压缩包:url 直链或本地 zip(自动分片、断点续传) */
+async function archive(action, src) {
+  const target = { album: flags.album, storage: flags.album ? undefined : flags.storage, autoSub: !!flags["auto-sub"] };
+  if (!src || (action !== "upload" && action !== "url")) throw new Error("用法: archive upload <file.zip> | archive url <链接> [--album 代码] [--auto-sub] [--zip-password P] [--wait]");
+  let job;
+  if (action === "url") job = await call("POST", "/jobs/archive/fetch", { url: src, password: flags["zip-password"], ...target });
+  else {
+    const st = fs.statSync(src);
+    const s = await call("POST", "/jobs/archive/init", { filename: path.basename(src), size: st.size, lastModified: st.mtimeMs, ...target });
+    const have = new Set(s.received);
+    const fd = fs.openSync(src, "r");
+    try {
+      for (let i = 0; i < s.total; i++) {
+        if (have.has(i)) continue;
+        const buf = Buffer.alloc(Math.min(s.chunkSize, st.size - i * s.chunkSize));
+        fs.readSync(fd, buf, 0, buf.length, i * s.chunkSize);
+        await call("PUT", `/jobs/archive/${s.jobId}/chunk?index=${i}`, buf, { timeoutMs: 600_000 });
+        process.stderr.write(`\r分片 ${i + 1}/${s.total} `);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    job = await call("POST", `/jobs/archive/${s.jobId}/complete`, { password: flags["zip-password"], album: flags.album, autoSub: !!flags["auto-sub"] });
+  }
+  out(flags.wait ? await waitJob(job.id) : job);
+}
+
+/** 多实例管理:把当前登录凭据按名字保存 / 切换 */
+function profile(action, name) {
+  const file = path.join(path.dirname(CRED_FILE), "profiles.json");
+  let all = {};
+  try {
+    all = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    /* 尚无配置 */
+  }
+  const save = (p, v) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(p, JSON.stringify(v, null, 2), { mode: 0o600 });
+    fs.chmodSync(p, 0o600);
+  };
+  if (action === "list" || !action) return out(Object.entries(all).map(([n, v]) => ({ name: n, url: v.url, current: SAVED?.token === v.token })));
+  if (!name) throw new Error("用法: profile add <名> | profile use <名> | profile rm <名> | profile list");
+  if (action === "add") {
+    if (!SAVED) throw new Error("请先 pgs login,再 profile add");
+    all[name] = SAVED;
+  } else if (action === "use") {
+    if (!all[name]) throw new Error(`没有这个 profile: ${name}`);
+    save(CRED_FILE, all[name]);
+    return out(`已切换到 ${name}(${all[name].url})`);
+  } else if (action === "rm") delete all[name];
+  else throw new Error("未知 profile 子命令");
+  save(file, all);
+  out("已保存");
+}
+
+/** 备份清单与一致性检查(不打包用户数据,见 README「备份与恢复」) */
+async function backup() {
+  const s = await call("GET", "/status");
+  const list = {
+    at: new Date().toISOString(), server: BASE, version: s.version, counts: s.counts, dataDir: s.config?.dataDir,
+    include: ["数据库:PostgreSQL 用 pg_dump;SQLite 停服后拷贝 pgs.sqlite", "DATA_DIR/albums", "DATA_DIR/derived", "DATA_DIR/orig(如有)", "DATA_DIR/prompts", "DATA_DIR/branding", "DATA_DIR/secret.key", "挂载相册的源目录(在 DATA_DIR 之外,需单独备份)"],
+    warnings: [...(s.counts?.pending ? [`仍有 ${s.counts.pending} 个文件处理中`] : []), ...(s.counts?.failed ? [`${s.counts.failed} 个文件处理失败`] : [])],
+  };
+  if (flags.out) fs.writeFileSync(flags.out, JSON.stringify(list, null, 2));
+  out(flags.out ? `清单已写入 ${flags.out}` : list);
+}
 
 /** 轮询任务直到结束(done/failed/canceled/expired);完成后返回 jobDto */
 async function waitJob(id) {
@@ -577,6 +677,8 @@ async function main() {
           if (flags.links) return out(d.links);
           return out(d);
         }
+        case "wait":
+          return out(await waitMedia([a1, ...more].filter(Boolean).flatMap((x) => x.split(","))));
         case "note":
           return out(await call("PATCH", `/media/${encodeURIComponent(a1)}`, { note: more.join(" ") }));
         case "rename":
@@ -776,6 +878,12 @@ async function main() {
     }
     case "dupes":
       return out(await call("GET", `/similar/duplicates${qs({ album: flags.album })}`));
+    case "archive":
+      return archive(sub, a1);
+    case "profile":
+      return profile(sub, a1);
+    case "backup":
+      return backup();
     case "dav-check": {
       // 复用 POST /webdav/browse 做连通性与权限自检;密码走 --pw 或环境变量 PGS_DAV_PASSWORD
       if (!sub) throw new Error("用法: dav-check <url> [--user 用户名] [--pw 密码] [--name 子路径]");
