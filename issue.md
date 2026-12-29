@@ -175,7 +175,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 12. ✅ **[已修复]** `hd/service.ts`：`validateCachedWebp` 失败后 `invalidateHd(id)`，之后 `putCached(..., gen0)` 永远被拒 → 该图从此每次访问都重转不缓存（持续 `x-pgs-cache: miss`）。
 13. ✅ **[已修复]** `upload.ts` 写流出错时该文件从未 push 进 `files`，`cleanupAll` 清不到 → 半截 `tmp/up-*` 残留到 6h 清扫。
 14. ✅ **[读码确认]** `fetch-url` 的 120s 总超时只包住「连接 + 响应头」，正文下载只有 30s 空闲超时、**没有总时长上限**（注释/文档说 120s 总时长）。
-15. **[读码确认]** `blocklist.ts` 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
+15. ✅ **[已修复]** `blocklist.ts`(恢复文件已补 mtimeMs;同名挂载相册已存在时保留现有相册属有意) 恢复文件夹时若同名 rootPath 已存在挂载相册，只删黑名单行、不还原名称/可见性/父级；恢复出的 media 行缺 `mtimeMs`，之后「同尺寸覆盖」检测失效。
 16. ✅ **[已修复]** `webdav` 文件被「移出」(A6 已改为明确拒绝)到本地相册后，`deleteMediaByIds(purge)` 会去删远端（因为 storage 仍是 webdav）——与用户「已移走」的认知相反。
 17. ✅ **[已修复]** 分片会话每用户 8 个的检查是「先读目录再判断」（read-then-check），并发 init 可突破；会话只按目录 mtime 6h 清扫，每 6h 传一片即可永久保活。
 
@@ -188,7 +188,7 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 - ✅ `/s/<token>` 对**有效**令牌零限流（仅无效令牌按 IP 计数），单链接可被无限整包下载。(已加单链接并发流上限 6)
 - `statusCache` 为模块级 5s 缓存，多实例不一致（文档已声明单实例部署）。
 - ✅ `GET /security/watermark?code=` 每次全表载入 users 再逐个比较短码（admin 可用，用户量大时 CPU 放大）。
-- `listBlocklist()` 无分页，黑名单大时一次返回全部行。
+- ✅ `listBlocklist()` 无分页，黑名单大时一次返回全部行。
 - ✅ `config.int()/num()` 是「部分解析 + 区间钳制」：`MAX_UPLOAD_MB=0abc`/`-1` → `0` = **不限**；`MIN_FREE_DISK_MB=-1` → 关闭磁盘检查；`MEDIA_BUDGET_MB=0abc` → 关闭内存预算；`flag()` 对拼错值（`ture`）静默为 false（关闭转码/压力保护）。没有任何启动告警。
 - ✅ `router.ts` 无任何 IP 头时回落 `"local"`。(A4 已取消)
 - 登录用户名维度锁定 20 次/10 分钟可被用来锁死真实管理员（`trustedSources` 只救「曾成功登录过的 IP」）。
