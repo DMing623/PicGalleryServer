@@ -199,10 +199,14 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
   "body" text DEFAULT '' NOT NULL,
   "link" text,
   "job_id" text,
+  "dedupe_key" text,
+  "meta" jsonb,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "acked_at" timestamp with time zone
 );
 -- 老库升级:补齐新增字段(幂等)
+ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "dedupe_key" text;
+ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "meta" jsonb;
 ALTER TABLE "pgs_users" ADD COLUMN IF NOT EXISTS "token_version" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "readonly" boolean DEFAULT false NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "pinned" boolean DEFAULT false NOT NULL;
@@ -432,6 +436,8 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
   "body" text DEFAULT '' NOT NULL,
   "link" text,
   "job_id" text,
+  "dedupe_key" text,
+  "meta" text,
   "created_at" text NOT NULL,
   "acked_at" text
 );
@@ -470,6 +476,8 @@ const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
   { table: "pgs_media", column: "missing_at", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "missing_at" text' },
   { table: "pgs_media", column: "compat_retention_days", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "compat_retention_days" integer' },
   { table: "pgs_download_keys", column: "media_id", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "media_id" text' },
+  { table: "pgs_banners", column: "dedupe_key", ddl: 'ALTER TABLE "pgs_banners" ADD COLUMN "dedupe_key" text' },
+  { table: "pgs_banners", column: "meta", ddl: 'ALTER TABLE "pgs_banners" ADD COLUMN "meta" text' },
   { table: "pgs_download_keys", column: "plain_key", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "plain_key" text' },
 ];
 

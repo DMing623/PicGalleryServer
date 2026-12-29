@@ -127,6 +127,10 @@ route("DELETE", "/albums/:code", "album.manage", async (ctx) => {
   const mode = ctx.q.get("media") === "delete" ? "delete" : "move";
   const purge = boolParam(ctx.q.get("purge"));
   const { t, album: a } = await resolveAlbum(ctx.params.code, ctx.user);
+  // B9:挂载相册的 purge 只能与 media=delete 一起出现,避免单独的 purge 悄悄删掉服务器上的真实文件
+  if (a.kind === "mounted" && purge && mode !== "delete") {
+    throw E.badRequest("purge=1 必须与 media=delete 同时使用(挂载相册默认只解除挂载、保留源文件)", "purge_requires_delete");
+  }
   if (a.kind === "mounted" && !can(ctx.user, "album.mount")) throw E.forbidden("移除挂载相册需要「挂载服务器目录」权限");
   if (isDavAlbum(a) && !davParentOf(t, a) && !can(ctx.user, "album.mount")) throw E.forbidden("移除 WebDAV 挂载根需要「挂载服务器目录」权限");
   // 物理删除文件(受管相册 media=delete,或任意 purge=1)必须具备 media.purge,不能借删相册绕过「删除可反悔」

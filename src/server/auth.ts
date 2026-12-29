@@ -145,12 +145,23 @@ const userCache = new Map<string, { user: AuthUser | null; at: number }>();
 /** key = sha256(username\0password),只缓存成功校验;带条目上限 + 惰性过期(issue §11.1) */
 const basicCache = new Map<string, { id: string; at: number }>();
 
+/** 真 LRU(B3):写入时先删后插以刷新位置,满了淘汰最久未用;读取用 lruGet 命中后重插 */
 function lruSet<K, V>(map: Map<K, V>, key: K, value: V, max: number) {
-  if (map.size >= max) {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
     const oldest = map.keys().next();
     if (!oldest.done) map.delete(oldest.value);
   }
   map.set(key, value);
+}
+
+function lruGet<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const v = map.get(key);
+  if (v !== undefined) {
+    map.delete(key);
+    map.set(key, v);
+  }
+  return v;
 }
 
 export function invalidateUserCache() {
@@ -159,7 +170,7 @@ export function invalidateUserCache() {
 }
 
 export async function loadUser(id: string): Promise<AuthUser | null> {
-  const hit = userCache.get(id);
+  const hit = lruGet(userCache, id);
   if (hit && Date.now() - hit.at < 15_000) return hit.user;
   const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);
   const user =
@@ -224,7 +235,7 @@ export async function verifyCredentials(username: string, password: string, ip =
   checkLoginRate(ip);
 
   const ck = createHash("sha256").update(`${username}\u0000${password}`).digest("hex");
-  const hit = basicCache.get(ck);
+  const hit = lruGet(basicCache, ck);
   if (hit && Date.now() - hit.at < 60_000) return loadUser(hit.id);
   // 账户维度限流只拦「陌生来源」:曾用正确密码从该 IP 登录过的来源不受影响,
   // 否则匿名攻击者只要刷错误密码就能把真正的用户(含 env 管理员)锁在门外。
@@ -238,10 +249,12 @@ export async function verifyCredentials(username: string, password: string, ip =
   if (!row || row.disabled) {
     await timingEqualizer(password);
     recordLoginFailure(ip, username);
+    await failDelay();
     return null;
   }
   if (!(await verifyPassword(password, row.passwordHash))) {
     recordLoginFailure(ip, username);
+    await failDelay();
     return null;
   }
   clearLoginFailures(ip, username);
@@ -252,7 +265,8 @@ export async function verifyCredentials(username: string, password: string, ip =
 
 /** 让某个用户的全部令牌失效(改密码 / 管理员重置 / 强制下线) */
 export async function bumpTokenVersion(userId: string): Promise<void> {
-  const [row] = await db.select({ v: users.tokenVersion }).from(users).where(eq(users.id, userId)).limit(1);
+  const [row] = await db.select({ v: users.tokenVersion, name: users.username }).from(users).where(eq(users.id, userId)).limit(1);
+  if (row?.name) forgetTrustedSources(row.name);
   await db
     .update(users)
     .set({ tokenVersion: (row?.v ?? 0) + 1 })
@@ -323,7 +337,11 @@ function bump(map: Map<string, { n: number; first: number }>, key: string, max: 
 
 /** 曾成功登录过的 (用户名, IP) 组合;仅用于在账户被刷失败计数时放行真实用户(进程内存,重启清空) */
 const trustedSources = new Map<string, number>();
-const TRUSTED_TTL_MS = 30 * 86_400_000;
+/** B2:信任期缩到 1 天;改密码 / 强制下线(bumpTokenVersion)时清掉该用户名的全部记录 */
+const TRUSTED_TTL_MS = 86_400_000;
+/** (用户名, IP) 组合失败桶:成功只清这一个桶;组合桶自身超限则不再享受「信任来源」放行(S1) */
+const comboFails = new Map<string, { n: number; first: number }>();
+const FAIL_MAX_COMBO = 10;
 function trustKey(username: string, ip: string) {
   return `${username.toLowerCase()}\u0000${ip}`;
 }
@@ -331,8 +349,23 @@ function markTrustedSource(username: string, ip: string) {
   lruSet(trustedSources, trustKey(username, ip), Date.now(), 5000);
 }
 function isTrustedSource(username: string, ip: string): boolean {
-  const at = trustedSources.get(trustKey(username, ip));
-  return !!at && Date.now() - at < TRUSTED_TTL_MS;
+  const k = trustKey(username, ip);
+  const at = lruGet(trustedSources, k);
+  if (!at || Date.now() - at >= TRUSTED_TTL_MS) return false;
+  const c = comboFails.get(k);
+  return !(c && Date.now() - c.first <= FAIL_WINDOW_MS && c.n >= FAIL_MAX_COMBO);
+}
+
+/** 清掉某用户名的全部信任来源与失败桶(改密码 / 强制下线 / 删号时调用) */
+export function forgetTrustedSources(username: string) {
+  const prefix = `${username.toLowerCase()}\u0000`;
+  for (const k of [...trustedSources.keys()]) if (k.startsWith(prefix)) trustedSources.delete(k);
+  for (const k of [...comboFails.keys()]) if (k.startsWith(prefix)) comboFails.delete(k);
+}
+
+/** 失败响应统一加 150~400ms 抖动延迟,避免用响应时间区分「用户不存在」与「密码错误」(S1) */
+async function failDelay() {
+  await new Promise((r) => setTimeout(r, 150 + Math.floor(Math.random() * 250)));
 }
 
 export function checkLoginRate(ip: string) {
@@ -352,10 +385,18 @@ export function checkUserRate(username: string) {
 
 export function recordLoginFailure(ip: string, username?: string) {
   bump(fails, ip, FAIL_MAX_IP);
-  if (username) bump(userFails, username.toLowerCase(), FAIL_MAX_USER);
+  if (username) {
+    bump(userFails, username.toLowerCase(), FAIL_MAX_USER);
+    bump(comboFails, trustKey(username, ip), FAIL_MAX_COMBO);
+  }
 }
 
+/**
+ * 登录成功只清 (用户名, IP) 组合桶与该用户名桶(证明了持有该账户密码);
+ * 跨账户的 IP 桶只随窗口自然衰减,否则攻击者拿任意一个有效账户成功一次就能把 IP 限流清零(B1)。
+ */
 export function clearLoginFailures(ip: string, username?: string) {
-  fails.delete(ip);
-  if (username) userFails.delete(username.toLowerCase());
+  if (!username) return;
+  userFails.delete(username.toLowerCase());
+  comboFails.delete(trustKey(username, ip));
 }

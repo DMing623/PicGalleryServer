@@ -259,6 +259,10 @@ export const banners = pgTable(
     /** 站内跳转链接(可选) */
     link: text("link"),
     jobId: text("job_id"),
+    /** 同键合并(A10):同一用户下存在同键的未确认横幅时,新事件累加进它而不是再插一条 */
+    dedupeKey: text("dedupe_key"),
+    /** 合并横幅的累计数据 {tasks,created,duplicate,failed,errors[]} */
+    meta: jsonb("meta"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     ackedAt: timestamp("acked_at", { withTimezone: true }),
   },

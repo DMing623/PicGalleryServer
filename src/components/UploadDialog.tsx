@@ -550,7 +550,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
     try {
       await api("/jobs/fetch", {
         method: "POST",
-        json: { urls: list, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName },
+        json: { urls: list, album: album || undefined, storage: album ? undefined : storage, duplicate: dupSkip ? "skip" : "keep", keepName, notify: "summary" },
       });
       setUrlText(rest.join("\n"));
       setUrlJobs([]);

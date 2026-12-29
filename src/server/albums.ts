@@ -1091,9 +1091,11 @@ export async function deleteAlbum(code: string, opts: { media: "move" | "delete"
     }
     const rows = mountedIds.length ? await db.select({ id: media.id, size: media.size }).from(media).where(inArray(media.albumId, mountedIds)) : [];
     // 挂载目录下的子文件夹相册:整个文件夹进入删除黑名单(只记一条,不逐个列出文件),扫描不再重建它;
-    // 挂载根相册 / purge:只清理登记信息(重新挂载该目录时文件仍会被索引)
-    const folderBlock = !opts.purge && a.rootPath && ancestorMountOf(mountRootMap(t), a.rootPath) ? a.rootPath : null;
-    if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), opts.purge, { user: opts.user, block: false });
+    // 挂载根相册:只清理登记信息(重新挂载该目录时文件仍会被索引);只有 media=delete + purge=1 才会真删源文件
+    // B9:挂载相册只有「media=delete 且 purge=1」才会物理删除源文件;其余一律只是解除登记
+    const purgeFiles = opts.media === "delete" && opts.purge;
+    const folderBlock = !purgeFiles && a.rootPath && ancestorMountOf(mountRootMap(t), a.rootPath) ? a.rootPath : null;
+    if (rows.length) await deleteMediaByIds(rows.map((r) => r.id), purgeFiles, { user: opts.user, block: false });
     if (folderBlock) {
       const parentRow = parent ? t.byId.get(parent) : undefined;
       const info: FolderInfo = {

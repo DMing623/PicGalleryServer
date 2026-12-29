@@ -552,6 +552,11 @@ export async function resolveScopeIds(scope: BatchScope, exclude: Set<string>, u
 }
 
 export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown}, user: AuthUser) {
+  // 权限校验先于任何「结果为空」的早退(B4/A1):请求能否成功不应取决于数据状态
+  if (body.action === "delete") {
+    if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
+    if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
+  }
   // 范围模式(前端「全选」):不传 ids,而是传列表筛选条件 + 被反选掉的 exclude,由后端解析成 id
   if (body.scope && typeof body.scope === "object") {
     const exclude = new Set(Array.isArray(body.exclude) ? body.exclude.slice(0, 20_000).map(String) : []);

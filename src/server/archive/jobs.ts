@@ -2,7 +2,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { banners, jobs } from "@/db/schema";
 import type { AuthUser } from "../auth";
@@ -211,8 +211,62 @@ export async function addBanner(b: { userId: string; kind: "success" | "error" |
   await db.insert(banners).values({ id: randomBytes(10).toString("hex"), userId: b.userId, kind: b.kind, title: b.title.slice(0, 200), body: (b.body ?? "").slice(0, 2000), link: b.link ?? null, jobId: b.jobId ?? null });
 }
 
-export async function listBanners(userId: string) {
-  return db.select().from(banners).where(and(eq(banners.userId, userId), isNull(banners.ackedAt))).orderBy(desc(banners.createdAt)).limit(50);
+/** 成功类横幅保留 24 小时后自动过期(不再弹出);错误必须保留到人工确认 */
+const SUCCESS_BANNER_TTL_MS = 24 * 3600_000;
+
+export interface BannerAgg {
+  tasks: number;
+  created: number;
+  duplicate: number;
+  failed: number;
+  errors: Array<{ name: string; error: string }>;
+}
+
+const BANNER_ERR_KEEP = 5;
+
+/** 合并横幅:同一用户下同 dedupeKey 且未确认的横幅只保留一条,新事件累加(A10 P0:100 个任务 → 1 张汇总卡) */
+export async function mergeBanner(b: {
+  userId: string;
+  dedupeKey: string;
+  title: (a: BannerAgg) => string;
+  body: (a: BannerAgg) => string;
+  link?: string | null;
+  add: Partial<Omit<BannerAgg, "tasks">> & { errors?: BannerAgg["errors"] };
+}): Promise<void> {
+  const [cur] = await db
+    .select()
+    .from(banners)
+    .where(and(eq(banners.userId, b.userId), eq(banners.dedupeKey, b.dedupeKey), isNull(banners.ackedAt)))
+    .limit(1);
+  const prev = (cur?.meta ?? null) as Partial<BannerAgg> | null;
+  const agg: BannerAgg = {
+    tasks: (prev?.tasks ?? 0) + 1,
+    created: (prev?.created ?? 0) + (b.add.created ?? 0),
+    duplicate: (prev?.duplicate ?? 0) + (b.add.duplicate ?? 0),
+    failed: (prev?.failed ?? 0) + (b.add.failed ?? 0),
+    errors: [...(prev?.errors ?? []), ...(b.add.errors ?? [])].slice(0, BANNER_ERR_KEEP),
+  };
+  const kind = agg.failed > 0 ? "error" : "success";
+  const patch = { kind, title: b.title(agg).slice(0, 200), body: b.body(agg).slice(0, 2000), link: b.link ?? null, meta: agg };
+  if (cur) await db.update(banners).set({ ...patch, createdAt: new Date() }).where(eq(banners.id, cur.id));
+  else await db.insert(banners).values({ id: randomBytes(10).toString("hex"), userId: b.userId, dedupeKey: b.dedupeKey, ...patch });
+}
+
+function bannerWhere(userId: string) {
+  const cutoff = new Date(Date.now() - SUCCESS_BANNER_TTL_MS);
+  return and(eq(banners.userId, userId), isNull(banners.ackedAt), or(ne(banners.kind, "success"), gt(banners.createdAt, cutoff)));
+}
+
+/** 未确认横幅:最新在前,支持 limit(1~200,默认 50)与游标分页(cursor = 上一页最后一条的 createdAt ISO) */
+export async function listBanners(userId: string, opts: { limit?: number; cursor?: string | null } = {}) {
+  const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
+  const cur = opts.cursor ? new Date(opts.cursor) : null;
+  const where = cur && !Number.isNaN(cur.getTime()) ? and(bannerWhere(userId), lt(banners.createdAt, cur)) : bannerWhere(userId);
+  const rows = await db.select().from(banners).where(where).orderBy(desc(banners.createdAt)).limit(limit + 1);
+  const [t] = await db.select({ n: sql<number>`count(*)` }).from(banners).where(bannerWhere(userId));
+  const items = rows.slice(0, limit);
+  const last = items[items.length - 1];
+  return { items, total: Number(t?.n ?? 0), nextCursor: rows.length > limit && last ? new Date(last.createdAt as unknown as string).toISOString() : null };
 }
 
 export async function ackBanner(userId: string, id: string): Promise<boolean> {
@@ -220,6 +274,24 @@ export async function ackBanner(userId: string, id: string): Promise<boolean> {
   if (!rows.length) return false;
   await db.update(banners).set({ ackedAt: new Date() }).where(eq(banners.id, id));
   return true;
+}
+
+/** 全部确认(可按 kind 过滤;before = 只确认 createdAt 不晚于该时刻的,避免误清刚到的失败通知) */
+export async function ackAllBanners(userId: string, opts: { kind?: string | null; before?: string | null } = {}): Promise<number> {
+  const conds = [eq(banners.userId, userId), isNull(banners.ackedAt)];
+  if (opts.kind === "success" || opts.kind === "error" || opts.kind === "info") conds.push(eq(banners.kind, opts.kind));
+  if (opts.before) {
+    const d = new Date(opts.before);
+    if (!Number.isNaN(d.getTime())) conds.push(lt(banners.createdAt, new Date(d.getTime() + 1)));
+  }
+  const open = await db.select({ id: banners.id }).from(banners).where(and(...conds));
+  if (!open.length) return 0;
+  const now = new Date();
+  for (let i = 0; i < open.length; i += 500) {
+    const ids = open.slice(i, i + 500).map((r) => r.id);
+    await db.update(banners).set({ ackedAt: now }).where(and(eq(banners.userId, userId), inArray(banners.id, ids)));
+  }
+  return open.length;
 }
 
 /* ---------- 任务日志(logs/jobs.log,JSON Lines,>5MB 轮转一次) ---------- */

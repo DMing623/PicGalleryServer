@@ -323,6 +323,7 @@ export async function serveOriginalFile(id: string, user: AuthUser | null): Prom
     admissionError(e);
   }
   return new Response(out as unknown as BodyInit, {
-    headers: { ...noStore, "content-type": "image/png", "content-length": String(out.length), "content-disposition": `inline; filename="${p.row.id}-original.png"` },
+    // B7:这是 sharp 重编码后的显示用 PNG,不是原始字节;x-pgs-rendered 让脚本能识别(要原始字节请用 GET /media/:id/file)
+    headers: { ...noStore, "content-type": "image/png", "content-length": String(out.length), "content-disposition": `inline; filename="${p.row.id}-original.png"`, "x-pgs-rendered": "1", "x-pgs-source": "derived" },
   });
 }

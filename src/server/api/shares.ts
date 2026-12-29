@@ -82,7 +82,7 @@ route("GET", "/share/:token/m/:id/hd-token", "public", async (ctx) => {
   const s = await open(ctx);
   const r = await shareMedia(s, ctx.params.id);
   try {
-    return await requestHdToken(ctx.req, r.id, null, ctx.ip, ctx.q.get("w"), true);
+    return await requestHdToken(ctx.req, r.id, null, ctx.ip, ctx.q.get("w"), true, s.row.id);
   } catch (e) {
     if (e instanceof RateLimited) return limited(e);
     throw e;
@@ -93,7 +93,7 @@ route("GET", "/share/:token/m/:id/hd", "public", async (ctx) => {
   const s = await open(ctx);
   const r = await shareMedia(s, ctx.params.id);
   try {
-    return await serveHd(ctx.req, r.id, null, ctx.ip, true);
+    return await serveHd(ctx.req, r.id, null, ctx.ip, true, s.row.id);
   } catch (e) {
     if (e instanceof RateLimited) return limited(e);
     throw e;

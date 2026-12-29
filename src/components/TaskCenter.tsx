@@ -29,6 +29,7 @@ export default function TaskCenter() {
   const dlg = useDialog();
   const uid = me?.user?.id ?? null;
   const [items, setItems] = useState<BannerDto[]>([]);
+  const [total, setTotal] = useState(0);
   const [jobs, setJobs] = useState<JobDto[]>([]);
   const [open, setOpen] = useState(false);
   const [acking, setAcking] = useState(false);
@@ -38,8 +39,9 @@ export default function TaskCenter() {
 
   const loadBanners = useCallback(async () => {
     try {
-      const r = await api<{ items: BannerDto[] }>("/banners");
+      const r = await api<{ items: BannerDto[]; total?: number }>("/banners");
       setItems((prev) => keepStable(prev, r.items));
+      setTotal(r.total ?? r.items.length);
     } catch {
       /* 网络抖动 */
     }
@@ -148,6 +150,20 @@ export default function TaskCenter() {
     window.dispatchEvent(new Event("pgs:jobs"));
   }
 
+  /** 全部确认:一次清掉所有待确认横幅(服务端按用户批量置已确认) */
+  async function ackAll() {
+    setAcking(true);
+    try {
+      await api("/banners/ack-all", { method: "POST", json: {} });
+      setItems([]);
+      setTotal(0);
+    } catch {
+      /* 失败则保留,用户可再次点击 */
+    } finally {
+      setAcking(false);
+    }
+  }
+
   async function ack(id: string) {
     setAcking(true);
     try {
@@ -171,7 +187,7 @@ export default function TaskCenter() {
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">{b.title}</div>
                 {b.body && <p className="mt-1 whitespace-pre-line break-words text-sm">{b.body}</p>}
-                {items.length > 1 && <p className="muted mt-1 text-xs">还有 {items.length - 1} 条待确认通知</p>}
+                {Math.max(total, items.length) > 1 && <p className="muted mt-1 text-xs">还有 {Math.max(total, items.length) - 1} 条待确认通知</p>}
               </div>
             </div>
             <div className="mt-3 flex justify-end gap-2">
@@ -183,6 +199,11 @@ export default function TaskCenter() {
                   }}
                 >
                   查看
+                </button>
+              )}
+              {Math.max(total, items.length) > 1 && (
+                <button className="btn !py-1 text-xs" disabled={acking} onClick={() => void ackAll()}>
+                  全部确认({Math.max(total, items.length)})
                 </button>
               )}
               <button className="btn btn-primary !py-1 text-xs" disabled={acking} onClick={() => void ack(b.id)}>

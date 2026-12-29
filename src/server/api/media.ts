@@ -13,7 +13,7 @@ import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } 
 import { downloadToTmp } from "../media/fetch-url";
 import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
 import { markForce } from "../media/limits";
-import { batchAction, getVisible, listMedia, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
+import { batchAction, filterVisibleIds, getVisible, listMedia, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
 import { getSite, isValidTimezone } from "../settings";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
@@ -29,6 +29,9 @@ import { route, type Ctx } from "../router";
 route("GET", "/media", "public", async (ctx) => {
   // 匿名搜索限流:LIKE '%词%' 是相对昂贵的查询,也是便宜的 DoS 入口(issue §6.4)
   if (!ctx.user && ctx.q.get("q")) hit(`search:${ctx.ip}`, config.searchRatePerMin);
+  // 只读开关缺权限 → 403,而不是静默忽略(B5/A1):调用方能区分「没有失败文件」与「无权查看」
+  const includeFailed = boolParam(ctx.q.get("includeFailed"), false);
+  if (includeFailed && !can(ctx.user, "media.edit")) throw E.forbidden("需要权限: media.edit");
   return listMedia({
     user: ctx.user,
     album: ctx.q.get("album"),
@@ -46,7 +49,7 @@ route("GET", "/media", "public", async (ctx) => {
     to: ctx.q.get("to"),
     by: ctx.q.get("by") === "upload" ? "upload" : "sort",
     // 仅管理员/管理者可显式查看失败记录(用于排查);普通浏览默认过滤掉
-    includeFailed: boolParam(ctx.q.get("includeFailed"), false) && can(ctx.user, "media.edit"),
+    includeFailed,
   });
 });
 
@@ -340,7 +343,12 @@ route("POST", "/media/exists", "upload", async (ctx) => {
     const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null }, ctx.user);
     where = and(where, nullSafeEq(media.albumId, target.album?.id ?? null)) ?? where;
   }
-  const rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
+  let rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
+  // 全库模式按调用者可见范围过滤(B10/A9):看不见的相册里的文件视同不存在,不能当哈希探测旁路
+  if (!hasTarget && rows.length) {
+    const vis = new Set(await filterVisibleIds(rows.map((r) => r.id), ctx.user));
+    rows = rows.filter((r) => vis.has(r.id));
+  }
   return { existing: rows.map((r) => ({ hash: r.hash, id: r.id, album: r.albumId })) };
 });
 

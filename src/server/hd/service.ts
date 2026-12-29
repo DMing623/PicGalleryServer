@@ -61,23 +61,27 @@ interface HdTokenPayload {
   u: string | null;
   w: number;
   exp: number;
+  /** 在线分享 id(B8):分享签发的令牌只能在该分享的 /share/:token/m/:id/hd 路径使用,且每次请求都会重新校验分享是否仍有效 */
+  sh?: string;
 }
 
-export function issueHdToken(mediaId: string, user: AuthUser | null, width: number) {
+export function issueHdToken(mediaId: string, user: AuthUser | null, width: number, shareId: string | null = null) {
   const exp = Math.floor(Date.now() / 1000) + config.hd.tokenTtlSec;
   const payload: HdTokenPayload = { m: mediaId, s: "hd", u: user?.id ?? null, w: width, exp };
+  if (shareId) payload.sh = shareId;
   return { token: signToken(payload as unknown as Record<string, unknown>), expiresIn: config.hd.tokenTtlSec, width };
 }
 
 type TokenCheck = { ok: true; payload: HdTokenPayload } | { ok: false; reason: string };
 
-export function checkHdToken(token: string | null, mediaId: string, user: AuthUser | null): TokenCheck {
+export function checkHdToken(token: string | null, mediaId: string, user: AuthUser | null, shareId: string | null = null): TokenCheck {
   if (!token) return { ok: false, reason: "missing_token" };
   const p = verifyToken<HdTokenPayload>(token); // 验签 + 过期
   if (!p) return { ok: false, reason: "bad_or_expired_token" };
   if (p.s !== "hd") return { ok: false, reason: "wrong_scope" };
   if (p.m !== mediaId) return { ok: false, reason: "cross_media_token" };
   if (p.u && p.u !== user?.id) return { ok: false, reason: "token_user_mismatch" };
+  if ((p.sh ?? null) !== shareId) return { ok: false, reason: "share_scope_mismatch" };
   return { ok: true, payload: p };
 }
 
@@ -419,7 +423,7 @@ export async function hdBaseForRef(row: Row): Promise<Buffer | null> {
 
 /* ---------- 对外入口 ---------- */
 
-export async function requestHdToken(req: Request, id: string, user: AuthUser | null, ip: string, widthRaw: string | null, bypassVisibility = false) {
+export async function requestHdToken(req: Request, id: string, user: AuthUser | null, ip: string, widthRaw: string | null, bypassVisibility = false, shareId: string | null = null) {
   await guardHd({ ip, userId: user?.id ?? null, mediaId: id }, "token");
   const row = await loadVisibleImage(id, user, bypassVisibility);
   if (!row) {
@@ -429,15 +433,15 @@ export async function requestHdToken(req: Request, id: string, user: AuthUser | 
   if (row.kind !== "image") throw E.badRequest("仅图片支持高清预览");
   const width = snapWidth(widthRaw);
   void req;
-  return { ...issueHdToken(row.id, user, width), id: row.id };
+  return { ...issueHdToken(row.id, user, width, shareId), id: row.id };
 }
 
-export async function serveHd(req: Request, id: string, user: AuthUser | null, ip: string, bypassVisibility = false): Promise<Response> {
+export async function serveHd(req: Request, id: string, user: AuthUser | null, ip: string, bypassVisibility = false, shareId: string | null = null): Promise<Response> {
   const url = new URL(req.url);
   const uid = user?.id ?? null;
 
   // 1) 令牌:绑定媒体 id / 访问范围 / 过期时间 / 用户
-  const tk = checkHdToken(url.searchParams.get("t"), id, user);
+  const tk = checkHdToken(url.searchParams.get("t"), id, user, shareId);
   if (!tk.ok) {
     await hdStrike(ip, uid, id, tk.reason);
     throw new (await import("../http")).ApiError(403, "hd_token_invalid", "高清访问令牌无效或已过期,请重新打开图片");
