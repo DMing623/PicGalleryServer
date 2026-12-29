@@ -74,6 +74,9 @@ function hashingSink(tmp: string, hash: ReturnType<typeof createHash>) {
   });
 }
 
+/** 单个压缩包最多自动创建的(含文件的)不同目录数 */
+const MAX_AUTO_SUB_DIRS = 2000;
+
 export function scheduleExtract(id: string): void {
   abortOf(id); // 先登记中止句柄:排队期间也可取消
   inLane("extract", () => runExtract(id));
@@ -177,6 +180,8 @@ async function runExtract(id: string): Promise<void> {
       const key = segs.join("\u0000");
       const cached = cache.get(key);
       if (cached) return cached;
+      // 自动建子相册上限:每个新目录都要 createManaged + loadTree(全表读),不设上限时数万目录的 ZIP 会 O(n²) 并建出海量相册行
+      if (cache.size >= MAX_AUTO_SUB_DIRS) throw new Error(`自动创建的子相册目录超过上限(${MAX_AUTO_SUB_DIRS} 个),该文件未入库;请拆分压缩包或关闭「自动创建子相册」`);
       let cur: AlbumRow | null = baseAlbum;
       let target: IngestTarget | null = null;
       for (let i = 0; i < segs.length && !target; i++) {
