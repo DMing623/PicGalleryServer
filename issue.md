@@ -139,14 +139,14 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 `auth.ts:287-289`：库里没有 `source='env'` 行、但存在同名（`ADMIN_USER`）账户时，直接把该账户改成 `role=admin, source=env` 并**重置密码为 ADMIN_PASSWORD**。
 场景：恢复他处备份的库 / 手工删掉 env 行 / `ADMIN_USER` 改成一个已有用户名 → 该用户的密码被覆盖、权限被提到 admin。文档只声明「改名撞到已有用户名时抛错拒绝启动」，未提这条接管路径。
 
-## A13 [读码确认·中] ZIP 打包把**私有子相册**一起打进公开直链，与在线分享口径相反
+## ✅ [已修复] A13 [读码确认·中] ZIP 打包把**私有子相册**一起打进公开直链，与在线分享口径相反
 `archive/pack.ts:126-133`：`walk` 只用 `allowed` 过滤（manager 的 `allowed === null` 即不过滤），所以 `includeSub=true`（默认）会把私有子相册及其子树全部打包。
 而在线分享 `shares.ts#sharedAlbumIds`（`:164-175`）明确只递归 `visibility==="public"` 的子相册。同一份「相册树」两套安全口径。
 
-## A14 [读码确认·中] 打包产物是「快照式」授权：改权限/转私有后旧链接仍然全量下载
+## ✅ [已修复] A14 [读码确认·中] 打包产物是「快照式」授权：改权限/转私有后旧链接仍然全量下载
 `/s/<token>` 与 `/jobs/pack` 下载端不做任何可见性复查（`pack.ts:302` 只查 `token+kind=pack+status=done`）。manager 在公开相册打包 10 年有效期的 ZIP → 把相册改 private、把 manager 降为 viewer，链接依旧能下载全部内容。文档只承诺「打包那一刻只含该用户可见内容」，未提示这一行为。
 
-## A15 [读码确认·中] `share` 权限等价于 `original`（原文件）权限
+## ✅ [已修复] A15 [读码确认·中] `share` 权限等价于 `original`（原文件）权限
 `pack.ts:236` 打包时 `materialize(e.storage, e.key)` 直接读原文件字节。默认矩阵里 `share` 与 `original` 都是 manager 所以看不出，但权限页面允许把 `share` 单独授予 curator/viewer → 该称号即可通过打包拿到全部原图/原视频（§4.3 特别强调视频原片需要密钥或 `original`）。
 
 ## A16 [读码确认·中低] WebDAV 的 https 连接失败会自动回退 http 并**明文发送 Basic 凭据**
@@ -217,8 +217,8 @@ rename-test.png → PATCH filename=renamed-again.png → DB 改名，远端仍�
 2. ✅ `corrupt/purge` 改成 `media.purge`，或把 `purgeCorrupt` 的物理删除限制为 `local` 且要求 `media.purge`；对 `webdav` 只允许「删除记录 + 加黑名单」，不要删远端。
 3. ✅ 客户端 IP：`TRUST_PROXY=0` 时不读 XFF；并且**取消**无头回落 `"local"`（改成「按 Cookie/会话计」或直接拒绝），对 `X-Real-IP` 增加「仅当 peer 是私网/本机」的判定（可通过 `PUBLIC_BASE_URL` 必须配置来强制）。
 4. ✅ 入口暗号：加入「全站失败总配额 + 指数退避 + 按 Cookie/IP 双维度」，或改成「暗号 + 服务器下发的一次性 nonce」，避免纯 IP 计数。
-5. 打包链路：`hasPassword` 与真实 `aes` 必须同源（解不出密码就让任务失败并告知）；打包与 `sharedAlbumIds` 统一用「只含 public 子相册」还是「含可见子相册」，一处定义。
-6. 打包下载端做「可见性复查」（对比创建时的 owner 与当前权限），或在 DTO 上明确标注「快照式分享，改权限不失效」。
+5. ✅ 打包链路：`hasPassword` 与真实 `aes` 必须同源（解不出密码就让任务失败并告知）；打包与 `sharedAlbumIds` 统一用「只含 public 子相册」还是「含可见子相册」，一处定义。
+6. ✅ 打包下载端做「可见性复查」（对比创建时的 owner 与当前权限），或在 DTO 上明确标注「快照式分享，改权限不失效」。
 7. ✅ `ADMIN_PASSWORD` 占位符检查复用 `isPlaceholderSecret()`；`/health/ready` 里带上 `assertSecureConfig` 的结果，让编排层能看到「配置不安全」。
 8. ✅ `syncEnvAdmin` 遇到同名 API 账户时**报错**而不是接管（与「改名冲突拒绝启动」保持一致）。
 

@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { jobs } from "@/db/schema";
 import { expireShare, findShareByToken, shareFile } from "@/server/archive/pack";
+import { can, loadUser } from "@/server/auth";
 import { config } from "@/server/config";
 import { E, fail } from "@/server/http";
 import { parseByteRange } from "@/server/media/mp4";
@@ -34,6 +35,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
     if (row.expiresAt && new Date(row.expiresAt).getTime() < Date.now()) {
       await expireShare(row, "访问时发现已过期,自动清除压缩包");
       throw E.notFound("链接已过期,压缩包已被清除");
+    }
+    // 快照式分享的最低复查:创建者被删除 / 禁用 / 失去 share 权限后,其历史链接立即失效(内容仍是创建那一刻的快照)
+    const owner = await loadUser(row.ownerId);
+    if (!owner || !can(owner, "share")) {
+      hit(bad, config.keyRatePerMin);
+      throw E.notFound("链接不存在或已失效");
     }
     const file = shareFile(row.id);
     const st = await fs.stat(file).catch(() => null);

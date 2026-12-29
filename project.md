@@ -688,7 +688,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - `session.ts`:`initArchive(user, {filename(.zip), size, lastModified, album, storage, autoSub, duplicate})`:按 `sha256(用户+文件名+大小+修改时间)` 指纹查找 **24 小时内** 未完成的同一压缩包 → 命中返回已收分片 `received[]`(`resumed:true`),否则新建 `DATA_DIR/jobs/<jobId>/`(`data.part` 稀疏预分配 + `ok/<序号>` 标记);单用户未完成 ≤4、全站 ≤40;分片大小 = `UPLOAD_CHUNK_MB`(0 时用 50MB);体积受 `ARCHIVE_MAX_MB`、磁盘受 `MIN_FREE_DISK_MB` 约束。`saveArchiveChunk` 按偏移流式写入并严格校验长度,可并行/乱序/幂等;`completeArchive` 校验分片齐全后 rename 为 `archive.zip`,记录加密后的密码并转 `queued`。
 - `zipfetch.ts`(**压缩包直链下载**,v1.6.11):`createZipFetchJob(user,{url,password?,album,storage,autoSub,duplicate,keepName})` 校验链接/目标/密码(每人下载中 ≤3、全站 ≤10)后登记 `kind=extract, status=downloading` 任务(`params.source="url"`、`params.url`;密码同样 AES-GCM 加密存 `params.pw`),入串行泳道 `zipfetch` 一次下一个;`media/fetch-url.ts#downloadArchive` 与图片/视频直链**共用 SSRF 防护**(逐跳解析固定公网 IP、重定向 ≤5、30 秒空闲超时),并校验:非 HTML、**文件头必须是 ZIP 魔数**(rar/7z/网页立即中止)、声明大小 ≤ `ARCHIVE_MAX_MB`、剩余磁盘 ≥ 体积 + `MIN_FREE_DISK_MB`(下载中每 128MB 复查)、声明长度与实收一致。落盘 `jobs/<id>/data.part` → 改名 `archive.zip` → 转 `queued` → `scheduleExtract`,之后与本地上传完全相同。下载失败 → 清理目录、任务 `failed`(`clearedAt` 立即写入,不可重试需重新提交);仅 `params.background=true` 时才发失败横幅。**不防范压缩包内容恶意**,界面只做「请使用可信来源」与「必须是标准 .zip」提示。
 - `extract.ts#runExtract`(泳道 `extract`,一次一个包):zip.js 读中央目录(文件名按 UTF-8 标志 / 合法 UTF-8 / GB18030 解码)→ 过滤(目录、`__MACOSX`、点号开头、`Thumbs.db`、不支持类型、空文件计入 `skipped`)→ 加密包先 `checkPasswordOnly` 校验密码 → 逐个条目流式解到 `tmp/ex-*`(边写边算 SHA-256)→ `ingestOne`(**同名不同内容自动改名不覆盖,仅内容哈希相同才跳过**;`duplicate=keep` 时不跳过)。`autoSub=true` 时压缩包内文件夹逐层映射为同名子相册:受管相册 `createManaged`(同名已存在则复用),挂载相册则 `resolveTarget({dir})` 在服务器目录下建同名文件夹并建挂载子相册(UI 中链接显示);`false` 时全部放入当前相册。全部成功 → 删除压缩包、横幅 success;有失败 → 保留压缩包 24 小时(`retryExtract` 可重试,重试强制按哈希跳过已入库项)、横幅 error。
-- `pack.ts`:`planPack` 按相册树展开(只含调用者可见的相册与文件,`includeSub=false` 仅本相册),**zip 内路径用相册显示名**(同级重名自动加 (2),非法字符替换为 `_`),不出现服务器目录/ID;选中文件打包放在压缩包根。`createPack` 校验磁盘后入泳道 `pack`,`runPack` 用 `zipwrite.ts` 写 `shares/<id>.zip.part` → rename,生成 24 字节随机 `token`,过期时间 `expireHours`(null=永久,最长 87600 小时)。`setShareExpiry` 从现在起重新计时;`expireShare` 删除文件、令牌置空、状态 `expired`、`cleared_at` 记录并写 `logs/jobs.log`(记录保留供设置页查看)。
+- `pack.ts`:`planPack` 按相册树展开(只含调用者可见的相册与文件,`includeSub=false` 仅本相册;子相册**默认只递归 `public`**,与 `shares.ts#sharedAlbumIds` 同口径,`includePrivate=true` 才含调用者可见的私有子相册;`createPack` 另要求 `original` 权限,因为打包读取的是原文件字节),**zip 内路径用相册显示名**(同级重名自动加 (2),非法字符替换为 `_`),不出现服务器目录/ID;选中文件打包放在压缩包根。`createPack` 校验磁盘后入泳道 `pack`,`runPack` 用 `zipwrite.ts` 写 `shares/<id>.zip.part` → rename,生成 24 字节随机 `token`,过期时间 `expireHours`(null=永久,最长 87600 小时)。`setShareExpiry` 从现在起重新计时;`expireShare` 删除文件、令牌置空、状态 `expired`、`cleared_at` 记录并写 `logs/jobs.log`(记录保留供设置页查看)。
 - `zipwrite.ts`:**不压缩**(stored),1MB 读缓冲;CRC32 用 `zlib.crc32`,单遍写后回填本地头 CRC(不用 data descriptor,兼容性最好);自动 Zip64(单文件/偏移 ≥4GB、条目 >65535);密码 = WinZip AES-256(AE-2,PBKDF2-SHA1 1000 次 + 小端计数器 CTR + HMAC-SHA1 截断 10 字节)。
 - `maintenance.ts`:启动 `recoverJobs`;每分钟 `sweepJobs`:24h 未续传的上传残留 → 删分片与记录;过期分享 → `expireShare`;保留满 24h 的失败压缩包 → 删除;孤儿目录/文件(>1h 无记录)→ 删除;陈旧记录与已确认横幅(30 天)→ 清理。
 - 密码只以 AES-256-GCM(密钥由 `SESSION_SECRET` 派生)加密存于 `params.pw`,任何接口都不返回;DTO 仅暴露 `hasPassword`。
@@ -862,7 +862,7 @@ DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 m
 
 ### 7.8 打包分享
 ```
-POST /jobs/pack {ids[] | album+includeSub, password?, expireHours} → planPack → 任务 queued → 泳道 pack → zipwrite → shares/<id>.zip
+POST /jobs/pack {ids[] | album+includeSub+includePrivate?, password?, expireHours} → planPack → 任务 queued → 泳道 pack → zipwrite → shares/<id>.zip
   GET /shares(设置页「分享」被观察时 1s/6s 轮询)→ 进度、来源详情、直链 /s/<token>/<文件名> 明文可反复复制
   PATCH /shares/:id {expireHours} 改有效期;到期 → expireShare 删文件,记录保留为「已过期 · 已自动清除」
   点「后台执行」→ params.background=true,完成时发全局横幅
@@ -1068,14 +1068,14 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | POST `/jobs/:id/background` | user | — | 标记「后台执行」 |
 | POST `/jobs/:id/retry` | user | — | 重试解压(压缩包仍保留时);`fetch` 任务只重试失败的链接 |
 | DELETE `/jobs/:id` | user | — | 取消上传 / 中止解压或直链下载 / 删除记录与残留 / 删除打包 |
-| POST `/jobs/pack` | share | `{ids[]\|album, includeSub?, password?, expireHours?(缺省 24;null=永久)}` | 创建打包任务 |
+| POST `/jobs/pack` | share | `{ids[]\|album, includeSub?, includePrivate?(默认 false:只含 public 子相册), password?, expireHours?(缺省 24;null=永久)}` | 创建打包任务;另需 `original` 权限(打包 = 读原文件);密码解不出会让任务失败而不是生成无密码 ZIP |
 | GET `/shares` | share | `all=0`(管理员默认看全部) | 分享列表(含实时进度、来源详情、直链) |
 | PATCH `/shares/:id` | share | `{expireHours}` | 修改有效期(从现在起算;null=永久) |
 | DELETE `/shares/:id` | share | — | 删除压缩包与记录 |
 | GET `/banners` | user | — | 我的未确认横幅 |
 | POST `/banners/:id/ack` | user | — | 确认(之后才消失) |
 
-直链:`GET /s/<token>/<文件名>.zip`(公开,免登录,支持 HEAD / Range)。
+直链:`GET /s/<token>/<文件名>.zip`(公开,免登录,支持 HEAD / Range)。**快照式分享**:内容是创建那一刻的快照,之后改相册可见性不会让旧链接失效;但创建者被删除/禁用/失去 `share` 权限后链接立即 404。
 
 ### 8.13 收藏夹(定义在 `server/api/favorites.ts`,**全部需要登录,数据按用户隔离**)
 

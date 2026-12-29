@@ -124,7 +124,7 @@ ok(i1.data.jobId === i2.data.jobId && i2.data.resumed === true, "相同指纹命
 await call("DELETE", `/jobs/${i1.data.jobId}`);
 
 console.log("# 5. 打包分享(相册含子相册,按相册名建文件夹)");
-let pk = await call("POST", "/jobs/pack", { album: nest.code, includeSub: true, expireHours: 1 });
+let pk = await call("POST", "/jobs/pack", { album: nest.code, includeSub: true, includePrivate: true, expireHours: 1 });
 ok(!!pk.data, `创建打包任务 ${pk.error?.message ?? ""}`);
 let pj = await waitJob(pk.data.id);
 ok(pj.status === "done" && pj.share.url, "打包完成并生成直链");
