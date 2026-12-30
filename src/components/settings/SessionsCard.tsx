@@ -8,7 +8,7 @@ import { uaLabel } from "@/lib/ua";
 import { useDialog } from "../DialogProvider";
 import { SetCard, SetRow } from "./ui";
 
-interface Device { id: string; name: string; ua: string; firstIp: string; lastIp: string; createdAt: string; lastSeenAt: string; current: boolean; sessions: number; removable: boolean }
+interface Device { recent?: boolean; id: string; name: string; ua: string; firstIp: string; lastIp: string; createdAt: string; lastSeenAt: string; current: boolean; sessions: number; removable: boolean }
 
 const ipText = (ip: string) => (!ip || ip.startsWith("noip:") ? "IP 未知" : ip);
 const WEEK = 7 * 86400_000;
@@ -19,7 +19,7 @@ export default function SessionsCard({ active = true }: { active?: boolean }) {
   const [list, setList] = useState<Device[] | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(
-    () => api<{ devices: Device[] }>("/auth/devices").then((r) => { setList(r.devices); setErr(""); }).catch((e) => setErr(e.message)),
+    () => api<{ devices: Device[] }>("/auth/devices").then((r) => { setList(r.devices.map((d) => ({ ...d, recent: Date.now() - new Date(d.createdAt).getTime() < WEEK }))); setErr(""); }).catch((e) => setErr(e.message)),
     [],
   );
   useEffect(() => {
@@ -53,7 +53,7 @@ export default function SessionsCard({ active = true }: { active?: boolean }) {
             <span className="flex flex-wrap items-center gap-1.5">
               <span className="min-w-0 [overflow-wrap:anywhere]">{d.name || uaLabel(d.ua)}</span>
               {d.current && <span className="chip !py-0 text-[10px]">本机</span>}
-              {!d.current && d.removable && Date.now() - new Date(d.createdAt).getTime() < WEEK && <span className="chip !py-0 text-[10px] text-red-600">近期新增</span>}
+              {!d.current && d.removable && d.recent && <span className="chip !py-0 text-[10px] text-red-600">近期新增</span>}
               <span className="muted text-[11px] font-normal">#{d.id.slice(0, 6)}</span>
             </span>
           }
