@@ -833,6 +833,76 @@
     }
    }
   },
+  "/api/v1/auth/devices": {
+   "get": {
+    "summary": "受信任设备(与 IP 无关的设备令牌)",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/auth/devices/{id}": {
+   "patch": {
+    "summary": "PATCH /auth/devices/:id",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   },
+   "delete": {
+    "summary": "DELETE /auth/devices/:id",
+    "tags": [
+     "auth"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
   "/api/v1/auth/logout-all": {
    "post": {
     "summary": "退出所有设备:使该账户已签发的全部令牌(Cookie / Bearer / CLI)立即失效",
@@ -3819,6 +3889,51 @@
     ],
     "x-permission": "user",
     "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/similar/compare": {
+   "get": {
+    "summary": "两个相册之间对比:只能对比当前身份可见的相册",
+    "tags": [
+     "similar"
+    ],
+    "x-permission": "user",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "{ ok: true, data } 或二进制文件"
+     },
+     "default": {
+      "description": "{ ok: false, error: { code, message } }"
+     }
+    }
+   }
+  },
+  "/api/v1/similar/reports/{id}": {
+   "get": {
+    "summary": "GET /similar/reports/:id",
+    "tags": [
+     "similar"
+    ],
+    "x-permission": "user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "responses": {
      "200": {
       "description": "{ ok: true, data } 或二进制文件"

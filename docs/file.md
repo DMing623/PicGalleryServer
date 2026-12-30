@@ -462,6 +462,16 @@
 
 ---
 
+- **相册对比** `similar/compare.ts`:`hashes()` 就地补指纹 → 64 位前缀粗筛 → 完整哈希 → `pixelDiff`(64×64 RGB、8×8 分块)区分差分;A 侧结论只看直接匹配、不沿分组传递,避免「差分链」误删。报告文件名含用户 id 哈希,他人读不到。
+
+### 7.4 设备识别:`src/server/devices.ts`
+
+- `identifyDevice`:只有本站登记过的 Cookie 值才会沿用(防客户端自选令牌);必须在更新 `last_login_at` **之前**调用(首次登录不告警靠它判断)。
+- 老会话(`device_id` 为空)在 Cookie 方式访问 `/auth/me` 时静默绑定,`created_at` 沿用会话创建时间,升级后不误报。
+- 可见性:`observerSince(会话)` = 所绑设备首次出现时间;告警 `dedupeKey=sec:<定宽毫秒>:<设备>`,SQL 用字符串比较过滤(`archive/jobs.ts#bannerWhere / ackAllBanners`),PG 与 SQLite 一致。
+- 踩坑:任何新增「让令牌失效」的路径要想清楚是否需要 `forgetNewerDevices` / `forgetAllDevices`,且须在删会话**之前**调用。
+- 局限:清 Cookie / 无痕窗口 = 新设备;账户没有任何更早的可信会话时告警无人可见(设备列表里仍能看到)。Basic 只按去版本号的 UA 区分,伪装成已有脚本的 UA 不会告警。
+
 ## 8. 密钥 / 黑名单 / 通知 / 收藏
 
 ### 8.1 `src/server/keys.ts`
@@ -549,6 +559,11 @@
 - 多选与浮动球 `SelectionBall.tsx` / `UploadBall.tsx`:按权限渲染功能球。
 - 设置页 `components/settings/*`:配置驱动(`GroupDef`/`SecDef`)按权限过滤;`PermissionsTab` 是问卷式矩阵编辑;`GateTab` 含暗号编辑器;`SystemTab` 3s 轮询且上一次未返回不发新请求。
 - 生图 `components/studio/*`、Prompt `components/prompts/*`、相似 `components/similar/*`:各自有 `state.ts`/`handoff.ts` 做跨页交接(sessionStorage,单次)。
+
+- 备注草稿保护(`Viewer.tsx`):`syncNote` 只在草稿未改动时跟随服务端;`noteDrafts` 保留未保存内容;提交中以 `savingNotes` 覆盖旧详情。**不要**在详情请求回调里直接 `setNote`。
+- 视图加载占位与预取(`lazy.tsx` / `Shell.tsx`):各性能档位行为一致(都预取、都预挂载,省电档只是更晚);占位 400ms 内不绘制。
+- 长文本换行:弹层 / 卡片统一在 `globals.css` 用 `overflow-wrap:anywhere`。
+- 生图参考图拖放(`studio/ImageStudio.tsx`):目标区域接收文件;页面其余位置拦截默认打开行为。
 
 ### 10.3 `src/lib/*`(纯函数,前后端共用)
 

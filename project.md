@@ -106,6 +106,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `__pgsPerms` | `server/permissions.ts` | 权限矩阵(功能 → 称号集合)与按称号反查的 Set | 启动时从 `pgs_settings.permissions` 加载;重启后从库恢复。多实例时一个实例保存后其它实例不会刷新(需重启) |
 | `__pgsRate` | `server/rate.ts` | 匿名搜索 / 无效密钥限流计数 | 清零 |
 | `__pgsSimilar` | `server/similar/index.ts` | 内存指纹索引 `idx`(≤预算:内存上限的 3%,8~96MB,每图 24 字节)、排名缓存 `rank`(≤40 条,90 秒)、图片/已建指纹计数缓存、后台索引器定时器与自适应批量 `ix`、代数 `gen` | 重启后清空;指纹本身在表 `pgs_media_phash`,首次「找相似」时按需重建内存索引;多实例各自建索引、各自跑索引器(重复计算同一批图片,结果一致) |
+| `__pgsBasicClients` | `server/devices.ts` | 已核对过的 Basic 客户端(用户+指纹,≤2000),避免每请求查库 | 清零后下次请求重新查库,不会重复告警 |
+| 模块级 `comparing` | `api/similar.ts` | 同一时间只允许一个相册对比 | 多实例各自限一个 |
 | `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack / fetch 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
@@ -173,7 +175,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(15 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(16 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
@@ -189,6 +191,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ gallery-window.ts           图库长列表「数据窗口」纯逻辑(前后端无关,有单测):live 条目上限 `liveCap`(按设备档位 400~1280)、被淘汰页只留 `PageMeta{cursor,n}` + 每项一个宽高比、`layoutAll`(头 / live / 尾统一排版,版面与全量在内存时逐像素一致)、`evictHead/evictTail`(按整页淘汰,避开视口与查看器)、`segmentsOf`、`dropFromPages`
    │   ├─ phash.ts                    感知哈希纯函数:32×32 灰度 DCT、zigzag 去直流、**每 64 位一个频带块各自中位数二值化**(前缀可比较:64/128/256 位互相按公共前缀比距离)、`hamming`、`maxRatio(bits)`、`pickBlocks(图片数, 内存上限)`
    │   ├─ tzday.ts                    按 IANA 时区做「日历日」换算的纯函数(前后端共用):`dayRangeIso`(YYYY-MM-DD 闭区间→UTC ISO 区间)、`zonedDayStartMs`、`ymdOfInstant`;时间线以站点时区的整天为最小单位
+   │   ├─ ua.ts                       User-Agent → 「浏览器 · 系统」展示名(前后端共用)
    │   ├─ gate-games.ts               入口小游戏纯逻辑(前后端共用,无 IO):2048 / 贪吃蛇 / 钓鱼的确定性规则、四档难度表 `gameParams`、种子随机数 `rngOf`、**服务端重放核验 `verifyGame(game, level, seed, log)`**(规则改动会让进行中的挑战失效)
    │   ├─ zodiac.ts                   黄道十二宫定义 `SIGNS`(名称/符号/主色/示意星点与连线)、暗号序列校验 `validSequence`(3~8 个 0~11);入口场景与设置页「入口」编辑器共用
    │   ├─ format.ts                   bytes/duration/dateTime/dayLabel 格式化
@@ -226,9 +229,11 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ prompts/                    Prompt 记录服务端(§6.18):store.ts(按账户读写 .md)、transfer.ts(ZIP 导出 / 导入)
    │   ├─ api/prompts.ts              /prompts*(§8.17)
    │   ├─ similar/index.ts            「找相似」服务(§6.19):指纹计算与存储、内存索引(粗筛 64 位前缀 → 完整哈希精排)、流式扫描降级、自适应后台索引器
+   │   ├─ similar/compare.ts          两个相册间的相似度对比与大结果报告文件(§6.19)
    │   ├─ api/similar.ts              /media/:id/similar(§8.18)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
    │   ├─ sessions.ts                 登录会话:设备列表 / 踢下线 / 滑动续期
+   │   ├─ devices.ts                  设备令牌识别、新设备告警、受信任设备管理(§6.20)
    │   ├─ audit.ts                    敏感操作审计(logs/audit.log,JSON Lines,5MB 轮转)
    │   ├─ log.ts                      LOG_FORMAT=json 结构化日志 + requestId 上下文
    │   ├─ instance-lock.ts            DATA_DIR/.instance.lock 单实例运行时检测
@@ -383,11 +388,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
        (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
                                    dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
-           (另)OtherTab.tsx           设置 →「其他」:生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
+           (另)OtherTab.tsx           设置 →「其他」(需 imagegen):生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
+           (另)PrefsTab.tsx           设置 → 站点管理 →「其他设置」:登录设备与通知偏好
                                       studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**记住上一次的相册与页码**:点「确定」时写入 localStorage `pgs-studio-ref-last`(只记最近一次),再次打开直接定位到那里,相册已不存在或无权访问时回到「未归类」;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
-> `src/components/settings/SessionsCard.tsx`:设置 → 其他里的「登录设备」卡片。
+> `src/components/settings/SessionsCard.tsx`:设置 → 站点管理 → 其他设置里的「登录设备」卡片(受信任设备)。
 
 **区域 → 实现说明索引**(§3 的树是文件清单的唯一权威列表;下表只给「去哪看实现」):
 
@@ -542,6 +548,10 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_jobs**(后台任务,`kind=extract|pack|fetch|import`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
 
+**pgs_sessions**(登录会话):`id` `user_id` `ua` `ip` `device_id`(所属设备,升级前会话为空) `created_at` `last_seen_at` `expires_at`。
+
+**pgs_devices**(受信任设备,§6.20):`id` `user_id` `token_hash`(设备令牌或 Basic 客户端指纹的 SHA-256) `name` `ua` `first_ip` `last_ip` `created_at` `last_seen_at`;唯一索引 `(user_id, token_hash)`。
+
 **pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
 
 **pgs_fav_folders**(收藏夹分类,**按用户隔离**):`id`(12 位随机,PK) `user_id` `name`(≤30 字符,同一用户内不区分大小写唯一,由服务端校验) `sort_order` `created_at`;索引 `(user_id, sort_order)`。每个用户最多 100 个分类;所有读写都带 `user_id` 条件,用户之间互不可见,删除用户时一并清除。
@@ -638,7 +648,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ### 6.19 `similar/*`(找相似:感知哈希)
 thumb → 32×32 灰度 → DCT → **每 64 个系数一块、各块按本块中位数二值化**,因此 64/128/256 位可按公共前缀互比,规模变大不需迁移。后台索引器只读 thumb、AIMD 自适应批量、压力高时暂停;查询三档降级(memory / stream / busy),排名缓存 90s 但**可见性过滤每次重做**。
+**相册对比**(`similar/compare.ts`):pHash 初筛(默认 ≥90%)→ 缩略图 64×64 分块像素复核区分「差分」→ 只有内容一致且 B 不差于 A 的进 `redundantIds`。
 → `docs/file.md` §7.3
+
+### 6.20 `devices.ts`(设备识别与新设备告警)
+密码登录成功 → 读 HttpOnly Cookie `pgs_device`(256 位随机令牌,400 天,库里只存 SHA-256);未登记则登记,账户此前登录过就写安全告警横幅。识别与 IP / UA 无关。**告警只对比新设备更早受信任的会话可见、可确认**(`dedupeKey=sec:<时间>:<设备>`),同理只能移除不早于自己的设备。账号密码直接调接口(Basic)的新客户端程序同样告警。改密码 / logout-all 取消比当前设备新的信任,管理员重置密码清空。
+→ `docs/file.md` §7.4
 
 ## 7. 关键流程(索引)
 
@@ -708,8 +723,11 @@ thumb → 32×32 灰度 → DCT → **每 64 个系数一块、各块按本块�
 | POST `/auth/login` | public | body `{username,password}` | `{user,perms,token,expiresInSec}`,并 Set-Cookie;失败 401,按 IP 限流 |
 | POST `/auth/logout` | public | — | 删除当前会话并清除 Cookie |
 | POST `/auth/logout-all` | user | — | 退出所有设备:递增 `tokenVersion`,该账户已签发的全部令牌(Cookie/Bearer/CLI)立即失效 |
-| GET `/auth/sessions` | user | — | 我的登录设备列表 |
+| GET `/auth/sessions` | user | — | 当前账户的登录会话 |
 | DELETE `/auth/sessions/:id` | user | — | 单独踢掉某个会话 |
+| GET `/auth/devices` | user | — | 受信任设备列表(按设备令牌区分,见 §6.20) |
+| PATCH `/auth/devices/:id` | user | `{name}` | 给设备命名(≤60 字) |
+| DELETE `/auth/devices/:id` | user | — | 下线并取消信任;当前设备或比当前更早受信任的设备 → 403 |
 | GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}}` |
 | POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可);旧密码错误 → 400 `wrong_password`,与登录共用失败限流;成功后令牌失效,响应带 `reloginRequired:true` |
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
@@ -1003,6 +1021,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | POST `/similar/by-upload` | user | multipart | 以图搜图(不落库) |
 | GET `/similar/duplicates` | user | `album` | 库内查重 |
 | POST `/similar/rebuild` | status | — | 重建相似索引 |
+| GET `/similar/compare` | user | `a, b, min, recursive, file` | 两个可见相册对比,返回相似分组与 A 中可删除的 ID;结果 >256KB 写文件 |
+| GET `/similar/reports/:id` | user | — | 下载对比报告(仅生成者,24 小时) |
 
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
@@ -1085,6 +1105,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 |---|---|---|---|
 | `sequentialRead` | true(派生图) | `media/derive.ts` | 流式读取降低常规格式峰值 |
 | 找相似(`server/similar`) | 内存索引预算 = 内存上限 3%(8~96MB),每图 24B;粗筛阈值 64 位前缀距离 ≤22,候选 ≤400,结果 ≤200;流式扫描每页 4000、预算 2.5s(压力 high 1.2s);排名缓存 90s、≤40 条;接口 60 次/分钟;索引器批量 4~48(AIMD)、启动延迟 30s、空闲 5 分钟轮询 | `server/similar/index.ts`、`lib/phash.ts` | 无环境变量:全部按内存上限 / 图片数 / 压力状态自动分档 |
+| 相册对比(`similar/compare.ts`) | 每侧 ≤10000 张;就地补指纹 ≤600 / 次;像素复核 ≤4000 对(分块差 >22 或均差 >10 视为差分);结果 >256KB 写 `DATA_DIR/reports/`(24h);限流 10 次/分钟 |
+| 设备识别(`devices.ts`) | 设备 Cookie 400 天;每账户 ≤50 台(超额淘汰最新登记的) |
 | 图库长列表数据窗口 | live 条目上限:省电档或 ≤2GB 内存 400、≤4GB 640、默认 880、≥8GB 1280(按 80 一页淘汰);淘汰时与视口 / 查看器当前图保持 ≥40 条;收藏状态表 `favstore` ≤4000 条(旧的先丢) | `lib/gallery-window.ts#liveCap`、`Gallery.tsx#EVICT_MARGIN`、`lib/favstore.ts#FAV_MAP_CAP` | — |
 | `sharp.cache` | false | `media/derive.ts` 模块加载时 | 关闭 libvips 操作缓存(线程数由 `SHARP_CONCURRENCY` 控制) |
 | preview / thumb WebP 质量 | 84 / 84;thumb 高度上限 = 2×`THUMB_WIDTH` | `media/derive.ts#makeDerived` | — |

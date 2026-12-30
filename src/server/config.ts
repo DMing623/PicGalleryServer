@@ -339,4 +339,6 @@ export const dirs = {
   jobs: path.join(config.dataDir, "jobs"),
   /** 打包分享产物(.zip),按过期时间自动清除 */
   shares: path.join(config.dataDir, "shares"),
+  /** 相似度对比的大结果文件(JSON,24 小时后清理) */
+  reports: path.join(config.dataDir, "reports"),
 };
