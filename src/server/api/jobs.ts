@@ -183,15 +183,15 @@ route("DELETE", "/shares/:id", "share", async (ctx) => {
 /* ---------- 全局横幅(需点击确认才消失) ---------- */
 
 /** 未确认横幅:?limit=1~200(默认 50)&cursor=<上一页 nextCursor>;返回 {items,total,nextCursor}。成功类 24 小时后自动过期 */
-route("GET", "/banners", "user", async (ctx) => listBanners(ctx.user!.id, { limit: intParam(ctx.q.get("limit"), 50, 1, 200), cursor: ctx.q.get("cursor") }));
+route("GET", "/banners", "user", async (ctx) => listBanners(ctx.user!.id, { limit: intParam(ctx.q.get("limit"), 50, 1, 200), cursor: ctx.q.get("cursor"), sid: ctx.user!.sid }));
 
 /** 全部确认:body 可带 {kind:"success|error|info"} 只确认某类、{before:ISO} 只确认该时刻之前的 */
 route("POST", "/banners/ack-all", "user", async (ctx) => {
   const b = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
-  return { acked: await ackAllBanners(ctx.user!.id, { kind: typeof b.kind === "string" ? b.kind : null, before: typeof b.before === "string" ? b.before : null }) };
+  return { acked: await ackAllBanners(ctx.user!.id, { kind: typeof b.kind === "string" ? b.kind : null, before: typeof b.before === "string" ? b.before : null, sid: ctx.user!.sid }) };
 });
 
 route("POST", "/banners/:id/ack", "user", async (ctx) => {
-  if (!(await ackBanner(ctx.user!.id, ctx.params.id))) throw E.notFound("横幅不存在");
+  if (!(await ackBanner(ctx.user!.id, ctx.params.id, ctx.user!.sid))) throw E.notFound("横幅不存在");
   return { acked: true };
 });

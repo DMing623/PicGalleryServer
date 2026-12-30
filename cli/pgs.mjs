@@ -106,6 +106,15 @@ if (flags.version) {
 }
 
 const CRED_FILE = path.join(process.env.HOME ?? ".", ".config", "pgs", "credentials.json");
+// 设备令牌单独保存(logout 不删):否则每次重新登录都会被当成新设备并触发告警
+const DEVICE_FILE = path.join(path.dirname(CRED_FILE), "devices.json");
+function readDevices() {
+  try {
+    return JSON.parse(fs.readFileSync(DEVICE_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
 const trimUrl = (u) => String(u).replace(/\/+$/, "");
 
 function readCredFile() {
@@ -163,6 +172,8 @@ const AUTH = TOKEN ? `Bearer ${TOKEN}` : "Basic " + Buffer.from(`${USER}:${PASS}
 async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) {
   // 登录请求自带用户名/密码,不附带 Authorization(避免过期/失效的旧凭据干扰)
   const headers = p === "/auth/login" ? {} : { authorization: AUTH };
+  headers["user-agent"] = `pgs-cli/${VERSION}`;
+  if (p === "/auth/login" && readDevices()[BASE]) headers.cookie = `pgs_device=${readDevices()[BASE]}`;
   let payload = body;
   if (body instanceof Uint8Array) {
     headers["content-type"] = "application/octet-stream"; // 分片上传:原始二进制
@@ -196,6 +207,11 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
           continue;
         }
         throw e;
+      }
+      const device = p === "/auth/login" && /pgs_device=([A-Za-z0-9_-]+)/.exec(res.headers.get("set-cookie") ?? "");
+      if (device) {
+        fs.mkdirSync(path.dirname(DEVICE_FILE), { recursive: true });
+        fs.writeFileSync(DEVICE_FILE, JSON.stringify({ ...readDevices(), [BASE]: device[1] }, null, 2), { mode: 0o600 });
       }
       return j.data;
     } catch (e) {

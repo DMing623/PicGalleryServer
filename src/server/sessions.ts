@@ -13,11 +13,11 @@ const CACHE_MS = 15_000;
 const TOUCH_MS = 5 * 60_000;
 const cache = new Map<string, { ok: boolean; at: number; seen: number }>();
 
-export async function createSession(userId: string, ua: string, ip: string): Promise<string> {
+export async function createSession(userId: string, ua: string, ip: string, deviceId: string | null = null): Promise<string> {
   const id = randomUUID();
   const now = new Date();
   await db.delete(sessions).where(and(eq(sessions.userId, userId), lt(sessions.expiresAt, now)));
-  await db.insert(sessions).values({ id, userId, ua: ua.slice(0, 300), ip: ip.slice(0, 80), createdAt: now, lastSeenAt: now, expiresAt: new Date(now.getTime() + config.sessionDays * 86400_000) });
+  await db.insert(sessions).values({ id, userId, deviceId, ua: ua.slice(0, 300), ip: ip.slice(0, 80), createdAt: now, lastSeenAt: now, expiresAt: new Date(now.getTime() + config.sessionDays * 86400_000) });
   return id;
 }
 
@@ -56,4 +56,20 @@ export async function revokeSession(userId: string, sid: string): Promise<boolea
 export async function revokeAllSessions(userId: string): Promise<void> {
   await db.delete(sessions).where(eq(sessions.userId, userId));
   cache.clear();
+}
+
+/** 下线某台设备上的全部会话 */
+export async function revokeSessionsOfDevice(userId: string, deviceId: string): Promise<void> {
+  await db.delete(sessions).where(and(eq(sessions.userId, userId), eq(sessions.deviceId, deviceId)));
+  cache.clear();
+}
+
+/** 升级前的会话(没有 deviceId)返回其创建时间,否则 null */
+export async function unboundSince(sid: string): Promise<Date | null> {
+  const [row] = await db.select({ d: sessions.deviceId, at: sessions.createdAt }).from(sessions).where(eq(sessions.id, sid)).limit(1);
+  return row && !row.d ? row.at : null;
+}
+
+export async function bindSessionDevice(sid: string, deviceId: string): Promise<void> {
+  await db.update(sessions).set({ deviceId }).where(eq(sessions.id, sid));
 }

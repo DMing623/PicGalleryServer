@@ -11,6 +11,7 @@ import GateTab from "./GateTab";
 import NoticeTab from "./NoticeTab";
 import OtherTab from "./OtherTab";
 import PermissionsTab from "./PermissionsTab";
+import PrefsTab from "./PrefsTab";
 import ShareTab from "./ShareTab";
 import SystemTab from "./SystemTab";
 import { SetIcon, type IconName } from "./ui";
@@ -47,13 +48,14 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const all: GroupDef[] = [
     {
       id: "site", label: "站点管理", icon: "appearance", nav: "管理", title: "站点管理",
-      desc: "站点外观与启动页、入口门禁,以及访问相关的下载密钥、用户与权限。",
+      desc: "站点外观、入口门禁、下载密钥、用户与权限,以及登录设备与通知偏好。",
       secs: [
         { id: "appearance", label: "外观与启动页", desc: "站点名称与图标(同时用于 PWA)、主题配色、明暗模式与启动动画。", ok: can("settings"), node: (on) => <AppearanceTab active={on} /> },
         { id: "gate", label: "入口门禁", desc: "游客进入公开图库前的小游戏 / 星座暗号验证,以及通行证管理。", ok: can("settings"), node: (on) => <GateTab active={on} /> },
         { id: "keys", label: "下载密钥", desc: "持有密钥才能下载原图 / 原视频;全局密钥只在创建时显示一次。", ok: can("keys"), node: () => <KeysTab /> },
         { id: "users", label: "用户管理", desc: "添加账户、分配称号、禁用或重置密码。", ok: can("users"), node: () => <UsersTab /> },
         { id: "perms", label: "权限管理", desc: "逐项决定每个功能由哪些称号拥有。", ok: can("perms"), node: () => <PermissionsTab /> },
+        { id: "prefs", label: "其他设置", desc: "当前账户的登录设备(新设备告警),以及本机的通知偏好。", ok: !!me?.user, node: (on) => <PrefsTab active={on} /> },
       ],
     },
     {
@@ -78,7 +80,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     {
       id: "other", label: "其他", icon: "other", nav: "更多", title: "其他",
       desc: "附加工具:AI 生图、Prompt 记录。",
-      secs: [{ id: "other", label: "其他", desc: "", ok: !!me?.user || can("settings") || can("imagegen"), node: () => <OtherTab /> }],
+      secs: [{ id: "other", label: "其他", desc: "", ok: can("imagegen"), node: () => <OtherTab /> }],
     },
     {
       id: "about", label: "关于", icon: "about", nav: "更多", title: "关于",
@@ -188,7 +190,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
             </span>
             <div className="min-w-0">
               <h1 className="set-pagehead-title">{cur.title}</h1>
-              <p className="set-pagehead-desc">{cur.secs.length > 1 && curSec?.desc ? curSec.desc : cur.desc}</p>
+              <p className="set-pagehead-desc">{curSec?.desc || cur.desc}</p>
             </div>
           </header>
         )}

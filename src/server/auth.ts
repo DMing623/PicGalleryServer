@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { extendSession, revokeAllSessions, sessionAlive } from "./sessions";
+import { forgetAllDevices, noteBasicClient } from "./devices";
 import { config } from "./config";
 import { isRole, ROLES, type Perm, type Role } from "@/lib/perms";
 import { E } from "./http";
@@ -234,7 +235,9 @@ export async function authenticate(req: Request, ip = "local"): Promise<AuthUser
       const decoded = Buffer.from(value.trim(), "base64").toString("utf8");
       const i = decoded.indexOf(":");
       if (i < 0) return null;
-      return verifyCredentials(decoded.slice(0, i), decoded.slice(i + 1), ip);
+      const u = await verifyCredentials(decoded.slice(0, i), decoded.slice(i + 1), ip);
+      if (u) await noteBasicClient(u, req, ip).catch((e) => console.warn("[auth] 记录 Basic 客户端失败:", (e as Error).message));
+      return u;
     }
   }
   const cookie = cookieValue(req.headers.get("cookie"), SESSION_COOKIE);
@@ -312,6 +315,7 @@ export async function syncEnvAdmin(): Promise<void> {
         }
       }
       await db.update(users).set(patch).where(eq(users.id, envRow.id));
+      if (patch.passwordHash) await forgetAllDevices(envRow.id);
     }
   } else {
     const [same] = await db.select().from(users).where(eq(users.username, config.adminUser)).limit(1);

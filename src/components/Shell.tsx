@@ -152,7 +152,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   });
 
   const canImagegen = can("imagegen");
-  const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share", "imagegen"].some((p) => can(p));
+  // 任何登录账户都有「站点管理 → 其他设置」(登录设备 / 通知偏好),所以底栏都显示「设置」
+  const canSettings = !!me?.user || ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share", "imagegen"].some((p) => can(p));
 
   useEffect(() => {
     setMounted((prev) => {
