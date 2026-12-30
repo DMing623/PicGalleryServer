@@ -1098,6 +1098,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 缓存 TTL | 相册树 10s、相册统计 5s、`/media-timeline` 与 `/media-days` 5s(按可见相册集合分桶,`async-cache.ts#keyedAsyncCache`)、水印短码反查索引 30s、黑名单外部键 5s、`/status` 5s、ffmpeg 探测 60s、Basic 认证 60s、用户对象 15s | `albums.ts` `blocklist.ts` `api/admin.ts` `auth.ts` | — |
 | 流式大图低内存通道 | `LARGE_STREAM_COEFS`:derive = 210MB + 0.25MB/MP,hd-miss = 330MB + 0.25MB/MP(v1.6.6 按 490MP 真实扫描图实测重标定,此前 40MB + 1.0MB/MP 在 512MB~1GB 容器里把 490MP 估成 530MB 而误拒);`streamSafe` 判定:JPEG SOF0/1·8 位·1/3 分量、PNG 非隔行、TIFF 条带/瓦片未压缩块 ≤32MB(`TIFF_STREAM_BLOCK_BYTES`)·非 CMYK·8/16 位 | `media/estimate.ts` / `media/headers.ts` | 数百 MB 艺术扫描图不再被误判超限 |
 | 软删除宽限期 `MISSING_GRACE_MS` | 7 天 | `albums.ts` | — |
+| 删除相册前等待扫描 `DELETE_SCAN_WAIT_MS` | 60s | `albums.ts` | 超时返回 409 |
 | 原图原画预览(仅 admin) | 切片 512px;direct 阈值 ≤16MP 且 ≤48MB(多帧动图一律 direct);切片缓存 `cache/orig/` ≤8GB、3 天未访问过期、遗留 `.tmp-*` 30 分钟清除;失败任务保留 10 分钟;生成串行(`limiter(1,"orig")`)并按 `hardLimitMB(true)` 做内存准入、等待 ≤180s | `hd/original.ts` / `hd/origcache.ts` | 调整需同步 §7.6.1 |
 | 黑名单失效记录自动清理 | 每 10 分钟检测,连续 2 次确认源文件缺失才删(`BLOCKLIST_PRUNE_INTERVAL_MS` / `BLOCKLIST_PRUNE_STRIKES`) | `blocklist.ts` / `ready.ts` | — |
 | 扫描并发 / 探测并发 | 目录项 `stat` 8 路 / `probeLimiter` 4 路 | `albums.ts` / `queue.ts` | — |

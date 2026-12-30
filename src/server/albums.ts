@@ -1060,7 +1060,19 @@ async function deleteDavAlbum(t: Tree, a: AlbumRow, opts: { purge: boolean; user
   }
 }
 
-export async function deleteAlbum(code: string, opts: { media: "move" | "delete"; purge: boolean; user?: AuthUser | null }) {
+type DeleteAlbumOpts = { media: "move" | "delete"; purge: boolean; user?: AuthUser | null };
+
+export async function deleteAlbum(code: string, opts: DeleteAlbumOpts) {
+  const release = await lockScansForDelete(code);
+  try {
+    invalidateAlbums(); // 扫描刚结束:丢掉缓存,按最新的子相册树删除
+    return await deleteAlbumLocked(code, opts);
+  } finally {
+    release();
+  }
+}
+
+async function deleteAlbumLocked(code: string, opts: DeleteAlbumOpts) {
   const t = await loadTree();
   const a = t.byCode.get(code);
   if (!a) throw E.notFound("相册不存在");
@@ -1792,6 +1804,42 @@ async function scanDavOne(a: AlbumRow, recursive: boolean, s: ScanState, depth: 
   await db.update(albums).set({ lastScanAt: new Date() }).where(eq(albums.id, a.id));
 }
 
+/** 与 a 的扫描互斥的其它相册:子孙、祖先,以及物理路径与之互相包含的挂载相册 */
+function scanRelated(t: Tree, a: AlbumRow): Set<string> {
+  const dav = isDavAlbum(a);
+  const related = new Set<string>(descendants(t, a.id).filter((id) => id !== a.id).map((id) => t.byId.get(id)?.code ?? ""));
+  for (let p = a.parentId ? t.byId.get(a.parentId) : undefined; p; p = p.parentId ? t.byId.get(p.parentId) : undefined) related.add(p.code);
+  for (const r of t.rows) {
+    if (!dav && a.rootPath && r.id !== a.id && r.kind === "mounted" && r.rootPath && (within(r.rootPath, a.rootPath) || within(a.rootPath, r.rootPath))) {
+      related.add(r.code);
+    }
+  }
+  return related;
+}
+
+const DELETE_SCAN_WAIT_MS = 60_000;
+
+/**
+ * 删除相册前等相关扫描结束并占住扫描锁,返回释放函数。
+ * 挂载接口返回时首次扫描仍在后台:此时直接删除会漏掉尚未入库的文件(purge 返回成功但源文件还在),
+ * 扫描也可能在删除过程中继续写记录。超时返回 409。
+ */
+async function lockScansForDelete(code: string): Promise<() => void> {
+  const deadline = Date.now() + DELETE_SCAN_WAIT_MS;
+  for (;;) {
+    const t = await loadTree();
+    const a = t.byCode.get(code);
+    if (!a) throw E.notFound("相册不存在");
+    // 检查与占位之间不能有 await
+    if (![code, ...scanRelated(t, a)].some((c) => scanLocks.has(c))) {
+      scanLocks.add(code);
+      return () => void scanLocks.delete(code);
+    }
+    if (Date.now() >= deadline) throw E.conflict("该相册(或其父/子相册)正在扫描中,请等扫描完成后再删除");
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 export async function scanAlbum(code: string, recursive = true): Promise<ScanState> {
   // 竞态修复:先同步占位再 await。原先在 await loadTree() 之后才检查 running,
   // 多个并发请求会同时通过检查,导致同一目录被并行扫描(重复建相册/重复入队)。
@@ -1806,13 +1854,7 @@ export async function scanAlbum(code: string, recursive = true): Promise<ScanSta
     if (!dav && (a.kind !== "mounted" || !a.rootPath)) throw E.badRequest("只有挂载的目录相册(含 WebDAV 相册)可以扫描");
     // 互斥范围是整棵相册树与物理路径包含链:祖先正在递归扫描、或子孙正在扫描时,同一目录会被两个任务并发处理
     // (重复建相册/重复入队/重复标记缺失),所以祖先、子孙或物理路径重叠的挂载相册任一在扫描都拒绝
-    const related = new Set<string>(descendants(t, a.id).filter((id) => id !== a.id).map((id) => t.byId.get(id)?.code ?? ""));
-    for (let p = a.parentId ? t.byId.get(a.parentId) : undefined; p; p = p.parentId ? t.byId.get(p.parentId) : undefined) related.add(p.code);
-    for (const r of t.rows) {
-      if (!dav && r.id !== a.id && r.kind === "mounted" && r.rootPath && (within(r.rootPath, a.rootPath!) || within(a.rootPath!, r.rootPath))) {
-        related.add(r.code);
-      }
-    }
+    const related = scanRelated(t, a);
     for (const c of related) {
       if (c && scanLocks.has(c)) {
         throw E.conflict("该相册的父相册或子相册正在扫描中");

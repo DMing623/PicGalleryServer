@@ -227,7 +227,7 @@ node cli/pgs.mjs key file <id> --ttl 24h
 | `GET /albums/:code/status` | public | — | 扫描状态 |
 | `PATCH /albums/:code` | album.manage | body `{name?, description?, visibility?, cascade?, readonly?, parent?(null=root), pinned?, coverId?, sortOrder?}` | 挂载相册的 `readonly/visibility/parent/cascade` 另需 `album.mount` |
 | `POST /albums/:code/order` | album.manage | body `{order}` | 同级序号 ≥ order 的自动 +1 |
-| `DELETE /albums/:code` | album.manage | `?media=move\|delete`(默认 move), `?purge=1` | `purge` 或受管相册 `media=delete` 需 `media.purge`;挂载相册移除需 `album.mount` |
+| `DELETE /albums/:code` | album.manage | `?media=move\|delete`(默认 move), `?purge=1` | `purge` 或受管相册 `media=delete` 需 `media.purge`;挂载相册移除需 `album.mount`;相关扫描进行中会先等待其结束,超过 60 秒返回 409 |
 | `POST /albums/:code/scan` | album.mount | `?recursive=1`(默认), `?wait=1` | `wait` 同步返回结果,否则后台启动并返回 `{started,state}`;扫描冲突 409 |
 
 **相册可见性**:`visibility` 只有 `public|private`;实际是否对游客公开由 `effectivePublic` 决定(自身 public **且**所有祖先 public)。
