@@ -126,6 +126,9 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** 未保存的备注草稿(仅内存,按文件 id):查看器关闭 / 列表变化后重新编辑仍可找回 */
+const noteDrafts = new Map<string, string>();
+
 export default function Viewer({
   items, index, setIndex, onClose, onRemoved, onRenamed, onNoteChanged, hasMore,
 }: {
@@ -163,6 +166,19 @@ export default function Viewer({
   /** 弹窗是直接以编辑状态打开的(「添加备注」):取消编辑时直接关闭弹窗 */
   const noteDirect = useRef(false);
   const [note, setNote] = useState("");
+  /**
+   * 草稿保护:详情请求可能晚到(弱网)或反复到达(处理中轮询),绝不能覆盖用户正在输入的内容。
+   * noteBase = 草稿初始化时的服务端值;只有草稿与它一致(没动过)才跟随服务端刷新。
+   */
+  const noteEditRef = useRef(false);
+  const noteBase = useRef("");
+  /** 正在提交中的备注(mediaId → 文本):提交期间返回的旧详情以它为准 */
+  const savingNotes = useRef(new Map<string, string>());
+  const syncNote = useCallback((serverNote: string) => {
+    const base = noteBase.current;
+    noteBase.current = serverNote;
+    setNote((draft) => (noteEditRef.current && draft !== base ? draft : serverNote));
+  }, []);
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [renameErr, setRenameErr] = useState("");
@@ -178,6 +194,9 @@ export default function Viewer({
   useEffect(() => {
     curIdRef.current = cur.id;
   }, [cur.id]);
+  useEffect(() => {
+    noteEditRef.current = noteEdit;
+  }, [noteEdit]);
   useEffect(() => {
     noteOpenRef.current = noteOpen;
   }, [noteOpen]);
@@ -201,31 +220,35 @@ export default function Viewer({
       const cached = detailCache.current.get(targetId);
       if (cached && cached.status !== "pending") {
         setD(cached);
-        setNote(cached.note);
+        syncNote(cached.note);
         setErr("");
         return;
       }
     }
     try {
-      const x = await api<Detail>(`/media/${targetId}`);
+      let x = await api<Detail>(`/media/${targetId}`);
       if (req !== loadReqId.current) return;
+      const saving = savingNotes.current.get(targetId);
+      if (saving !== undefined) x = { ...x, note: saving };
       if (detailCache.current.size >= 30) {
         const oldest = detailCache.current.keys().next().value;
         if (oldest) detailCache.current.delete(oldest);
       }
       detailCache.current.set(targetId, x);
       setD(x);
-      setNote(x.note);
+      syncNote(x.note);
       setErr("");
     } catch (e) {
       if (req === loadReqId.current) setErr((e as Error).message);
     }
-  }, [cur.id]);
+  }, [cur.id, syncNote]);
 
   useEffect(() => {
     const cached = detailCache.current.get(cur.id);
     setD(cached ?? null);
-    if (cached) setNote(cached.note);
+    noteEditRef.current = false;
+    noteBase.current = cached?.note ?? "";
+    setNote(cached?.note ?? "");
     setNoteOpen(false);
     setNoteEdit(false);
     setNoteErr("");
@@ -313,11 +336,16 @@ export default function Viewer({
     setNoteErr("");
     setErr("");
     onNoteChanged?.(id, text.length > 0);
+    noteDrafts.delete(id);
+    noteBase.current = text;
+    savingNotes.current.set(id, text);
     try {
       const x = await api<Detail>(`/media/${id}`, { method: "PATCH", json: { note: text } });
       detailCache.current.set(id, x);
       setD((prev) => (prev && prev.id === id ? x : prev));
     } catch (e) {
+      noteDrafts.set(id, text);
+      noteBase.current = before.note;
       detailCache.current.set(id, before);
       onNoteChanged?.(id, before.note.length > 0);
       setD((prev) => (prev && prev.id === id ? before : prev));
@@ -328,16 +356,39 @@ export default function Viewer({
         setNoteEdit(true);
         setNoteErr(`备注保存失败:${(e as Error).message}`);
       } else {
-        void dlg.alert(`「${before.filename}」的备注保存失败:${(e as Error).message}`, "备注保存失败");
+        void dlg.alert(`「${before.filename}」的备注保存失败:${(e as Error).message}(草稿已保留,重新打开编辑即可)`, "备注保存失败");
       }
+    } finally {
+      if (savingNotes.current.get(id) === text) savingNotes.current.delete(id);
     }
+  }
+
+  /** 进入编辑时装载草稿:有上次没保存的内容(弱网刷新 / 列表变化导致弹窗关闭)则恢复 */
+  function loadDraft() {
+    if (!d) return;
+    const server = d.note ?? "";
+    const kept = noteDrafts.get(d.id);
+    noteBase.current = server;
+    noteEditRef.current = true;
+    setNote(kept ?? server);
+    setNoteErr(kept !== undefined && kept !== server ? "已恢复上次未保存的草稿(点「取消」可放弃)" : "");
+  }
+
+  function onNoteDraft(v: string) {
+    setNote(v);
+    if (!d) return;
+    if (v === (d.note ?? "")) noteDrafts.delete(d.id);
+    else noteDrafts.set(d.id, v);
   }
 
   /** 打开备注弹窗(edit=true 直接进入编辑) */
   function openNote(edit: boolean) {
     if (!d) return;
-    setNote(d.note ?? "");
-    setNoteErr("");
+    if (edit && d.canEdit) loadDraft();
+    else {
+      setNote(d.note ?? "");
+      setNoteErr("");
+    }
     noteDirect.current = edit && !!d.canEdit;
     setNoteEdit(edit && !!d.canEdit);
     setNoteOpen(true);
@@ -357,6 +408,7 @@ export default function Viewer({
 
   async function closeNote() {
     if (!(await confirmDiscard())) return;
+    if (noteEdit) noteDrafts.delete(cur.id);
     setNoteOpen(false);
     setNoteEdit(false);
     setNoteErr("");
@@ -365,6 +417,7 @@ export default function Viewer({
 
   async function cancelNoteEdit() {
     if (!(await confirmDiscard())) return;
+    noteDrafts.delete(cur.id);
     setNote(d?.note ?? "");
     setNoteErr("");
     if (noteDirect.current) {
@@ -872,10 +925,9 @@ export default function Viewer({
           canEdit={!!d.canEdit}
           error={noteErr}
           suspendKeys={noteConfirming}
-          onDraft={setNote}
+          onDraft={onNoteDraft}
           onEdit={() => {
-            setNote(d.note ?? "");
-            setNoteErr("");
+            loadDraft();
             noteDirect.current = false;
             setNoteEdit(true);
           }}
