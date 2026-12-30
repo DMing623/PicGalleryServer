@@ -6,6 +6,7 @@ import { api, qs } from "@/lib/api";
 import { duration as fmtDuration } from "@/lib/format";
 import { remainText } from "./ShareDialog";
 import ZoomStage from "./ZoomStage";
+import Markdown from "./Markdown";
 import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 import { useBodyLock } from "@/lib/modal-lock";
 
@@ -190,7 +191,7 @@ function DownloadButton({ token, id }: { token: string; id: string }) {
   if (!useContext(DownloadCtx)) return null;
   return (
     <button
-      className="btn absolute bottom-4 right-4 z-[220] !py-1 text-xs"
+      className="btn absolute bottom-4 left-4 z-[220] !py-1 text-xs"
       onClick={() => {
         const key = window.prompt("输入该分享的下载密钥");
         if (key) window.location.assign(`/api/v1/share/${token}/m/${id}/file${qs({ key: key.trim() })}`);
@@ -493,7 +494,7 @@ export default function ShareView({ token }: { token: string }) {
             {a.hiddenChildCount === 0 && a.hiddenTotal > 0 && `(下级另有 ${a.hiddenTotal} 个隐藏相册未分享)`}
           </span>
         </nav>
-        {a.description && <p className="muted mt-1 break-words text-sm">{a.description}</p>}
+        {a.description && <Markdown text={a.description} className="muted mt-1 break-words text-sm" />}
 
         {a.children.length > 0 && (
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">

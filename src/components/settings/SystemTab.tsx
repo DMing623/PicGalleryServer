@@ -269,7 +269,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
         <Stat label="待处理 / 失败" value={`${c.pending} / ${c.failed}`} />
         <Stat label="未归类" value={c.unsorted} />
         <Stat label="本地磁盘剩余" value={s.disk ? `${bytes(s.disk.freeBytes)} / ${bytes(s.disk.totalBytes)}` : "N/A"} />
-        {s.capacity && <Stat label="预计可用天数" value={`${{ green: "🟢", yellow: "🟡", red: "🔴" }[s.capacity.level]} ${s.capacity.daysLeft === null ? "—" : `${s.capacity.daysLeft} 天`}`} />}
+        {s.capacity && <Stat label="预计可用天数" value={`${{ green: "🟢", yellow: "🟡", red: "🔴" }[s.capacity.level]} ${s.capacity.daysLeft === null ? "—" : s.capacity.daysLeft > 3650 ? "超过 10 年" : `${s.capacity.daysLeft} 天`}`} />}
         {s.similar && <Stat label="相似指纹" value={`${s.similar.indexed} / ${s.similar.total}`} />}
         {corrupt && (
           <CorruptCard
