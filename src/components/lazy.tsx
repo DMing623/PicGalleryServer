@@ -12,18 +12,34 @@
  */
 import { isConstrainedConn, type ConnLike } from "@/lib/perf-boot";
 import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
 import { isLite } from "@/lib/perf-tier";
 
-const Skeleton = () => <div className="panel mx-3 mt-3 h-40 rounded-2xl" aria-hidden />;
+/**
+ * 路由级视图的加载占位:前 400ms 什么都不画(代码已预取时只需一个微任务,画占位框会「闪一下」),
+ * 确实慢时才显示与全站一致的「加载中…」。所有性能档位行为相同。
+ */
+function ViewLoading() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 400);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="min-h-[40vh]" aria-busy="true">
+      {slow && <p className="muted py-10 text-center text-sm">加载中…</p>}
+    </div>
+  );
+}
 
 export const LazyViewer = dynamic(() => import("./Viewer"), { ssr: false });
 export const LazyAlbumPickerDialog = dynamic(() => import("./AlbumPickerDialog"), { ssr: false });
 export const LazyPackDialog = dynamic(() => import("./PackDialog"), { ssr: false });
 export const LazyUploadDialog = dynamic(() => import("./UploadDialog"), { ssr: false });
-export const LazySettingsView = dynamic(() => import("./settings/SettingsView"), { ssr: false, loading: Skeleton });
-export const LazyImageStudio = dynamic(() => import("./studio/ImageStudio"), { ssr: false, loading: Skeleton });
+export const LazySettingsView = dynamic(() => import("./settings/SettingsView"), { ssr: false, loading: ViewLoading });
+export const LazyImageStudio = dynamic(() => import("./studio/ImageStudio"), { ssr: false, loading: ViewLoading });
 export const LazySimilarDialog = dynamic(() => import("./similar/SimilarDialog"), { ssr: false });
-export const LazyPromptLibrary = dynamic(() => import("./prompts/PromptLibrary"), { ssr: false, loading: Skeleton });
+export const LazyPromptLibrary = dynamic(() => import("./prompts/PromptLibrary"), { ssr: false, loading: ViewLoading });
 
 type Loader = () => Promise<unknown>;
 const LOADERS: Record<string, Loader> = {
@@ -31,17 +47,28 @@ const LOADERS: Record<string, Loader> = {
   picker: () => import("./AlbumPickerDialog"),
   upload: () => import("./UploadDialog"),
   settings: () => import("./settings/SettingsView"),
+  studio: () => import("./studio/ImageStudio"),
+  prompts: () => import("./prompts/PromptLibrary"),
 };
 
-/** 空闲时预取;省电档 / 省流量 / 带宽低于 4G 档(下行 ≤ 0.7 Mbps)直接跳过 */
+/**
+ * 空闲时预取代码块(只下载解析,不渲染)。省电档也照常预取(否则首次点开设置 / 详情会出现空白等待,与完整档行为不一致),
+ * 只是等待更久、逐个加载以避开首屏;省流量 / 慢网络(下行 ≤ 0.7 Mbps 等)仍跳过。
+ */
 export function preloadIdle(...names: Array<keyof typeof LOADERS>): void {
   if (typeof window === "undefined") return;
   const conn = (navigator as Navigator & { connection?: ConnLike }).connection;
-  if (isLite() || isConstrainedConn(conn)) return;
+  if (isConstrainedConn(conn)) return;
+  const lite = isLite();
   const run = () => {
-    for (const n of names) void LOADERS[n]?.().catch(() => undefined);
+    if (!lite) {
+      for (const n of names) void LOADERS[n]?.().catch(() => undefined);
+      return;
+    }
+    // 省电档:串行加载,一个解析完再取下一个,避免集中占用主线程
+    void names.reduce<Promise<unknown>>((p, n) => p.then(() => LOADERS[n]?.()).catch(() => undefined), Promise.resolve());
   };
   const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
-  if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: 5000 });
+  if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: lite ? 8000 : 5000 });
   else setTimeout(run, 2500);
 }

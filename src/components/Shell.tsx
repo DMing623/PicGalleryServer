@@ -151,6 +151,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     settings: false,
   });
 
+  const canImagegen = can("imagegen");
   const canSettings = ["settings", "album.manage", "notice.publish", "media.delete", "keys", "users", "perms", "status", "share", "imagegen"].some((p) => can(p));
 
   useEffect(() => {
@@ -167,22 +168,20 @@ export default function Shell({ children }: { children: ReactNode }) {
   // 首屏就绪后在浏览器空闲帧后台预挂载其余底栏标签页,首次点击即可同帧秒开
   useEffect(() => {
     if (appLoading) return;
-    const t = setTimeout(() => {
-      setMounted((prev) => {
-        // 省电档不预挂载其余标签页(省内存与首屏后的主线程时间),首次点击时再挂载并保活
-        const lite = isLite();
-        const next = {
-          home: true,
-          albums: prev.albums || !lite,
-          settings: prev.settings || (canSettings && !lite),
-        };
-        return next.home === prev.home && next.albums === prev.albums && next.settings === prev.settings ? prev : next;
-      });
-    }, 150);
-    // 查看器 / 选择相册 / 上传弹窗 / 设置页的代码在空闲时预取(省电档与慢网络自动跳过)
-    preloadIdle("viewer", "picker", "upload", ...(canSettings ? (["settings"] as const) : []));
+    // 所有性能档位都预挂载(切换行为一致,不出现空白占位);省电档只是推迟更久,避开首屏主线程高峰
+    const t = setTimeout(
+      () => {
+        setMounted((prev) => {
+          const next = { home: true, albums: true, settings: prev.settings || canSettings };
+          return next.home === prev.home && next.albums === prev.albums && next.settings === prev.settings ? prev : next;
+        });
+      },
+      isLite() ? 1500 : 150,
+    );
+    // 查看器 / 选择相册 / 上传弹窗 / 设置页等代码在空闲时预取(仅慢网络与省流量时跳过)
+    preloadIdle("viewer", "picker", "upload", ...(canSettings ? (["settings"] as const) : []), ...(canImagegen ? (["studio", "prompts"] as const) : []));
     return () => clearTimeout(t);
-  }, [appLoading, canSettings]);
+  }, [appLoading, canSettings, canImagegen]);
 
   // 切换主视图时在浏览器绘制前同步恢复目标页的滚动位置
   useIsoLayoutEffect(() => {
