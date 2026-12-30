@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { GAME_IDS, GAME_LABELS, LEVEL_NAMES, gameParams, verifyGame, type GameId } from "@/lib/gate-games";
 import { SEQ_MAX, validSequence } from "@/lib/zodiac";
 import type { AuthUser } from "./auth";
 import { signToken, verifyToken } from "./auth";
 import { config } from "./config";
 import { ApiError, E } from "./http";
+import { clientIp } from "./router";
 import { getSite, patchSite, type GateSetting } from "./settings";
 
 /**
@@ -42,12 +43,25 @@ export function isGateExempt(parts: string[]): boolean {
   return EXEMPT.has(parts[0] ?? "");
 }
 
+/** 通行证绑定来源(S5,GATE_BIND):ua = 浏览器标识;ip = IPv4 /24 或 IPv6 /64;off = 不绑定 */
+function originHash(req: Request): string | null {
+  if (config.gateBind === "off") return null;
+  let src = req.headers.get("user-agent") ?? "";
+  if (config.gateBind === "ip") {
+    const ip = clientIp(req);
+    src = ip.includes(":") && !ip.includes(".") ? ip.split(":").slice(0, 4).join(":") : ip.split(".").slice(0, 3).join(".");
+  }
+  return createHash("sha256").update(src).digest("hex").slice(0, 16);
+}
+
 /** 当前请求是否持有有效通行证(未过期且代数与设置一致) */
 export async function hasGatePass(req: Request): Promise<boolean> {
   const raw = cookieValue(req.headers.get("cookie"), GATE_COOKIE);
   if (!raw) return false;
-  const p = verifyToken<{ k?: string; e?: number }>(raw);
+  const p = verifyToken<{ k?: string; e?: number; o?: string }>(raw);
   if (!p || p.k !== "gp") return false;
+  const origin = originHash(req);
+  if (origin && p.o !== origin) return false;
   const site = await getSite();
   return (p.e ?? 0) === site.gate.epoch;
 }
@@ -65,11 +79,11 @@ export function gateDenied(): ApiError {
 }
 
 /** 发放通行证:返回 Set-Cookie 头值 */
-export async function issuePass(via: "game" | "sigil"): Promise<{ cookie: string; hours: number }> {
+export async function issuePass(via: "game" | "sigil", req: Request): Promise<{ cookie: string; hours: number }> {
   const site = await getSite();
   const hours = site.gate.passHours;
   const maxAge = hours * 3600;
-  const token = signToken({ k: "gp", e: site.gate.epoch, via, exp: Math.floor(Date.now() / 1000) + maxAge });
+  const token = signToken({ k: "gp", e: site.gate.epoch, via, o: originHash(req) ?? undefined, exp: Math.floor(Date.now() / 1000) + maxAge });
   return { cookie: gateCookie(token, maxAge), hours };
 }
 

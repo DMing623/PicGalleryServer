@@ -3,6 +3,7 @@
 
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
+import Markdown from "./Markdown";
 import { NoteCopyButton } from "./NotePanel";
 
 /** 相册备注上限(与服务端 `albums.ts#ALBUM_NOTE_MAX` 一致) */
@@ -105,7 +106,7 @@ export default function AlbumNote({ code, note, canEdit, onSaved }: { code: stri
               {err && <p className="mt-1 text-xs" style={{ color: "#c0392b" }}>{err}</p>}
             </div>
           ) : note ? (
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{note}</p>
+            <Markdown text={note} className="break-words text-sm leading-relaxed" />
           ) : (
             <p className="muted text-sm">还没有备注,点「编辑」添加。</p>
           )}

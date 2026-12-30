@@ -227,8 +227,15 @@ function credsAllowed(url: string, start: string): boolean {
   return s.protocol === "http:" && u.protocol === "https:";
 }
 
+const dav = { inflight: 0, lastError: null as null | { at: string; message: string } };
+/** 进行中的请求数与最近一次连接错误(P6,/status 展示) */
+export function davStatus() {
+  return { inflight: dav.inflight, lastError: dav.lastError };
+}
+
 async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: boolean; timeoutMs?: number } = {}): Promise<Response> {
   const { dir, timeoutMs, ...rest } = init;
+  dav.inflight++;
   try {
     const start = target(c, rel, dir);
     let url = start;
@@ -253,7 +260,10 @@ async function davFetch(c: DavCreds, rel: string, init: RequestInit & { dir?: bo
   } catch (e) {
     const err = e as Error & { cause?: { code?: string; message?: string } };
     const reason = err.cause?.code || err.cause?.message || err.message;
+    dav.lastError = { at: new Date().toISOString(), message: String(reason).slice(0, 200) };
     throw E.badRequest(`无法连接 WebDAV 服务器:${reason}`, "webdav_unreachable");
+  } finally {
+    dav.inflight--;
   }
 }
 

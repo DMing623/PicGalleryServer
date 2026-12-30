@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
-import { type JobDto, jobActive, jobFraction } from "@/lib/jobs";
+import { type JobDto, jobActive, jobFraction, groupBatches } from "@/lib/jobs";
 import { navigateApp, useApp } from "./AppProvider";
 import { useDialog } from "./DialogProvider";
 
@@ -29,6 +29,7 @@ export default function TaskCenter() {
   const dlg = useDialog();
   const uid = me?.user?.id ?? null;
   const [items, setItems] = useState<BannerDto[]>([]);
+  const [total, setTotal] = useState(0);
   const [jobs, setJobs] = useState<JobDto[]>([]);
   const [open, setOpen] = useState(false);
   const [acking, setAcking] = useState(false);
@@ -38,8 +39,9 @@ export default function TaskCenter() {
 
   const loadBanners = useCallback(async () => {
     try {
-      const r = await api<{ items: BannerDto[] }>("/banners");
+      const r = await api<{ items: BannerDto[]; total?: number }>("/banners");
       setItems((prev) => keepStable(prev, r.items));
+      setTotal(r.total ?? r.items.length);
     } catch {
       /* 网络抖动 */
     }
@@ -62,7 +64,7 @@ export default function TaskCenter() {
       for (const j of r.items) {
         if (!jobActive(j) && !handled.current.has(j.id)) {
           handled.current.add(j.id);
-          if ((j.kind === "extract" && j.status === "done") || (j.kind === "fetch" && j.status !== "failed")) refresh = true;
+          if ((j.kind === "extract" && j.status === "done") || ((j.kind === "fetch" || j.kind === "import") && j.status !== "failed")) refresh = true;
         }
       }
       if (refresh) {
@@ -122,7 +124,7 @@ export default function TaskCenter() {
     const stalled = j.kind === "extract" && j.status === "uploading";
     const downloading = j.kind === "extract" && j.status === "downloading";
     const extract = j.kind === "extract" && !downloading && !stalled;
-    const fetching = j.kind === "fetch";
+    const fetching = j.kind === "fetch" || j.kind === "import";
     const ok = await dlg.confirm({
       title: stalled ? "放弃未完成的上传?" : downloading ? "取消压缩包下载?" : extract ? "取消解压并删除压缩包?" : fetching ? "取消后台下载?" : "取消打包?",
       message: stalled
@@ -148,6 +150,20 @@ export default function TaskCenter() {
     window.dispatchEvent(new Event("pgs:jobs"));
   }
 
+  /** 全部确认:一次清掉所有待确认横幅(服务端按用户批量置已确认) */
+  async function ackAll() {
+    setAcking(true);
+    try {
+      await api("/banners/ack-all", { method: "POST", json: {} });
+      setItems([]);
+      setTotal(0);
+    } catch {
+      /* 失败则保留,用户可再次点击 */
+    } finally {
+      setAcking(false);
+    }
+  }
+
   async function ack(id: string) {
     setAcking(true);
     try {
@@ -171,7 +187,7 @@ export default function TaskCenter() {
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">{b.title}</div>
                 {b.body && <p className="mt-1 whitespace-pre-line break-words text-sm">{b.body}</p>}
-                {items.length > 1 && <p className="muted mt-1 text-xs">还有 {items.length - 1} 条待确认通知</p>}
+                {Math.max(total, items.length) > 1 && <p className="muted mt-1 text-xs">还有 {Math.max(total, items.length) - 1} 条待确认通知</p>}
               </div>
             </div>
             <div className="mt-3 flex justify-end gap-2">
@@ -183,6 +199,11 @@ export default function TaskCenter() {
                   }}
                 >
                   查看
+                </button>
+              )}
+              {Math.max(total, items.length) > 1 && (
+                <button className="btn !py-1 text-xs" disabled={acking} onClick={() => void ackAll()}>
+                  全部确认({Math.max(total, items.length)})
                 </button>
               )}
               <button className="btn btn-primary !py-1 text-xs" disabled={acking} onClick={() => void ack(b.id)}>
@@ -197,12 +218,12 @@ export default function TaskCenter() {
         <div className="fixed left-3 z-[110]" style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 66px)" }}>
           {open && (
             <div className="glass-strong fade-in mb-2 w-[min(22rem,calc(100vw-1.5rem))] space-y-2 rounded-2xl p-3 text-sm shadow-2xl">
-              {active.map((j) => {
+              {groupBatches(active).map((j) => {
                 const f = jobFraction(j);
                 return (
                   <div key={j.id} className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "uploading" ? "⏸ 未完成的上传" : j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "uploading" ? "⏸ 未完成的上传" : j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : j.kind === "import" ? "📥 导入" : "🗜️ 打包"} · {j.title}</span>
                       <span className="muted text-xs">{j.status === "queued" ? "排队" : j.status === "uploading" ? "待续传" : j.status === "downloading" && j.progress.totalBytes <= 0 ? bytes(j.progress.doneBytes) : `${Math.round(f * 100)}%`}</span>
                       <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕

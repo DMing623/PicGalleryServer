@@ -254,7 +254,7 @@ async function ingestOneInner(
   }
 }
 
-/** 服务器本地路径导入(复制到目标): paths 可含文件或目录。不跟随符号链接(issue §1.10) */
+/** 服务器本地路径导入(复制到目标): paths 可含文件或目录。不跟随符号链接 */
 export async function collectFiles(paths: string[], recursive: boolean): Promise<string[]> {
   const out: string[] = [];
   const walk = async (p: string, depth: number) => {

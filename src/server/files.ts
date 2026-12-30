@@ -163,9 +163,10 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
       h["content-length"] = String(remote.buf.length);
       return new Response(req.method === "HEAD" ? null : new Uint8Array(remote.buf), { headers: h });
     }
-    return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), {
-      headers: { "content-type": "image/svg+xml", "cache-control": "no-store", "x-pgs-state": "processing" },
-    });
+    // P3:占位图带弱 ETag + 1 秒缓存,轮询可拿 304
+    const ph = { etag: `W/"ph-${id}-${variant}"`, "content-type": "image/svg+xml", "cache-control": "private, max-age=1", "x-pgs-state": "processing" };
+    if (req.headers.get("if-none-match") === ph.etag) return new Response(null, { status: 304, headers: ph });
+    return new Response(req.method === "HEAD" ? null : new Uint8Array(PLACEHOLDER), { headers: ph });
   }
   const etag = `"${id}-${variant}-${st.mtimeMs.toString(36)}-${st.size}"`;
   const lastModified = new Date(Math.floor(st.mtimeMs / 1000) * 1000).toUTCString();
@@ -173,10 +174,10 @@ async function serveDerived(req: Request, id: string, variant: Variant, filename
     etag,
     "last-modified": lastModified,
     "content-type": "image/webp",
-    // 5 分钟:内容变化后很快失效,同时保留 ETag/304 回源校验(issue §11.6)
+    // 5 分钟:内容变化后很快失效,同时保留 ETag/304 回源校验
     "cache-control": publicCache ? "public, max-age=300" : "private, max-age=300",
     "x-content-type-options": "nosniff",
-    // 自托管相册不应被搜索引擎索引(issue §11.5)
+    // 自托管相册不应被搜索引擎索引
     "x-robots-tag": "noindex, noimageindex",
     "referrer-policy": "no-referrer",
   };
@@ -355,7 +356,7 @@ function looksLikeMediaElement(req: Request): boolean {
   }
 }
 
-/** 文件输出只需要这几列:避免每次缩略图请求都 select 整行(含大 jsonb meta),见 issue §6.2 */
+/** 文件输出只需要这几列:避免每次缩略图请求都 select 整行(含大 jsonb meta),*/
 const FILE_COLS = {
   id: media.id,
   albumId: media.albumId,
@@ -375,12 +376,13 @@ export async function serveMedia(
   variant: "thumb" | "preview" | "file" | "stream",
   user: AuthUser | null,
   /** shareOk:调用方(在线分享接口)已确认该文件在分享范围内 → 跳过相册可见性;只用于 thumb / preview / stream,绝不用于原文件 */
-  opts: { shareOk?: boolean } = {},
+  opts: { shareOk?: boolean; shareDownload?: boolean } = {},
 ): Promise<Response> {
   const url = new URL(req.url);
   if (id.includes("\u0000")) throw E.notFound("文件不存在");
   const [row] = await db.select(FILE_COLS).from(media).where(eq(media.id, id)).limit(1);
-  const key = url.searchParams.get("key");
+  // 分享下载的 ?key= 是分享级密钥,已由分享接口校验,这里不能再当全局密钥处理
+  const key = opts.shareDownload ? null : url.searchParams.get("key");
   if (!row || row.missingAt) {
     // 带了密钥时,「不存在」与「密钥不适用」对外表现一致(403),避免借错误密钥探测文件是否存在
     if (key && !key.includes("\u0000")) {
@@ -392,7 +394,7 @@ export async function serveMedia(
   const rangeStart = /^bytes=(\d+)-/.exec(req.headers.get("range") ?? "");
   let keyOk = false;
   if (key) {
-    // 无效密钥限流:只对「校验失败」计数,正常带 key 下载不受影响(issue §10.5)
+    // 无效密钥限流:只对「校验失败」计数,正常带 key 下载不受影响
     const ip = clientIp(req);
     if (overLimit(`key:${ip}`, config.keyRatePerMin)) {
       throw E.tooMany("密钥校验失败次数过多,请稍后再试", 60);
@@ -412,8 +414,8 @@ export async function serveMedia(
     return serveDerived(req, id, variant, row.filename, publicCache);
   }
   if (variant === "file") {
-    if (opts.shareOk) throw E.notFound("文件不存在"); // 在线分享不提供原文件
-    if (keyOk || privileged) return serveOriginal(req, row, url.searchParams.get("dl") === "1");
+    if (opts.shareOk && !opts.shareDownload) throw E.notFound("文件不存在"); // 在线分享默认不提供原文件(A5 开启下载时例外)
+    if (keyOk || privileged || opts.shareDownload) return serveOriginal(req, row, opts.shareDownload === true || url.searchParams.get("dl") === "1");
     const stem = row.filename.replace(/\.[^.]+$/, "");
     return serveDerived(req, id, "preview", row.filename, publicCache, `${stem}.webp`);
   }

@@ -345,7 +345,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
 
 /* ============ 下载密钥 ============ */
 
-interface KeyRow { id: string; hint: string; label: string; expiresAt: string | null; createdAt: string; lastUsedAt: string | null; useCount: number; expired: boolean; scope: "global" | "file"; mediaId: string | null; filename: string | null }
+interface KeyRow { id: string; hint: string; label: string; expiresAt: string | null; createdAt: string; lastUsedAt: string | null; useCount: number; expired: boolean; rotating?: boolean; scope: "global" | "file"; mediaId: string | null; filename: string | null }
 
 export function KeysTab() {
   const [keys, setKeys] = useState<KeyRow[]>([]);
@@ -421,10 +421,15 @@ export function KeysTab() {
                   <td className="py-1.5"><code>{k.hint}</code></td>
                   <td>{k.scope === "file" ? <span title={k.mediaId ?? ""}>单文件{k.filename ? `:${k.filename}` : "(文件已删除)"}</span> : "全局"}</td>
                   <td>{k.label || "—"}</td>
-                  <td>{k.expiresAt ? (k.expired ? "已过期" : dateTime(k.expiresAt)) : "永不过期"}</td>
+                  <td>{k.expiresAt ? (k.expired ? "已过期" : dateTime(k.expiresAt)) : "永不过期"}{k.rotating && <span className="muted ml-1 text-xs">(轮换中)</span>}</td>
                   <td>{k.useCount}</td>
                   <td>{k.lastUsedAt ? dateTime(k.lastUsedAt) : "—"}</td>
-                  <td className="text-right"><button className="btn btn-danger !py-0.5 text-xs" onClick={async () => { await api(`/keys/${k.id}`, { method: "DELETE" }); await load(); }}>删除</button></td>
+                  <td className="whitespace-nowrap text-right">
+                    {k.scope === "global" && !k.rotating && !k.expired && (
+                      <button className="btn mr-1 !py-0.5 text-xs" title="生成新密钥,旧密钥再保留 24 小时" onClick={async () => { setErr(""); try { const r = await api<{ key: string }>("/keys", { method: "POST", json: { rotate: true, id: k.id, keepHours: 24 } }); setCreated(r.key); await load(); } catch (e) { setErr((e as Error).message); } }}>轮换</button>
+                    )}
+                    <button className="btn btn-danger !py-0.5 text-xs" onClick={async () => { await api(`/keys/${k.id}`, { method: "DELETE" }); await load(); }}>删除</button>
+                  </td>
                 </tr>
               ))}
               {!keys.length && <tr><td colSpan={7} className="muted py-3 text-center">暂无密钥</td></tr>}

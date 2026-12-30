@@ -8,7 +8,7 @@ import { STOP_BUBBLE, useModalLock } from "@/lib/modal-lock";
 import type { MediaItem } from "../Gallery";
 import { Pager } from "../studio/parts";
 import { LazyViewer as Viewer } from "../lazy";
-import type { SimilarSession } from "./state";
+import { backSimilar, rebaseSimilar, type SimilarSession } from "./state";
 
 const SIZE = 24;
 
@@ -97,6 +97,11 @@ export default function SimilarDialog({ session, onPage, onClose }: { session: S
               以「{session.name || session.id}」为基准{data ? ` · 共 ${data.total} 张 · 第 ${data.page}/${data.pages} 页` : ""}
             </p>
           </div>
+          {!!session.history?.length && (
+            <button type="button" className="btn !py-1 text-xs" onClick={backSimilar}>
+              ← 上一张基准
+            </button>
+          )}
           <button type="button" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black/10 text-lg hover:bg-black/20" aria-label="关闭相似图片弹窗" title="关闭" onClick={onClose}>
             ✕
           </button>
@@ -111,11 +116,16 @@ export default function SimilarDialog({ session, onPage, onClose }: { session: S
           {items.length > 0 && (
             <div className={`grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 ${loading ? "opacity-60" : ""}`}>
               {items.map((it, i) => (
-                <button key={it.id} type="button" className="group relative aspect-square overflow-hidden rounded-xl" style={{ background: it.color ?? "var(--border)" }} title={`${it.filename} · 相似度 ${it.similarity}%`} aria-label={it.filename} onClick={() => setViewing(i)}>
+                <div key={it.id} className="relative">
+                <button type="button" className="group relative block aspect-square w-full overflow-hidden rounded-xl" style={{ background: it.color ?? "var(--border)" }} title={`${it.filename} · 相似度 ${it.similarity}%`} aria-label={it.filename} onClick={() => setViewing(i)}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={`${it.thumbUrl}?s=${it.status}`} alt={it.filename} loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
                   <span className="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-px text-[10px] font-medium text-white">{it.similarity}%</span>
                 </button>
+                  <button type="button" className="absolute bottom-1 right-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white" title="以它为基准继续找" onClick={() => rebaseSimilar(it.id, it.filename)}>
+                    以它为基准
+                  </button>
+                </div>
               ))}
             </div>
           )}

@@ -262,7 +262,15 @@ async function main() {
   ok(!before.equals(after), "替换后输出内容发生变化");
   // 缓存文件被删除后可自动重新生成
   const shard = path.join(DATA, "cache", "hd", pubId.slice(0, 2));
-  const beforeDel = await fs.readdir(shard).catch(() => []);
+  // 水印成品是异步落盘的:等目录内容连续两次一致再删,否则删完后迟到的成品会让下一次请求误命中
+  let beforeDel = await fs.readdir(shard).catch(() => []);
+  for (let i = 0; i < 20; i++) {
+    await new Promise((res) => setTimeout(res, 500));
+    const now = await fs.readdir(shard).catch(() => []);
+    const stable = now.join() === beforeDel.join() && !now.some((f) => f.endsWith(".tmp"));
+    beforeDel = now;
+    if (stable) break;
+  }
   for (const f of beforeDel) if (f.startsWith(`${pubId}.`)) await unlinkData(path.join(shard, f));
   const afterDel = await fs.readdir(shard).catch(() => []);
   console.log(`  (删除缓存: 删除前 ${beforeDel.length} 个 → 删除后 ${afterDel.length} 个${afterDel.length ? ` [${afterDel.join(",")}]` : ""})`);
@@ -296,7 +304,7 @@ async function main() {
   section("4. 并发转换合并");
   const cId = await upload(admin, pub.code, await makeImage(3200, 2200), "concurrent.jpg");
   await waitReady(admin, cId);
-  // /status 有 5 秒缓存(issue §6.3),前后两次读取可能命中同一快照而算出 0 差值。
+  // /status 有 5 秒缓存,前后两次读取可能命中同一快照而算出 0 差值。
   // 这里先等缓存过期取基线,再在并发结束后等缓存过期取结果。
   const hdStats = async () => {
     await new Promise((r) => setTimeout(r, 5200));

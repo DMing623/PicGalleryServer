@@ -68,6 +68,24 @@ const OPTIONS = {
   "keep-name": { type: "boolean" },
   note: { type: "string" },
   "chunk-mb": { type: "string" },
+  yes: { type: "boolean", short: "y" },
+  "auto-sub": { type: "boolean" },
+  "zip-password": { type: "string" },
+  out: { type: "string" },
+  "no-failed": { type: "boolean" },
+  background: { type: "boolean" },
+  "share-password": { type: "string" },
+  only: { type: "string" },
+  "allow-download": { type: "boolean" },
+  hours: { type: "string" },
+  "keep-hours": { type: "string" },
+  target: { type: "string" },
+  expire: { type: "string" },
+  "pack-password": { type: "string" },
+  notify: { type: "string" },
+  batch: { type: "string" },
+  to: { type: "string" },
+  media: { type: "string" },
   version: { type: "boolean", short: "v" },
   help: { type: "boolean", short: "h" },
 };
@@ -141,7 +159,7 @@ if (!TOKEN && PASS && /^http:\/\//i.test(BASE) && !/^http:\/\/(127\.|localhost|\
 
 const AUTH = TOKEN ? `Bearer ${TOKEN}` : "Basic " + Buffer.from(`${USER}:${PASS}`).toString("base64");
 
-/** 带超时与指数退避重试的请求(429/5xx/网络错误重试,issue §4.3) */
+/** 带超时与指数退避重试的请求(429/5xx/网络错误重试,) */
 async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) {
   // 登录请求自带用户名/密码,不附带 Authorization(避免过期/失效的旧凭据干扰)
   const headers = p === "/auth/login" ? {} : { authorization: AUTH };
@@ -205,7 +223,7 @@ const table = (rows, cols) => {
 };
 
 const EXT = /\.(jpe?g|a?png|gif|webp|avif|bmp|tiff?|heic|heif|hif|mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|mpe?g|ts)$/i;
-/** 收集文件:损坏的符号链接 / 无权限的文件只跳过,不让整个命令崩溃(issue §4.3) */
+/** 收集文件:损坏的符号链接 / 无权限的文件只跳过,不让整个命令崩溃 */
 function collect(inputs, recursive) {
   const files = [];
   const skipped = [];
@@ -276,6 +294,7 @@ async function uploadChunked(file, query, chunkMb) {
 }
 
 async function upload(inputs) {
+  const createdIds = [];
   if (!inputs.length) throw new Error("用法: upload <文件或目录...> [--album 代码 | --dir /绝对路径] [--storage local] [-c 并发] [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]");
   const { files, skipped } = collect(inputs, !!flags.recursive);
   if (!files.length) throw new Error("没有找到可上传的图片/视频");
@@ -285,7 +304,7 @@ async function upload(inputs) {
     return;
   }
 
-  // 幂等同步:先算本地 hash,批量查询服务端是否已存在,只传缺的(issue §4.3)
+  // 幂等同步:先算本地 hash,批量查询服务端是否已存在,只传缺的
   let pending = files;
   if (flags.duplicate !== "keep" && !flags.dir) {
     // --dir 目标会在服务端创建目录/子相册,预检不能带副作用,直接上传由服务端按相册去重
@@ -336,6 +355,7 @@ async function upload(inputs) {
         const x = r.results[0];
         if (x.status === "created") {
           ok++;
+          createdIds.push(x.id);
           console.log(`✓ ${f} -> ${x.link}`);
         } else if (x.status === "duplicate") {
           dup++;
@@ -352,10 +372,11 @@ async function upload(inputs) {
   };
   await Promise.all(Array.from({ length: conc }, worker));
   console.log(`完成: 成功 ${ok}, 重复 ${dup}, 失败 ${failed.length}, 共 ${pending.length}`);
+  if (flags.wait && createdIds.length) out(await waitMedia(createdIds));
   if (failed.length) {
     console.log("失败清单:");
     for (const x of failed.slice(0, 50)) console.log(`  ${x.file}: ${x.error}`);
-    process.exitCode = 1;
+    process.exitCode = ok + dup > 0 ? 3 : 1; // C3:部分失败 = 3,全部失败 = 1
   }
 }
 
@@ -373,25 +394,141 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   album create <名称> [--parent 代码] [--public] [--storage local]
   album mount <绝对路径> [--name 名] [--parent 代码] [--public] [--no-recursive] [--no-readonly]
   album set <code> [--name 名] [--public|--private] [--cascade] [--parent 代码|root] [--readonly|--no-readonly] [--pin|--unpin] [--order N]
-  album rm <code> [--delete-media] [--purge]
+  album rm <code> [--delete-media [--purge --yes]]
+         受管相册:默认文件移到上级;--delete-media 删除记录(受管文件会物理删除,需 media.purge)
+         挂载相册:默认只解除挂载、保留源文件;只有 --delete-media --purge --yes 才删除真实文件(只读挂载须先 album set --no-readonly)
+         WebDAV 相册:挂载根 --purge 一律拒绝;子相册 --purge 会删除云端目录
   album scan <code> [--wait]
   upload <文件/目录...> [--album 代码|--dir /绝对路径] [--storage local] [-c 并发]
          [--duplicate skip|keep] [--keep-name] [--note 文本] [--chunk-mb N] [-r] [--dry-run]
-  import <服务器路径...> [--album|--dir|--storage] [-c 并发]   服务器本地路径复制导入
+         注意:不带 --album/--dir 时,幂等去重是「全库比对」(只看你有权查看的相册),可能跳过本相册其实没有的文件;要按目标相册去重请显式给 --album
+  import <服务器路径...> [--album|--dir|--storage] [-c 并发] [--background]   服务器本地路径复制导入(--background 转后台任务)
+  similar <本地图片> | dupes [--album 代码]        以图搜图 / 库内查重
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]
   media retention <id> default|forever|<天数1-3650>   视频兼容格式(转码 MP4)缓存留存时间
   media move <id,id,..> --album 代码|none | media reprocess <id,id,..>
   blocklist list | blocklist restore <id> | blocklist purge <id> | blocklist prune   清除源文件已不存在的记录
-  key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥
+  key list | key set [--key 密钥] [--ttl never|24h|<小时>] [--label 标签] | key rm <id> | key rm --key 密钥 | key verify <密钥> [--media id]
+  key rotate [id] [--keep-hours 24] [--key 新密钥]   轮换全局密钥,旧值在窗口内继续有效
   key file <媒体id> [--ttl never|24h|<小时>] [--label 标签]   为单个文件生成临时密钥(只对该文件有效) | key files <媒体id>   查看该文件的单文件密钥(含明文)
+  share create --album <code> [--hours 24] [--share-password P] [--only image|video] [--allow-download] | share create --kind media --target <id> | share list | share rm <id>   在线分享(输出链接)
+  pack --album <code> [--pack-password P] [--expire 48h|never] [--wait] | pack <id,id..> | pack ls | pack rm <id>   打包分享(ZIP 直链)
+  jobs list | jobs get <id> | jobs retry <id> | jobs rm <id>                        后台任务
+  fetch <urls.txt|-> [--album 代码] [--batch 200] [--notify none|errors|summary|each] [--wait] [--json]   直链批量入库(自动分批)
+  batch delete|move|reprocess|note --album <code> [-q 词] [--kind k] [--to 代码|none] [--purge --yes] [--dry-run]   批量操作(先 count)
+  mount ls | dav-check <url> [--user U] [--pw P]                                     挂载 / WebDAV 排查
+  退出码: 0 成功 · 1 失败 · 2 用法错误 · 3 部分失败(upload / fetch / batch 有失败项但也有成功项)
   user list | user add <用户名> --pw 密码 [--role viewer|uploader|editor|curator|manager|admin]
   user set <用户名> [--role r] [--pw 新密码] [--disable|--enable] | user rm <用户名>
   settings get | settings set '<JSON补丁>' | settings icon <文件> | settings icon-reset
   reprocess                                    重新处理失败/待处理文件
   regenerate-derived                           重新生成全部缩略图/预览图
   version                                      显示版本
+  archive upload <file.zip> | archive url <链接> [--album 代码] [--auto-sub] [--zip-password P] [--wait]   压缩包解压入库
+  media wait <id...>                           等待处理完成(upload --wait 同样生效)
+  profile add|use|rm <名> | profile list        多实例凭据
+  backup [--out 清单.json]                      备份清单与一致性检查(不打包数据)
+
+常用但容易忽略:duplicate=skip|keep 与 keepName;上传 ?wait=1;includeFailed=1 排查「传了看不到」;album=_unsorted 收件箱;
+  GET /auth/me 的 features.uploadChunkMb;POST /auth/logout-all 全设备下线;x-request-id 报障定位。
 `;
+
+/** 轮询 GET /media?ids= 直到这些文件处理完(ready / failed) */
+async function waitMedia(ids, timeoutMs = 30 * 60_000) {
+  const end = Date.now() + timeoutMs;
+  const done = new Map();
+  const all = [...new Set(ids)];
+  while (done.size < all.length) {
+    const rest = all.filter((x) => !done.has(x)).slice(0, 200);
+    const r = await call("GET", `/media${qs({ ids: rest.join(","), limit: 200, includeFailed: flags["no-failed"] ? undefined : 1 })}`);
+    for (const m of r.items) if (m.status !== "pending") done.set(m.id, m.status);
+    if (done.size >= all.length) break;
+    if (Date.now() > end) throw new Error(`等待超时,仍有 ${all.length - done.size} 个文件未处理完`);
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+  const failed = [...done].filter(([, s]) => s === "failed").map(([id]) => id);
+  if (failed.length) process.exitCode = failed.length < all.length ? 3 : 1;
+  return { ready: done.size - failed.length, failed };
+}
+
+/** 压缩包:url 直链或本地 zip(自动分片、断点续传) */
+async function archive(action, src) {
+  const target = { album: flags.album, storage: flags.album ? undefined : flags.storage, autoSub: !!flags["auto-sub"] };
+  if (!src || (action !== "upload" && action !== "url")) throw new Error("用法: archive upload <file.zip> | archive url <链接> [--album 代码] [--auto-sub] [--zip-password P] [--wait]");
+  let job;
+  if (action === "url") job = await call("POST", "/jobs/archive/fetch", { url: src, password: flags["zip-password"], ...target });
+  else {
+    const st = fs.statSync(src);
+    const s = await call("POST", "/jobs/archive/init", { filename: path.basename(src), size: st.size, lastModified: st.mtimeMs, ...target });
+    const have = new Set(s.received);
+    const fd = fs.openSync(src, "r");
+    try {
+      for (let i = 0; i < s.total; i++) {
+        if (have.has(i)) continue;
+        const buf = Buffer.alloc(Math.min(s.chunkSize, st.size - i * s.chunkSize));
+        fs.readSync(fd, buf, 0, buf.length, i * s.chunkSize);
+        await call("PUT", `/jobs/archive/${s.jobId}/chunk?index=${i}`, buf, { timeoutMs: 600_000 });
+        process.stderr.write(`\r分片 ${i + 1}/${s.total} `);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    job = await call("POST", `/jobs/archive/${s.jobId}/complete`, { password: flags["zip-password"], album: flags.album, autoSub: !!flags["auto-sub"] });
+  }
+  out(flags.wait ? await waitJob(job.id) : job);
+}
+
+/** 多实例管理:把当前登录凭据按名字保存 / 切换 */
+function profile(action, name) {
+  const file = path.join(path.dirname(CRED_FILE), "profiles.json");
+  let all = {};
+  try {
+    all = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    /* 尚无配置 */
+  }
+  const save = (p, v) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(p, JSON.stringify(v, null, 2), { mode: 0o600 });
+    fs.chmodSync(p, 0o600);
+  };
+  if (action === "list" || !action) return out(Object.entries(all).map(([n, v]) => ({ name: n, url: v.url, current: SAVED?.token === v.token })));
+  if (!name) throw new Error("用法: profile add <名> | profile use <名> | profile rm <名> | profile list");
+  if (action === "add") {
+    if (!SAVED) throw new Error("请先 pgs login,再 profile add");
+    all[name] = SAVED;
+  } else if (action === "use") {
+    if (!all[name]) throw new Error(`没有这个 profile: ${name}`);
+    save(CRED_FILE, all[name]);
+    return out(`已切换到 ${name}(${all[name].url})`);
+  } else if (action === "rm") delete all[name];
+  else throw new Error("未知 profile 子命令");
+  save(file, all);
+  out("已保存");
+}
+
+/** 备份清单与一致性检查(不打包用户数据,见 README「备份与恢复」) */
+async function backup() {
+  const s = await call("GET", "/status");
+  const list = {
+    at: new Date().toISOString(), server: BASE, version: s.version, counts: s.counts, dataDir: s.config?.dataDir,
+    include: ["数据库:PostgreSQL 用 pg_dump;SQLite 停服后拷贝 pgs.sqlite", "DATA_DIR/albums", "DATA_DIR/derived", "DATA_DIR/orig(如有)", "DATA_DIR/prompts", "DATA_DIR/branding", "DATA_DIR/secret.key", "挂载相册的源目录(在 DATA_DIR 之外,需单独备份)"],
+    warnings: [...(s.counts?.pending ? [`仍有 ${s.counts.pending} 个文件处理中`] : []), ...(s.counts?.failed ? [`${s.counts.failed} 个文件处理失败`] : [])],
+  };
+  if (flags.out) fs.writeFileSync(flags.out, JSON.stringify(list, null, 2));
+  out(flags.out ? `清单已写入 ${flags.out}` : list);
+}
+
+/** 轮询任务直到结束(done/failed/canceled/expired);完成后返回 jobDto */
+async function waitJob(id) {
+  for (;;) {
+    const j = await call("GET", `/jobs/${encodeURIComponent(id)}`);
+    if (["done", "failed", "canceled", "expired"].includes(j.status)) return j;
+    if (!flags.json) process.stderr.write(`\r${j.title} ${j.status} ${j.progress?.doneFiles ?? 0}/${j.progress?.totalFiles ?? 0}   `);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
 
 async function userByName(name) {
   const { users } = await call("GET", "/users");
@@ -437,7 +574,7 @@ async function main() {
       return out(
         await call("POST", "/media/import", {
           paths: pos.slice(1), album: flags.album, dir: flags.dir, storage: flags.storage, concurrency: Number(flags.concurrency) || 4,
-          duplicate: flags.duplicate, note: flags.note, recursive: !flags["no-recursive"],
+          duplicate: flags.duplicate, note: flags.note, recursive: !flags["no-recursive"], background: flags.background,
         }),
       );
     case "reprocess":
@@ -486,8 +623,11 @@ async function main() {
           return out(await call("GET", `/albums/${encodeURIComponent(a1)}`));
         case "status":
           return out(await call("GET", `/albums/${encodeURIComponent(a1)}/status`));
-        case "create":
-          return out(await call("POST", "/albums", { name: a1, parent: flags.parent, storage: flags.storage, visibility: flags.public ? "public" : "private" }));
+        case "create": {
+          const r = await call("POST", "/albums", { name: a1, parent: flags.parent, storage: flags.storage, visibility: flags.public ? "public" : "private" });
+          // C2:--json 只输出 {code,name},方便 `jq -r .code`
+          return out(flags.json ? { code: r.code, name: r.name } : r);
+        }
         case "mount":
           return out(await call("POST", "/albums/mount", { path: a1, name: flags.name, parent: flags.parent, visibility: flags.public ? "public" : "private", recursive: !flags["no-recursive"], readonly: flags["no-readonly"] ? false : flags.readonly === undefined ? true : flags.readonly }));
         case "set": {
@@ -506,8 +646,12 @@ async function main() {
           if (!Object.keys(patch).length && flags.order !== undefined) return out(await call("GET", `/albums/${encodeURIComponent(a1)}`));
           return out(await call("PATCH", `/albums/${encodeURIComponent(a1)}`, patch));
         }
-        case "rm":
+        case "rm": {
+          // C4:--purge 会物理删除源文件(挂载相册仅当 --delete-media --purge 同时给出;WebDAV 子相册会删云端目录),必须 --yes 确认
+          if (flags.purge && !flags["delete-media"]) throw new Error("--purge 必须与 --delete-media 一起使用(挂载相册默认只解除挂载、保留源文件)");
+          if (flags.purge && !flags.yes) throw new Error("--purge 会物理删除真实文件且不可恢复,请加 --yes 确认。只读挂载请去掉 --purge 或先 album set --no-readonly 关闭只读");
           return out(await call("DELETE", `/albums/${encodeURIComponent(a1)}${qs({ media: flags["delete-media"] ? "delete" : "move", purge: flags.purge ? 1 : 0 })}`));
+        }
         case "scan":
           return out(await call("POST", `/albums/${encodeURIComponent(a1)}/scan${qs({ wait: flags.wait ? 1 : 0 })}`));
         default:
@@ -533,6 +677,8 @@ async function main() {
           if (flags.links) return out(d.links);
           return out(d);
         }
+        case "wait":
+          return out(await waitMedia([a1, ...more].filter(Boolean).flatMap((x) => x.split(","))));
         case "note":
           return out(await call("PATCH", `/media/${encodeURIComponent(a1)}`, { note: more.join(" ") }));
         case "rename":
@@ -584,11 +730,166 @@ async function main() {
             }),
           );
         }
+        case "rotate":
+          return out(await call("POST", "/keys", { rotate: true, id: a1, keepHours: flags["keep-hours"] === undefined ? undefined : Number(flags["keep-hours"]), key: flags.key }));
+        case "verify": {
+          // 走 POST:明文密钥不进访问日志(B6)
+          const k = flags.key ?? a1;
+          if (!k) throw new Error("用法: key verify <密钥> [--media 媒体id]");
+          return out(await call("POST", "/keys/verify", { key: k, media: flags.media }));
+        }
         case "rm":
-          return out(flags.key ? await call("DELETE", `/keys${qs({ key: flags.key })}`) : await call("DELETE", `/keys/${encodeURIComponent(a1)}`));
+          return out(flags.key ? await call("POST", "/keys/revoke", { key: flags.key }) : await call("DELETE", `/keys/${encodeURIComponent(a1)}`));
         default:
           throw new Error("未知 key 子命令");
       }
+    case "share": {
+      // 在线分享(/online-shares)
+      switch (sub) {
+        case "create": {
+          const album = flags.album ?? (flags.kind === "media" ? undefined : a1);
+          const kind = flags.kind === "media" ? "media" : "album";
+          const target = kind === "media" ? flags.target ?? a1 : album;
+          if (!target) throw new Error("用法: share create --album <code> [--hours 24] [--share-password P] [--only image|video] [--allow-download] | share create --kind media --target <id>");
+          const r = await call("POST", "/online-shares", { password: flags["share-password"], only: flags.only, allowDownload: flags["allow-download"], kind, target, hours: flags.hours ? Number(flags.hours) : undefined });
+          return flags.json ? out(r) : console.log(r.url ?? r.share?.url ?? JSON.stringify(r));
+        }
+        case undefined:
+        case "list": {
+          const r = await call("GET", `/online-shares${qs({ kind: flags.kind, target: flags.target ?? flags.album })}`);
+          return table(r.shares.map((x) => ({ id: x.id, kind: x.kind, target: x.target ?? x.title, expiresAt: x.expiresAt, views: x.views ?? x.viewCount, url: x.url })), ["id", "kind", "target", "expiresAt", "views", "url"]);
+        }
+        case "rm":
+          if (!a1) throw new Error("用法: share rm <id>");
+          return out(await call("DELETE", `/online-shares/${encodeURIComponent(a1)}`));
+        default:
+          throw new Error("未知 share 子命令");
+      }
+    }
+    case "pack": {
+      // 打包分享(/jobs/pack + /shares):相册或文件列表 → ZIP 直链,可加密码与过期
+      switch (sub) {
+        case "ls":
+        case "list": {
+          const r = await call("GET", "/shares");
+          return table((r.items ?? r.shares ?? []).map((x) => ({ id: x.id, title: x.title, status: x.status, expiresAt: x.expiresAt ?? "never" })), ["id", "title", "status", "expiresAt"]);
+        }
+        case "rm":
+          if (!a1) throw new Error("用法: pack rm <id>");
+          return out(await call("DELETE", `/shares/${encodeURIComponent(a1)}`));
+        default: {
+          const body = {
+            album: flags.album,
+            ids: flags.album ? undefined : [sub, a1, ...more].filter(Boolean).flatMap((x) => String(x).split(",")),
+            password: flags["pack-password"],
+            expireHours: flags.expire === "never" ? null : flags.expire ? Number(String(flags.expire).replace(/h$/i, "")) : undefined,
+          };
+          if (!body.album && !body.ids.length) throw new Error("用法: pack --album <code> [--pack-password P] [--expire 48h|never] | pack <id,id..> | pack ls | pack rm <id>");
+          const job = await call("POST", "/jobs/pack", body);
+          if (!flags.wait) return out(job);
+          return out(await waitJob(job.id));
+        }
+      }
+    }
+    case "jobs": {
+      switch (sub) {
+        case undefined:
+        case "list":
+          return table((await call("GET", "/jobs")).items.map((j) => ({ id: j.id, kind: j.kind, status: j.status, title: j.title, done: `${j.progress.doneFiles}/${j.progress.totalFiles}` })), ["id", "kind", "status", "title", "done"]);
+        case "get":
+          return out(await call("GET", `/jobs/${encodeURIComponent(a1)}`));
+        case "retry":
+          return out(await call("POST", `/jobs/${encodeURIComponent(a1)}/retry`, {}));
+        case "rm":
+          return out(await call("DELETE", `/jobs/${encodeURIComponent(a1)}`));
+        default:
+          throw new Error("未知 jobs 子命令");
+      }
+    }
+    case "fetch": {
+      // 直链批量入库:fetch urls.txt --album <code> [--batch 200] [--notify errors] [--wait] [--json]
+      const file = sub;
+      if (!file) throw new Error("用法: fetch <urls.txt|-> [--album 代码] [--batch 200] [--notify none|errors|summary|each] [--duplicate skip|keep] [--wait] [--json]");
+      const text = file === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(file, "utf8");
+      const urls = text.split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
+      const size = Math.min(2000, Math.max(1, Number(flags.batch) || 2000));
+      const created = [];
+      const batchId = `cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const summary = { created: 0, duplicate: 0, failed: 0, jobs: 0 };
+      for (let i = 0; i < urls.length; i += size) {
+        // 每用户进行中最多 10 个 fetch 任务:满了就等一等再提交
+        for (;;) {
+          try {
+            created.push(await call("POST", "/jobs/fetch", { urls: urls.slice(i, i + size), album: flags.album, dir: flags.dir, storage: flags.storage, duplicate: flags.duplicate, keepName: flags["keep-name"], note: flags.note, notify: flags.notify ?? "errors", batchId }));
+            break;
+          } catch (e) {
+            if (e.status === 409 && flags.wait) await new Promise((r) => setTimeout(r, 3000));
+            else throw e;
+          }
+        }
+        if (!flags.json) console.log(`已提交 ${Math.min(i + size, urls.length)}/${urls.length}`);
+      }
+      if (!flags.wait) return out(flags.json ? created.map((j) => j.id) : `共 ${created.length} 个任务;pgs jobs list 查看进度`);
+      for (const j of created) {
+        const r = await waitJob(j.id);
+        summary.jobs++;
+        summary.created += r.stats?.created ?? 0;
+        summary.duplicate += r.stats?.duplicate ?? 0;
+        summary.failed += r.stats?.failed ?? 0;
+        if (r.status === "failed") summary.failed += r.progress?.totalFiles ?? 0;
+      }
+      out(summary);
+      if (summary.failed) process.exitCode = summary.created || summary.duplicate ? 3 : 1;
+      return;
+    }
+    case "batch": {
+      // 批量操作(/media/batch 的 scope 模式):batch delete|move|note --album <code> [-q 词] [--kind] [--to 代码|none] [--purge --yes] [--dry-run]
+      if (!["delete", "move", "note", "reprocess"].includes(sub)) throw new Error("用法: batch delete|move|reprocess|note --album <code> [-q 关键词] [--kind image|video] [--to 代码|none] [--purge --yes] [--dry-run]");
+      const scope = { album: flags.album, q: flags.q, kind: flags.kind, recursive: flags.recursive === true };
+      const { affected, capped } = await call("POST", "/media/batch", { action: "count", scope });
+      if (flags["dry-run"] || !affected) return out({ dryRun: !!flags["dry-run"], affected, capped });
+      if (sub === "delete" && flags.purge && !flags.yes) throw new Error(`将物理删除 ${affected} 个文件,不可恢复;确认请加 --yes`);
+      const body = { action: sub, scope, purge: sub === "delete" ? !!flags.purge : undefined, album: sub === "move" ? (flags.to === "none" ? null : flags.to) : undefined, note: sub === "note" ? a1 : undefined };
+      if (sub === "move" && flags.to === undefined) throw new Error("batch move 需要 --to <相册代码|none>");
+      const r = await call("POST", "/media/batch", body);
+      out(r);
+      const bad = (r.results ?? []).filter((x) => !x.ok).length || (r.failed ?? []).length;
+      if (bad) process.exitCode = r.affected ? 3 : 1;
+      return;
+    }
+    case "mount":
+      if (sub === "ls" || sub === undefined) {
+        const albums = await call("GET", "/albums");
+        const rows = (albums.albums ?? albums.items ?? []).filter((x) => x.kind === "mounted" || x.storage === "webdav");
+        const dav = await call("GET", "/webdav/mounts").catch(() => ({ mounts: [] }));
+        if (flags.json) return out({ albums: rows, webdav: dav.mounts });
+        table(rows.map((x) => ({ code: x.code, name: x.name, kind: x.kind, storage: x.storage, root: x.rootPath ?? "" })), ["code", "name", "kind", "storage", "root"]);
+        if (dav.mounts?.length) {
+          console.log("\nWebDAV 连接:");
+          table(dav.mounts.map((m) => ({ id: m.id, url: m.url, username: m.username })), ["id", "url", "username"]);
+        }
+        return;
+      }
+      throw new Error("用法: mount ls");
+    case "similar": {
+      const fd = new FormData();
+      fd.append("file", await fs.openAsBlob(sub), path.basename(sub));
+      return out(await call("POST", "/similar/by-upload", fd));
+    }
+    case "dupes":
+      return out(await call("GET", `/similar/duplicates${qs({ album: flags.album })}`));
+    case "archive":
+      return archive(sub, a1);
+    case "profile":
+      return profile(sub, a1);
+    case "backup":
+      return backup();
+    case "dav-check": {
+      // 复用 POST /webdav/browse 做连通性与权限自检;密码走 --pw 或环境变量 PGS_DAV_PASSWORD
+      if (!sub) throw new Error("用法: dav-check <url> [--user 用户名] [--pw 密码] [--name 子路径]");
+      const r = await call("POST", "/webdav/browse", { url: sub, username: flags.user ?? "", password: flags.pw ?? process.env.PGS_DAV_PASSWORD ?? "", path: flags.name ?? "" });
+      return out(flags.json ? r : { ok: true, path: r.path, dirs: (r.dirs ?? r.entries ?? []).length });
+    }
     case "user":
       switch (sub) {
         case undefined:

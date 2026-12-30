@@ -27,7 +27,7 @@ export async function parseUpload(req: Request, maxBytesOverride?: number): Prom
   await fs.mkdir(dirs.tmp, { recursive: true });
   const maxBytes = maxBytesOverride ?? (config.maxUploadMb > 0 ? config.maxUploadMb * 1024 * 1024 : undefined);
 
-  // 上传前检查剩余磁盘空间,避免 uploader 一次写满磁盘(issue §1.8)
+  // 上传前检查剩余磁盘空间,避免 uploader 一次写满磁盘
   if (config.minFreeDiskMb > 0) {
     const st = await fs.statfs(dirs.tmp).catch(() => null);
     if (st) {

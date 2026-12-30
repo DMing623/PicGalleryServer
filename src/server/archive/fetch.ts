@@ -8,7 +8,7 @@ import { can, loadUser, type AuthUser } from "../auth";
 import { E } from "../http";
 import { type IngestTarget, ingestOne, resolveTarget } from "../media/ingest";
 import { downloadToTmp, normalizeUrl } from "../media/fetch-url";
-import { abortOf, addBanner, dropLive, getJob, inLane, insertJob, jobLog, newJobId, paramsOf, patchJob, progress, type JobRow, type JobStats } from "./jobs";
+import { abortOf, addBanner, mergeBanner, dropLive, getJob, inLane, insertJob, jobLog, newJobId, paramsOf, patchJob, progress, type JobRow, type JobStats } from "./jobs";
 
 /**
  * 直链后台下载(kind = fetch,串行泳道 fetch,一次只跑一个任务,任务内 2 路并发下载):
@@ -18,7 +18,22 @@ import { abortOf, addBanner, dropLive, getJob, inLane, insertJob, jobLog, newJob
  * 重启恢复:queued/running 的任务重新入队,按内容哈希跳过已入库文件(强制 duplicate=skip),幂等。
  */
 
-export const FETCH_MAX_URLS = 200;
+export const FETCH_MAX_URLS = 2000;
+
+/**
+ * 完成通知级别(A10 P0):
+ *   none    不写横幅(任务托盘 / GET /jobs 仍可查进度与失败详情)
+ *   errors  仅有失败时写横幅(默认);同一用户同目标的失败横幅会合并累加
+ *   summary 成功/失败都写,但同用户同目标未确认的横幅合并成一张汇总卡
+ *   each    旧行为:每个任务一条横幅
+ */
+export type FetchNotify = "none" | "errors" | "summary" | "each";
+export function parseNotify(v: unknown): FetchNotify {
+  return v === "none" || v === "summary" || v === "each" || v === "errors" ? v : "errors";
+}
+function notifyOf(p: Record<string, unknown>): FetchNotify {
+  return parseNotify(p.notify);
+}
 const FETCH_USER_ACTIVE_MAX = 10;
 const FETCH_CONCURRENCY = 2;
 
@@ -79,6 +94,8 @@ export async function createFetchJob(user: AuthUser, b: Record<string, unknown>)
       keepName: b.keepName === true || b.keepName === "1" || b.keepName === "true",
       note: can(user, "media.edit") && typeof b.note === "string" ? b.note.slice(0, 4000) : "",
       background: true,
+      notify: parseNotify(b.notify),
+      batchId: typeof b.batchId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.batchId) ? b.batchId : null,
     },
   });
   scheduleFetch(id);
@@ -93,8 +110,28 @@ export function scheduleFetch(id: string): void {
 async function fail(row: JobRow, message: string): Promise<void> {
   await patchJob(row.id, { status: "failed", error: message, stage: "", finishedAt: new Date(), clearedAt: new Date() });
   dropLive(row.id);
-  await addBanner({ userId: row.ownerId, kind: "error", title: `直链下载失败:${row.title}`, body: message, jobId: row.id }).catch(() => undefined);
+  const mode = notifyOf(paramsOf(row));
+  if (mode === "each") {
+    await addBanner({ userId: row.ownerId, kind: "error", title: `直链下载失败:${row.title}`, body: message, jobId: row.id }).catch(() => undefined);
+  } else if (mode !== "none") {
+    const p = paramsOf(row);
+    await mergeBanner({
+      userId: row.ownerId,
+      dedupeKey: p.batchId ? `fetch:batch:${String(p.batchId)}` : `fetch:${String(p.album ?? "_")}`,
+      title: (a) => (a.tasks === 1 ? `直链下载失败:${row.title}` : `直链下载:${a.tasks} 个任务已结束,失败 ${a.failed} 个文件`),
+      body: (a) => aggBody(a, p),
+      link: p.album ? `/albums/${String(p.album)}` : "/",
+      add: { failed: Math.max(1, Number(row.totalFiles) || 1), errors: [{ name: row.title, error: message }] },
+    }).catch(() => undefined);
+  }
   await jobLog("fetch.failed", { id: row.id, message });
+}
+
+function aggBody(a: { tasks: number; created: number; duplicate: number; failed: number; errors: Array<{ name: string; error: string }> }, p: Record<string, unknown>): string {
+  const where = p.albumName ? `「${String(p.albumName)}」` : "「未归类(收件箱)」";
+  const parts = [`新增 ${a.created} 个`, a.duplicate ? `内容相同已跳过 ${a.duplicate} 个` : "", a.failed ? `失败 ${a.failed} 个` : ""].filter(Boolean);
+  const lines = a.errors.map((x) => `· ${urlLabel(x.name)}:${x.error}`);
+  return `已保存到${where}(共 ${a.tasks} 个任务):${parts.join(",")}。${a.failed ? `\n${lines.join("\n")}${a.failed > lines.length ? `\n…前 ${lines.length} 条失败详情,完整列表见任务托盘` : ""}` : "缩略图正在后台生成。"}`;
 }
 
 const fmtBytes = (n: number) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -200,18 +237,32 @@ async function runFetch(id: string): Promise<void> {
     const allOk = stats.failed === 0;
     await patchJob(id, { status: "done", stage: "", stats, doneFiles, totalFiles: urls.length, doneBytes, finishedAt: new Date(), clearedAt: new Date() });
     dropLive(id);
+    const mode = notifyOf(p);
     const where = target.album ? `「${target.album.name}」` : "「未归类(收件箱)」";
     const parts = [`新增 ${stats.created} 个`, stats.duplicate ? `内容相同已跳过 ${stats.duplicate} 个` : "", stats.failed ? `失败 ${stats.failed} 个` : ""].filter(Boolean);
     const errs = stats.errors ?? [];
     const failLines = errs.slice(0, 5).map((x) => `· ${urlLabel(x.name)}:${x.error}`);
-    await addBanner({
-      userId: row0.ownerId,
-      kind: allOk ? "success" : "error",
-      title: allOk ? `直链下载完成:${row0.title}` : `直链下载完成,但有 ${stats.failed} 个失败:${row0.title}`,
-      body: `已保存到${where}:${parts.join(",")}。${allOk ? "缩略图正在后台生成。" : `\n${failLines.join("\n")}${errs.length > 5 ? `\n…另有 ${errs.length - 5} 个失败` : ""}`}`,
-      link: target.album ? `/albums/${target.album.code}` : "/",
-      jobId: id,
-    }).catch(() => undefined);
+    const link = target.album ? `/albums/${target.album.code}` : "/";
+    if (mode === "each") {
+      await addBanner({
+        userId: row0.ownerId,
+        kind: allOk ? "success" : "error",
+        title: allOk ? `直链下载完成:${row0.title}` : `直链下载完成,但有 ${stats.failed} 个失败:${row0.title}`,
+        body: `已保存到${where}:${parts.join(",")}。${allOk ? "缩略图正在后台生成。" : `\n${failLines.join("\n")}${errs.length > 5 ? `\n…另有 ${errs.length - 5} 个失败` : ""}`}`,
+        link,
+        jobId: id,
+      }).catch(() => undefined);
+    } else if (mode === "summary" || (mode === "errors" && !allOk)) {
+      const pp = { album: target.album?.code ?? null, albumName: target.album?.name ?? null };
+      await mergeBanner({
+        userId: row0.ownerId,
+        dedupeKey: p.batchId ? `fetch:batch:${String(p.batchId)}` : `fetch:${pp.album ?? "_"}`,
+        title: (a) => (a.tasks === 1 ? (allOk ? `直链下载完成:${row0.title}` : `直链下载完成,但有 ${stats.failed} 个失败:${row0.title}`) : `直链下载:${a.tasks} 个任务已结束${a.failed ? `,失败 ${a.failed} 个文件` : ""}`),
+        body: (a) => aggBody(a, pp),
+        link,
+        add: { created: stats.created, duplicate: stats.duplicate, failed: stats.failed, errors: errs },
+      }).catch(() => undefined);
+    }
     await jobLog("fetch.done", { id, title: row0.title, ...stats, errors: undefined });
   } catch (e) {
     const cur = await getJob(id);

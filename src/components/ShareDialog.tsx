@@ -23,6 +23,10 @@ export interface OnlineShare {
   views: number;
   lastViewAt: string | null;
   targetMissing: boolean;
+  hasPassword?: boolean;
+  only?: string | null;
+  allowDownload?: boolean;
+  downloadKey?: string;
 }
 
 export const SHARE_PRESETS: Array<{ label: string; hours: number }> = [
@@ -113,7 +117,7 @@ export function ShareItem({ s, onChanged, showTarget = false }: { s: OnlineShare
           </span>
         )}
         <span className={`chip ${s.expired ? "" : "chip-ok"}`}>{s.targetMissing ? "目标已删除" : remainText(s.expiresAt)}</span>
-        <span className="muted">👁 {s.views}</span>
+        <span className="muted">👁 {s.views}{s.hasPassword ? " · 🔒" : ""}{s.allowDownload ? " · ⬇" : ""}</span>
         <span className="muted ml-auto">{s.createdByName} · {fmtTime(s.createdAt)}</span>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
@@ -166,6 +170,9 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
   const [unit, setUnit] = useState<"h" | "d">("h");
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<OnlineShare | null>(null);
+  const [password, setPassword] = useState("");
+  const [only, setOnly] = useState("");
+  const [allowDownload, setAllowDownload] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copyState, doCopy] = useCopyFeedback();
 
@@ -182,7 +189,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
   async function create() {
     setBusy(true);
     try {
-      const s = await api<OnlineShare>("/online-shares", { method: "POST", json: { kind, target, hours: effective } });
+      const s = await api<OnlineShare>("/online-shares", { method: "POST", json: { kind, target, hours: effective, password: password || undefined, only: only || undefined, allowDownload } });
       setFresh(s);
       setCopied(await doCopy(s.url));
       load();
@@ -202,6 +209,22 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
         ,无法通过删减网址回到上级相册或公开图库;到期自动失效,随时可撤销。
       </p>
 
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <input className="field !w-40 !py-1" value={password} maxLength={32} onChange={(e) => setPassword(e.target.value)} placeholder="访问口令(可选,4~32 位)" autoComplete="off" />
+        {kind === "album" && (
+          <select className="field !w-auto !py-1" value={only} onChange={(e) => setOnly(e.target.value)}>
+            <option value="">图片和视频</option>
+            <option value="image">仅图片</option>
+            <option value="video">仅视频</option>
+          </select>
+        )}
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} /> 允许下载原图
+        </label>
+      </div>
+      {fresh?.downloadKey && (
+        <p className="mt-2 break-all text-xs">下载密钥(仅显示一次):<code className="select-all font-semibold">{fresh.downloadKey}</code></p>
+      )}
       <div className="mt-3 text-xs font-medium">有效期(必选)</div>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {SHARE_PRESETS.map((p) => (

@@ -53,6 +53,28 @@
 - **存储与数据库**:原文件可放本地,或挂载远端 WebDAV;数据库默认 PostgreSQL,设置 `DB_DRIVER=sqlite` 可改用零依赖的 SQLite 单文件(适合个人小图库)。
 - **挂载目录安全**:挂载路径先 `realpath` 再校验白名单,拒绝嵌套重叠挂载;系统不会修改只读挂载目录里的文件。
 
+### 安全与运维补充
+- **登录设备管理**:设置 → 其他,可单独踢掉某台设备;会话滑动续期。
+- **全局密钥轮换**:旧密钥在窗口期内继续有效,换密钥不用停机协调。
+- **分享增强**:访问口令、仅图片/仅视频、凭分享级密钥下载原图(撤销分享即失效)。
+- **整理照片**:以图搜图、库内查重(给出建议保留项)、相似弹窗「以它为基准」继续找。
+- **批量与后台**:直链单任务 2000 条且通知按批合并;大目录导入可转后台任务;压缩包/打包/批量操作均有 CLI。
+- **可观测**:审计日志、容量预测、`LOG_FORMAT=json`、单实例检测;接口骨架见 `docs/openapi.json`。
+
+### 容易忽略但好用的能力
+| 能力 | 用法 |
+|---|---|
+| 重复策略 | `duplicate=skip\|keep`、`keepName=1`(同名即冲突) |
+| 上传后等处理完 | `?wait=1` 或 `pgs upload --wait` |
+| 排查「传了但看不到」 | `includeFailed=1`;占位图带 `x-pgs-state: processing` |
+| 先收后整理 | `album=_unsorted` |
+| 幂等同步 | `POST /media/exists`(带 `album` 才是按目标相册去重) |
+| 丢设备应急 | `POST /auth/logout-all` |
+| 起播慢排查 | 响应头 `x-pgs-faststart`、`x-pgs-cache` |
+| 报障定位 | `x-request-id` |
+| 多层反代 | `TRUST_PROXY=n` |
+| 挂载盘掉线保护 | `SCAN_PRUNE_MAX_RATIO` / `SCAN_PRUNE_MIN_COUNT` |
+
 ### 称号与权限
 
 账户的「称号」决定它能做什么。7 个称号由低到高排成阶梯,**默认**权限如下(✓ = 拥有):
@@ -397,6 +419,14 @@ nginx -T 2>/dev/null | grep -n -E 'proxy_cache|proxy_set_header +(Range|If-)|sli
 - **元数据提取**:JPEG 的 EXIF/IPTC/XMP/ICC 提取率与数值正确率均为 100%;TIFF 在 v1.3.5 起改为整文件解析(受 `EXIF_MAX_BYTES` 约束),不再因截断丢字段;仅含 XMP 的文件也能取到标题、关键词与创建时间。
 - **可安全删除的目录**:`DATA_DIR/derived`(派生图)、`DATA_DIR/cache`、`DATA_DIR/tmp`、`DATA_DIR/hdCache` 均可删除并重建;备份只需 `pg_dump` + `DATA_DIR/{albums,branding,prompts}`。
 - **磁盘保护**:剩余空间低于 `MIN_FREE_DISK_MB` 时上传返回 `507 insufficient_storage`,`/api/v1/health/ready` 同步降级为 503,便于编排系统感知。
+
+### 备份与恢复
+1. **数据库**:PostgreSQL 用 `pg_dump -Fc`(恢复 `pg_restore`);SQLite **停服后**拷贝 `pgs.sqlite`。
+2. **DATA_DIR**:至少包含 `albums/ derived/ orig/ prompts/ branding/ secret.key`(`cache/`、`tmp/` 可不备份)。
+3. 挂载相册的源目录与 WebDAV 上的原图在 `DATA_DIR` 之外,需单独备份。
+4. `pgs backup --out manifest.json` 输出备份清单与一致性提示(不打包用户数据)。
+
+恢复顺序:停服 → 还原数据库与 DATA_DIR → 启动(表结构自动补齐)→ 用 `GET /api/v1/health/ready` 确认。
 
 ### 单实例说明
 

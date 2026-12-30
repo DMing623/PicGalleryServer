@@ -22,7 +22,7 @@ export const users = pgTable("pgs_users", {
   disabled: boolean("disabled").notNull().default(false),
   /** env = 由环境变量同步的超级管理员, api = 经接口创建 */
   source: text("source").notNull().default("api"),
-  /** 令牌版本:改密码/重置/强制下线时自增,旧令牌立即失效(issue §1.4) */
+  /** 令牌版本:改密码/重置/强制下线时自增,旧令牌立即失效 */
   tokenVersion: integer("token_version").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
@@ -44,7 +44,7 @@ export const albums = pgTable(
     rootPath: text("root_path"),
     /** public | private */
     visibility: text("visibility").notNull().default("private"),
-    /** 挂载相册是否只读:只读时拒绝上传/移动/物理删除(issue §1.10) */
+    /** 挂载相册是否只读:只读时拒绝上传/移动/物理删除 */
     readonly: boolean("readonly").notNull().default(false),
     coverMediaId: text("cover_media_id"),
     /** 同级文件夹序号(从 1 起;0 = 尚未分配,由 albums.ts#assignInitialOrder 自动补号) */
@@ -69,7 +69,7 @@ export const media = pgTable(
     filename: text("filename").notNull(),
     mime: text("mime").notNull(),
     size: bigint("size", { mode: "number" }).notNull().default(0),
-    /** 源文件修改时间(毫秒):与 size 一起做变更检测,并用于重命名配对(issue §2.3) */
+    /** 源文件修改时间(毫秒):与 size 一起做变更检测,并用于重命名配对 */
     mtimeMs: bigint("mtime_ms", { mode: "number" }),
     /** 处理中断计数:启动恢复时发现「上次处理到一半进程就没了」则 +1,达到 3 次不再自动重试(崩溃回路保护) */
     attempts: integer("attempts").notNull().default(0),
@@ -91,7 +91,7 @@ export const media = pgTable(
     note: text("note").notNull().default(""),
     meta: jsonb("meta"),
     searchText: text("search_text").notNull().default(""),
-    /** 软删除标记:扫描发现文件暂时消失时只打标记,连续缺失超过阈值才真正清理(issue §2.1) */
+    /** 软删除标记:扫描发现文件暂时消失时只打标记,连续缺失超过阈值才真正清理 */
     missingAt: timestamp("missing_at", { withTimezone: true }),
     /** 视频兼容播放派生缓存(转码 MP4)的留存天数:null = 跟随 HD_CACHE_TTL_DAYS 默认值;0 = 永久保留;N = 最近一次访问后保留 N 天 */
     compatRetentionDays: integer("compat_retention_days"),
@@ -154,6 +154,8 @@ export const downloadKeys = pgTable("pgs_download_keys", {
   mediaId: text("media_id"),
   /** 单文件密钥的明文(管理员可在详情页随时查看链接);全局密钥永远为空,只存哈希 */
   plainKey: text("plain_key"),
+  /** 非空 = 已被轮换的旧全局密钥,窗口期(expiresAt)内仍有效(S4) */
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
 });
 
 /** 键值设置 */
@@ -259,6 +261,10 @@ export const banners = pgTable(
     /** 站内跳转链接(可选) */
     link: text("link"),
     jobId: text("job_id"),
+    /** 同键合并(A10):同一用户下存在同键的未确认横幅时,新事件累加进它而不是再插一条 */
+    dedupeKey: text("dedupe_key"),
+    /** 合并横幅的累计数据 {tasks,created,duplicate,failed,errors[]} */
+    meta: jsonb("meta"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     ackedAt: timestamp("acked_at", { withTimezone: true }),
   },
@@ -318,6 +324,11 @@ export const shares = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     views: integer("views").notNull().default(0),
     lastViewAt: timestamp("last_view_at", { withTimezone: true }),
+    /** A5:访问口令哈希 / 只分享某类文件(image|video)/ 是否允许凭分享级密钥下载原图 / 该密钥哈希 */
+    passwordHash: text("password_hash"),
+    only: text("only_kind"),
+    allowDownload: boolean("allow_download").notNull().default(false),
+    downloadKeyHash: text("download_key_hash"),
   },
   (t) => [uniqueIndex("pgs_shares_token_uq").on(t.token), index("pgs_shares_target_idx").on(t.kind, t.albumId, t.mediaId), index("pgs_shares_expires_idx").on(t.expiresAt)],
 );
@@ -331,4 +342,15 @@ export const mediaPhash = pgTable("pgs_media_phash", {
   bits: integer("bits").notNull().default(0),
   hash: text("hash").notNull().default(""),
   computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 登录会话(S6):会话令牌带 sid,删掉对应行即单独踢掉该设备 */
+export const sessions = pgTable("pgs_sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  ua: text("ua").notNull().default(""),
+  ip: text("ip").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });

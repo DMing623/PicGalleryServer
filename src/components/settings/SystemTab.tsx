@@ -9,6 +9,11 @@ import { useApp } from "../AppProvider";
 import { useDialog } from "../DialogProvider";
 
 interface Status {
+  /** 客户端 IP 来源:fingerprint 表示反代没设置 X-Real-IP,限流按浏览器指纹分桶 */
+  capacity?: { bytesPerDay: number; daysLeft: number | null; level: "green" | "yellow" | "red" };
+  similar?: { indexed: number; total: number; tier: string; pausedReason: string | null };
+  webdav?: { inflight: number; lastError: { at: string; message: string } | null };
+  clientIp?: { mode: "xff" | "x-real-ip" | "fingerprint"; ok: boolean };
   app: string;
   version: string;
   uptimeSec: number;
@@ -226,6 +231,11 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="min-w-0 space-y-4">
+      {s?.clientIp && !s.clientIp.ok && (
+        <div className="rounded-2xl p-3 text-sm" style={{ background: "color-mix(in srgb, #dc2626 14%, var(--surface))", color: "#b91c1c" }} role="alert">
+          ⚠️ 限流按浏览器指纹分桶:未收到可用的客户端 IP。请在反向代理里设置 X-Real-IP(多层反代再配 TRUST_PROXY),否则登录 / 搜索 / 高清预览限流粒度会很粗。
+        </div>
+      )}
       <section className="panel rounded-2xl p-4 text-sm">
         <h3 className="mb-1 font-semibold">时区</h3>
         <p className="muted mb-2 text-xs">
@@ -259,6 +269,8 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
         <Stat label="待处理 / 失败" value={`${c.pending} / ${c.failed}`} />
         <Stat label="未归类" value={c.unsorted} />
         <Stat label="本地磁盘剩余" value={s.disk ? `${bytes(s.disk.freeBytes)} / ${bytes(s.disk.totalBytes)}` : "N/A"} />
+        {s.capacity && <Stat label="预计可用天数" value={`${{ green: "🟢", yellow: "🟡", red: "🔴" }[s.capacity.level]} ${s.capacity.daysLeft === null ? "—" : s.capacity.daysLeft > 3650 ? "超过 10 年" : `${s.capacity.daysLeft} 天`}`} />}
+        {s.similar && <Stat label="相似指纹" value={`${s.similar.indexed} / ${s.similar.total}`} />}
         {corrupt && (
           <CorruptCard
             data={corrupt}
@@ -268,6 +280,11 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
             }}
           />
         )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className="btn !py-1" onClick={() => void api("/similar/rebuild", { method: "POST", json: {} }).then(() => setMsg("相似索引已重置,将按需重建")).catch((e) => setMsg((e as Error).message))}>重建相似索引</button>
+        {s.similar?.pausedReason && <span className="muted">索引暂停:{s.similar.pausedReason}</span>}
+        {s.webdav?.lastError && <span className="muted">WebDAV 最近错误:{s.webdav.lastError.message}</span>}
       </div>
       {s.storage && (
         <section className="panel rounded-2xl p-5 text-sm">

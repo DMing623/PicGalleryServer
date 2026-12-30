@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { totalCache } from "../async-cache";
 import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { favorites, media } from "@/db/schema";
@@ -135,7 +136,7 @@ export function idCandidate(term: string): string | null {
   return m ? m[1] : null;
 }
 
-export async function listMedia(o: ListOptions) {
+export async function listMedia(o: ListOptions & { idsOnly?: number }) {
   const { t, allowed } = await visibleIds(o.user);
   const conds: SQL[] = [];
 
@@ -167,8 +168,14 @@ export async function listMedia(o: ListOptions) {
 
   const asc_ = o.order === "asc";
   const bySize = o.sort === "size";
+  if (o.idsOnly) {
+    const ids = await db.select({ id: media.id }).from(media).where(and(...conds)).orderBy(desc(tcol), desc(media.id)).limit(o.idsOnly);
+    return { items: ids as unknown as ReturnType<typeof mediaDto>[], nextCursor: null };
+  }
+  // P4:总数按「用户 + 筛选条件」缓存 10 秒,媒体变化时清空
   const total = o.withTotal
-    ? Number((await db.select({ n: sql<number>`count(*)` }).from(media).where(and(...conds)))[0]?.n ?? 0)
+    ? await totalCache.get(JSON.stringify([o.user?.id ?? "", o.user?.role ?? "", o.album, o.recursive, o.q, o.kind, o.by, from, to, o.ids, o.includeFailed, allowed ? allowed.size : -1]), async () =>
+        Number((await db.select({ n: sql<number>`count(*)` }).from(media).where(and(...conds)))[0]?.n ?? 0))
     : undefined;
   const offset = o.offset !== undefined ? Math.min(100000, Math.max(0, Math.floor(o.offset) || 0)) : undefined;
   if (o.cursor && offset === undefined) {
@@ -195,6 +202,12 @@ export async function listMedia(o: ListOptions) {
   const favSet = o.user ? await favIdsOf(o.user.id, page.map((r) => r.id)) : null;
   return {
     ...(total !== undefined ? { total } : {}),
+    // 分页语义回显(A4):offset 与 cursor 互斥(给了 offset 就忽略 cursor);mode=offset 时用 offset+items.length 翻页,
+    // mode=cursor 用 nextCursor。页码式 UI 用 offset,无限滚动用 cursor;total 需 ?total=1,是额外一次 count,请前端缓存
+    mode: offset !== undefined ? ("offset" as const) : ("cursor" as const),
+    offset: offset ?? 0,
+    limit,
+    hasMore: more,
     items: page.map((r) => mediaDto(r, r.albumId ? t.byId.get(r.albumId)?.code ?? null : null, favSet?.has(r.id) ?? false)),
     nextCursor: more && last ? (bySize ? encSize(last.size, last.id) : enc(o.by === "upload" ? last.createdAt : last.sortAt, last.id)) : null,
   };
@@ -269,13 +282,22 @@ export async function listFavoriteMedia(o: FavListOptions) {
 const daysCache = keyedAsyncCache<Awaited<ReturnType<typeof mediaDaysUncached>>>(5000, 128);
 
 /** 带 5s 分桶缓存(key = 可见相册集合 + 月份 + 时区 + 口径):日历翻页每次都是 31 个 CASE 的聚合,大库下是稳定的 CPU 消耗点 */
-export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
-  const { allowed } = await visibleIds(user);
-  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
-  return daysCache.get(`${vis}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by));
+/** 时间线按相册过滤(F4):返回该相册(可含子相册)与可见范围的交集;无 album 返回 null */
+export async function albumFilterIds(user: AuthUser | null, album: string | null, recursive: boolean): Promise<string[] | null> {
+  if (!album) return null;
+  const { t, allowed } = await visibleIds(user);
+  const found = await resolveAlbum(album, user);
+  return scopeIds(t, found.album, recursive, allowed);
 }
 
-async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload") {
+export async function mediaDays(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload", albumIds: string[] | null = null) {
+  const { allowed } = await visibleIds(user);
+  const vis = allowed ? createHash("sha1").update([...allowed].sort().join(",")).digest("hex") : "*";
+  const scope = albumIds ? createHash("sha1").update([...albumIds].sort().join(",")).digest("hex") : "";
+  return daysCache.get(`${vis}|${scope}|${month}|${tz}|${by}`, () => mediaDaysUncached(user, month, tz, by, albumIds));
+}
+
+async function mediaDaysUncached(user: AuthUser | null, month: string, tz: string, by: "sort" | "upload", albumIds: string[] | null) {
   const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
   if (!m || Number(m[1]) < 1970 || Number(m[1]) > 2999) throw E.badRequest("month 格式应为 YYYY-MM");
   const y = Number(m[1]);
@@ -285,7 +307,10 @@ async function mediaDaysUncached(user: AuthUser | null, month: string, tz: strin
   if (allowed && !allowed.size) return empty;
   const col = by === "upload" ? media.createdAt : media.sortAt;
   const base: SQL[] = [sql`${media.missingAt} IS NULL`, sql`${media.status} <> 'failed'`];
-  if (allowed) base.push(inArray(media.albumId, [...allowed]));
+  if (albumIds) {
+    if (!albumIds.length) return empty;
+    base.push(inArray(media.albumId, albumIds));
+  } else if (allowed) base.push(inArray(media.albumId, [...allowed]));
 
   const n = daysInMonth(y, mo);
   const first = `${m[1]}-${m[2]}-01`;
@@ -295,7 +320,8 @@ async function mediaDaysUncached(user: AuthUser | null, month: string, tz: strin
   for (let d = 1; d <= n; d++) {
     const s0 = new Date(bounds[d - 1]).toISOString();
     const e0 = new Date(bounds[d]).toISOString();
-    cols[`d${d}`] = sql<number>`CAST(coalesce(sum(CASE WHEN ${col} >= ${s0} AND ${col} < ${e0} THEN 1 ELSE 0 END), 0) AS INTEGER)`;
+    // 必须各自起别名:SQLite 代理按列名取值,同名表达式列会被合并(整个日历变空)
+    cols[`d${d}`] = sql<number>`CAST(coalesce(sum(CASE WHEN ${col} >= ${s0} AND ${col} < ${e0} THEN 1 ELSE 0 END), 0) AS INTEGER)`.as(`d${d}`) as unknown as SQL<number>;
   }
   const monthStart = new Date(bounds[0]).toISOString();
   const monthEnd = new Date(bounds[n]).toISOString();
@@ -343,7 +369,7 @@ export async function canSee(albumId: string | null, user: AuthUser | null): Pro
 }
 
 /**
- * 生成对外链接的基地址(issue §1.9)。
+ * 生成对外链接的基地址。
  * 未配置 PUBLIC_BASE_URL 时用请求头拼,但必须经过 ALLOWED_HOSTS / PUBLIC_BASE_URL 白名单校验,
  * 防止攻击者用伪造 Host 让接口返回指向恶意域名的链接(链接投毒),也防止水印层缓存被刷爆。
  */
@@ -376,7 +402,7 @@ export function hostTrusted(req: Request): boolean {
 }
 
 /**
- * 按角色裁剪元数据(issue §1.7):
+ * 按角色裁剪元数据:
  *  - 登录用户:完整 meta;
  *  - 游客 basic:去掉 GPS、机身序列号、原始段 raw、作者/版权邮箱等敏感字段;
  *  - 游客 none:不返回 meta。
@@ -410,7 +436,7 @@ export async function mediaDetail(id: string, user: AuthUser | null, req: Reques
   return {
     ...mediaDto(row, album?.code ?? null, user ? (await favIdsOf(user.id, [row.id])).has(row.id) : false),
     // 备注是公开属性:能看到该文件(相册公开,或具备 browse.private)的人都能读到;编辑仍需 media.edit(PATCH 路由 + canEdit)。
-    // 错误信息可能含服务器路径,只给登录用户(issue §11.4)
+    // 错误信息可能含服务器路径,只给登录用户
     note: row.note,
     error: isGuest ? null : row.error,
     meta: isGuest ? guestMetaView((row.meta as MediaMeta | null) ?? null) : ((row.meta as MediaMeta | null) ?? null),
@@ -484,7 +510,7 @@ export async function updateMedia(id: string, patch: Record<string, unknown>, us
     if (patch.filename !== undefined) return; // 名称未变化
     throw E.badRequest("没有可更新的字段");
   }
-  // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删(issue §2.2)
+  // 先移动文件、成功后再改库:搬失败时记录仍指向旧路径,不会被下一次扫描误删
   if (set.albumId !== undefined && set.albumId !== row.albumId) {
     assertWebdavMovable(row, set.albumId);
     if (row.storage === "ext") {
@@ -530,7 +556,7 @@ export interface BatchScope {
 }
 
 /** 范围选择的上限:与列表翻页同一套可见性规则,避免一次操作拖垮进程 */
-export const SCOPE_MAX = 50_000;
+export const SCOPE_MAX = 20_000;
 
 function parseScope(raw: unknown): BatchScope {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -540,18 +566,18 @@ function parseScope(raw: unknown): BatchScope {
 
 /** 按范围逐页(200/页)翻出所有可见文件 id,去掉 exclude;不返回完整对象,内存只占 id */
 export async function resolveScopeIds(scope: BatchScope, exclude: Set<string>, user: AuthUser): Promise<string[]> {
-  const out: string[] = [];
-  let cursor: string | null = null;
-  for (let guard = 0; guard < Math.ceil(SCOPE_MAX / 200) + 5; guard++) {
-    const page: { items: Array<{ id: string }>; nextCursor: string | null } = await listMedia({ user, ...scope, cursor, limit: 200, order: "desc", sort: "time", includeFailed: can(user, "media.edit") });
-    for (const it of page.items) if (!exclude.has(it.id)) out.push(it.id);
-    if (!page.nextCursor || out.length >= SCOPE_MAX) break;
-    cursor = page.nextCursor;
-  }
-  return out.slice(0, SCOPE_MAX);
+  // P2:与列表同一套 where 条件,一次 SQL 只取 id(不再 200/页翻几百次)
+  const page = await listMedia({ user, ...scope, order: "desc", sort: "time", includeFailed: can(user, "media.edit"), idsOnly: SCOPE_MAX + Math.min(exclude.size, SCOPE_MAX) });
+  return page.items.map((x) => x.id).filter((id) => !exclude.has(id)).slice(0, SCOPE_MAX);
 }
 
-export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown}, user: AuthUser) {
+export async function batchAction(body: { action?: unknown; ids?: unknown; album?: unknown; purge?: unknown; scope?: unknown; exclude?: unknown; note?: unknown; compatRetentionDays?: unknown }, user: AuthUser) {
+  // 权限校验先于任何「结果为空」的早退(B4/A1):请求能否成功不应取决于数据状态
+  if (body.action === "delete") {
+    if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
+    if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
+  }
+  if ((body.action === "note" || body.action === "retention") && !can(user, "media.edit")) throw E.forbidden("需要权限: media.edit");
   // 范围模式(前端「全选」):不传 ids,而是传列表筛选条件 + 被反选掉的 exclude,由后端解析成 id
   if (body.scope && typeof body.scope === "object") {
     const exclude = new Set(Array.isArray(body.exclude) ? body.exclude.slice(0, 20_000).map(String) : []);
@@ -559,40 +585,39 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
     if (body.action === "count") return { affected: resolved.length, capped: resolved.length >= SCOPE_MAX };
     if (body.action === "ids") return { affected: resolved.length, ids: resolved.slice(0, 5000), capped: resolved.length > 5000 };
     if (!resolved.length) {
-      if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
-      if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
-      return { affected: 0 };
+      if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }>, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+      return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
     }
     // 分块执行,避免单条 SQL 参数过多(pg 上限 65535 / sqlite 32766)
     let affected = 0;
     const failed: Array<{ id: string; error: string }> = [];
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
     for (let i = 0; i < resolved.length; i += 1000) {
-      const r = (await batchAction({ action: body.action, ids: resolved.slice(i, i + 1000), album: body.album, purge: body.purge }, user)) as { affected: number; failed?: typeof failed; results?: typeof results };
+      const r = (await batchAction({ action: body.action, ids: resolved.slice(i, i + 1000), album: body.album, purge: body.purge, note: body.note, compatRetentionDays: body.compatRetentionDays }, user)) as { affected: number; failed?: typeof failed; results?: typeof results };
       affected += r.affected;
       if (r.failed) failed.push(...r.failed);
       if (r.results) results.push(...r.results);
     }
-    if (body.action === "delete") return { affected, purge: body.purge === true, failed };
-    if (body.action === "move") return { affected, results };
-    return { affected };
+    // 所有动作统一返回逐项 results[](A3);delete 额外保留 purge / failed
+    if (body.action === "delete") return { affected, purge: body.purge === true, failed, results };
+    return { affected, results };
   }
   if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 2000) throw E.badRequest("ids 必须是 1~2000 个 id 的数组");
   const requested = [...new Set(body.ids.map(String))];
   // 对象级可见性:看不见的文件视同不存在(静默忽略,不泄露存在性)
   const ids = await filterVisibleIds(requested, user);
   if (!ids.length) {
-    if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }> };
-    if (body.action === "move") return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
-    return { affected: 0 };
+    if (body.action === "delete") return { affected: 0, purge: body.purge === true, failed: [] as Array<{ id: string; error: string }>, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
+    return { affected: 0, results: [] as Array<{ id: string; ok: boolean; error?: string }> };
   }
   switch (body.action) {
     case "delete": {
       if (!can(user, "media.delete")) throw E.forbidden("需要权限: media.delete");
-      // 物理删除源文件需要更高权限(admin),manager 的"删除"保持"排除/回收站"语义(issue §1.10)
+      // 物理删除源文件需要更高权限(admin),manager 的"删除"保持"排除/回收站"语义
       if (body.purge === true && !can(user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
       const r = await deleteMediaByIds(ids, body.purge === true, { user });
-      return { affected: r.removed, purge: body.purge === true, failed: r.failed };
+      const bad = new Map(r.failed.map((f: { id: string; error: string }) => [f.id, f.error]));
+      return { affected: r.removed, purge: body.purge === true, failed: r.failed, results: ids.map((id) => (bad.has(id) ? { id, ok: false, error: bad.get(id) } : { id, ok: true })) };
     }
     case "move": {
       const t = await loadTree();
@@ -605,7 +630,7 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
         albumId = a.id;
       }
       const rows = await db.select().from(media).where(inArray(media.id, ids));
-      // 逐项结果:某个文件搬失败不影响其它文件,调用方能看到具体原因(issue §2.2)
+      // 逐项结果:某个文件搬失败不影响其它文件,调用方能看到具体原因
       const results: Array<{ id: string; ok: boolean; error?: string }> = [];
       for (const r of rows) {
         try {
@@ -638,9 +663,26 @@ export async function batchAction(body: { action?: unknown; ids?: unknown; album
       markForce(ids); // 用户手动重新处理:放宽像素 / 内存上限,独占处理一次(media/limits.ts)
       await db.update(media).set({ status: "pending", error: null, attempts: 0, processingStartedMs: null }).where(inArray(media.id, ids));
       ids.forEach((i) => enqueue(i, true));
-      return { affected: ids.length };
+      return { affected: ids.length, results: ids.map((id) => ({ id, ok: true })) };
+    case "note":
+    case "retention": {
+      // 批量写同一备注 / 兼容播放缓存留存天数:逐项调用 updateMedia(与单个 PATCH 同一套校验),失败不影响其它文件
+      const patch = body.action === "note" ? { note: body.note } : { compatRetentionDays: body.compatRetentionDays };
+      if (body.action === "note" && typeof body.note !== "string") throw E.badRequest("note 必须是字符串");
+      if (body.action === "retention" && body.compatRetentionDays === undefined) throw E.badRequest("缺少 compatRetentionDays(\"default\" | \"forever\" | 1~3650)");
+      const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+      for (const id of ids) {
+        try {
+          await updateMedia(id, patch, user);
+          results.push({ id, ok: true });
+        } catch (e) {
+          results.push({ id, ok: false, error: String((e as Error)?.message ?? e) });
+        }
+      }
+      return { affected: results.filter((r) => r.ok).length, results };
+    }
     default:
-      throw E.badRequest("action 只能是 delete | move | reprocess");
+      throw E.badRequest("action 只能是 delete | move | reprocess | note | retention | count | ids");
   }
 }
 

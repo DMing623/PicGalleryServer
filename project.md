@@ -1,15 +1,17 @@
-# PicGalleryServer — 工程说明(面向维护者)
+# PicGalleryServer — 工程总纲(面向维护者)
 
-> 读者:第一次接触本项目的专业程序员。读完本文件应当能 **不遍历代码** 就定位到要改的文件、知道对外暴露了哪些接口、各模块的黑盒契约是什么。
-> 约定:凡是"改 X 去哪个文件"的问题,先查 §3(目录职责)和 §12(常见改动速查)。
-> **当前版本**:见根目录 `VERSION` 文件(唯一来源,文档不写死版本号)。每次版本变化或代码改动时,必须按 §0 同步跟进本文件,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
-> 配套文件:`scripts/TESTING.md`(测试与基准套件说明)、`README.md`(面向使用者的功能与部署说明)。
-
----
+> 读者:第一次接触本项目的专业程序员与自动化 agent。**本文件是总纲**,只回答「是什么、在哪、改哪里」;实现细节与接口细节在下面两份配套文档里。
+> **三份文档的分工**
+> - `project.md`(本文件):总纲。§3 完整文件树、§8 路由总表、§10 环境变量总表;其余章节只给结论与索引。
+> - `docs/file.md`:**实现层**。逐文件 / 逐模块的内部实现、关键分支、失败路径、并发与权限细节、改动时的踩坑点。§3 树后面的「区域 → 实现说明索引」表给出每个区域对应的 `docs/file.md` 小节;§6/§7 的每个小节末尾也有跳转行。
+> - `docs/api.md`:**接口手册**。CLI 全部命令与参数、每个 HTTP 接口的参数 / 权限 / 响应,以及 agent 可直接抄的上传、删除、建相册、分享、发密钥配方。
+> 查法:先在本文件 §3 按目录 / 文件名定位(或查 §12「常见改动速查」),需要调接口时用 §8 找到路由再去 `docs/api.md`,需要看内部实现时去 `docs/file.md`。
+> **当前版本**:见根目录 `VERSION` 文件(唯一来源,文档不写死版本号)。每次版本变化或代码改动时,必须按 §0 同步三份文档,并执行 `node scripts/check-config.mjs` 与 `node scripts/check-docs.mjs` 校验;发现与代码不符时**以代码为准**并回改文档。
+> 配套文件:`README.md`(面向使用者的功能与部署说明)、`scripts/TESTING.md`(测试与基准套件说明)。
 
 ## 0. 文档维护约定
 
-> **维护提示**:每次版本变化或代码改动都必须同步跟进 `project.md`(不在此记录历史改动流水),提交前运行下方自动化脚本确保文档与代码一致。
+> **维护提示**:每次版本变化或代码改动都必须同步 `project.md` + `docs/file.md` + `docs/api.md`(不记录历史改动流水);提交前跑下方脚本确保文档与代码一致。
 
 **事实以谁为准**(文档与它们冲突时,改文档):
 
@@ -18,23 +20,24 @@
 | 环境变量及默认值、取值范围 | `src/server/config.ts`(`.env.example` 是模板,`docker-compose.yml` 显式映射并兼容旧 `PGS_*` 变量) |
 | REST 路由、所需权限 | `src/server/api/*.ts` 里的 `route(method, path, access, handler)` |
 | 表结构 | `src/db/schema.ts` + `src/db/bootstrap.ts`(PG 与 SQLite 两处 DDL 必须同步) |
-| 版本号 | 根目录 `VERSION` 文件(单行 `x.y.z`)。`config.version` 与 `cli/pgs.mjs` 运行时读取它;`package.json` / `package-lock.json` 不写 version,`docker-compose.yml` 镜像恒为 `:latest`,`.env.example` 无 `PGS_TAG`;镜像流水线只在 `VERSION` 变化时构建(见 §3 `docker-publish.yml`) |
+| 版本号 | 根目录 `VERSION` 文件(单行 `x.y.z`)。`config.version` 与 `cli/pgs.mjs` 运行时读取它;`package.json` / `package-lock.json` 不写 version,`docker-compose.yml` 镜像恒为 `:latest`;镜像流水线只在 `VERSION` 变化时构建(见 §3 `docker-publish.yml`) |
 | 文件清单 | `find src cli scripts .github -type f` |
 | 代码里的 `issue §x.y` 注释 | 指向一份已删除的早期审查清单,仅作历史标记,不要据此去找文档 |
 
-**改了什么 → 同步哪一节**:
+**改了什么 → 同步哪里**:
 
 | 代码变更 | 必须同步 |
 |---|---|
-| 新增/删除源文件或脚本 | §3 目录树 |
-| 新增/改动环境变量或硬编码阈值 | §10(含"硬编码常量"表)、`.env.example`、`docker-compose.yml`、必要时 README |
-| 新增/改动路由、权限 | §8、§4.5、`cli/pgs.mjs`、`scripts/test-*.mjs` |
-| 改表结构 | §5、`schema.ts` + `bootstrap.ts`(PG 与 SQLite 双分支) |
-| 改队列 / 准入预算 / 内存相关逻辑 | §6.11、§7.2、§14、§16(并重跑 `scripts/bench/*` 验证) |
-| 改 HD(高清预览)流程 | §6.14、§7.6、§8.11 |
+| 新增 / 删除源文件或脚本 | §3 目录树 + `docs/file.md` 对应小节(新文件在所属区域末尾追加,不重排既有编号) |
+| 新增 / 改动环境变量或硬编码阈值 | §10(含「硬编码常量」表)、`.env.example`、`docker-compose.yml`、必要时 README |
+| 新增 / 改动路由、权限 | §8、§4.5、`docs/api.md`(参数与示例)、`docs/file.md` §9、`cli/pgs.mjs`、`scripts/test-*.mjs` |
+| 改表结构 | §5、`schema.ts` + `bootstrap.ts`(PG 与 SQLite 双分支)、`docs/file.md` §2 |
+| 改队列 / 准入预算 / 内存相关逻辑 | `docs/file.md` §1.9–§1.11、§3.4、§14、§16(并重跑 `scripts/bench/*` 验证) |
+| 改 HD(高清预览)流程 | `docs/file.md` §4(`docs/api.md` §7 有接口参数) |
+| 改 CLI 命令或参数 | `cli/pgs.mjs` + `docs/api.md` §1 + §11 的命令清单 |
 | 版本号变更(仅 release) | 只改 `VERSION` 一个文件(+ 提交后 GitHub Actions 自动构建并推送镜像);其余文件均用占位,不再同步 |
 
-**自动化核对命令**(在仓库根目录执行,CI 同样强制执行):
+**自动化核对命令**(在仓库根目录执行,CI 同样强制执行;`check-docs.mjs` 会解析本文件 §3 / §8 / §10,**不要改这三节的标题层级**):
 
 ```bash
 node scripts/check-config.mjs    # 环境变量 ↔ compose 映射 ↔ .env.example ↔ schema/bootstrap ↔ 版本号
@@ -51,7 +54,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 - 全局搜索 / 相册内搜索(范围严格限定在当前相册**自身**;子相册的文件只在子相册里出现,父相册不重复展示)。
 - 删除可反悔:删除时默认只把文件"排除"出本项目(源文件保留,进入**删除黑名单**,扫描不再入库),只有显式勾选"同时删除源文件"才物理删除;黑名单可在设置页解除或彻底删除。
 - **高清预览(HD)**:查看器放大时按需生成 1280~3840 宽的 WebP(默认上限 2560),**服务端把文字水印合成进像素**,短期令牌 + 独立限流 + 异常批量访问封禁,与原图下载完全分离(§7.6)。
-- **相册备注(v1.6.12)**:相册详情头部面板底部有折叠的「备注」(默认收起,点开可看全文 / 复制,有 `album.manage` 的账户带「编辑」);存于 `pgs_albums.description`。与文件备注不同,它只在完整详情头部出现,不进滚动后弹出的路径栏。
+- **相册备注(v1.6.12)**:相册详情头部面板底部有折叠的「备注」(默认收起,点开可看全文 / 复制,有 `album.manage` 的账户带「编辑」);存于 `pgs_albums.description`,按 Markdown 渲染(`components/Markdown.tsx`,相册页与在线分享页一致)。与文件备注不同,它只在完整详情头部出现,不进滚动后弹出的路径栏。
 - 备注(只存数据库,不写入原文件)。**备注是公开属性**:能看到该文件的人(相册公开时包括游客)都能读,只有具备 `media.edit` 的账户能改。
 - 多用户、**六级称号 + 管理员可逐项配置的权限矩阵**(§4.5);完整 REST API + 零依赖 CLI;`.env` 配置端口、管理员、并发等私密/运行参数。
 - 毛玻璃 UI,主题 / 启动页 / 站点图标均可在设置中调整(默认 Claude 经典配色)。
@@ -90,6 +93,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 状态 | 位置 | 内容 | 重启/多实例后果 |
 |---|---|---|---|
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
+| `__pgsLock` / `__pgsAls` | `server/instance-lock.ts`、`server/log.ts` | 单实例锁心跳与冲突信息;请求级 requestId 上下文 | 重启后重新抢锁(45 秒无心跳视为过期) |
 | `__pgsImagegen` | `server/imagegen/tasks.ts` | 生图任务列表(落盘 `DATA_DIR/imagegen/tasks.json`)、各任务的 AbortController、全局并发计数 | 重启后历史任务从文件恢复,未完成的标记「已中断」可手动重试;多实例会互相覆盖记录 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
@@ -112,7 +116,11 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 ```
 .
-├─ project.md / README.md             本文件(面向开发者) / 用户说明(功能与部署)
+├─ project.md                        本文件:**总纲**(文件树 / 路由总表 / 环境变量;§6/§7 为索引)
+├─ README.md                         用户说明(功能与部署)
+├─ docs/file.md                      实现说明:逐文件实现、不变量、踩坑点(总纲 §3/§6/§7 指向它)
+├─ docs/openapi.json                  由 gen-api-doc.mjs 生成的粗粒度 OpenAPI
+├─ docs/api.md                       接口手册:CLI 命令 + 全部 HTTP 接口参数/权限 + agent 配方
 ├─ VERSION                            版本号唯一来源(单行 x.y.z);只有 release 才改,改它并推送 main 才会触发镜像构建
 ├─ LICENSE                            MIT 许可证
 ├─ .env.example                       完整环境变量模板(含 PGS_* 兼容变量);运行时读 .env
@@ -138,6 +146,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限、静默刷新尾部对账)  unit/perf-boot.test.mjs(网络慢判定规则与内联脚本一致)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
 │    test-similar.mjs(找相似端到端:上传合成图与变体 → 索引 → 排名 / 分页 / 可见性 / 错误码)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
+│    gen-api-doc.mjs(接口骨架 / docs/openapi.json 生成)  lib/routes.mjs(路由扫描)  test-mount.mjs  test-share-scope.mjs  test-features.mjs
 │    check-config.mjs  check-docs.mjs  check-range.mjs  test-docker.sh  test-compose.sh  bench-docker.sh  instabox-test.sh
 │    bench/generate-images.mjs  bench/bench-memory.mjs  bench/bench-hd.mjs  bench/bench-queue.mjs  bench/bench-scan.mjs  bench/bench-ui.mjs  bench/lib.mjs  bench/README.md
 │    bench/baseline-synthetic-quick.json  bench/baseline-hd-synthetic-quick.json  bench/baseline-queue-synthetic-quick.json
@@ -163,7 +172,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    ├─ instrumentation.ts              服务启动钩子:nodejs 运行时触发 ensureReady()
    ├─ db/
    │   ├─ index.ts                    双驱动:pg Pool + drizzle/node-postgres,或 node:sqlite + drizzle/sqlite-proxy;导出 db、pool、dbKind、rawQuery、nullSafeEq、pingDb、closeDb(本文件直接读 DATABASE_URL,是 config.ts 之外唯一读 env 的业务文件)
-   │   ├─ schema.ts                   表结构定义(14 张表,见 §5)
+   │   ├─ schema.ts                   表结构定义(15 张表,见 §5)
    │   └─ bootstrap.ts                幂等建表与老库升级 DDL(pg 带 advisory lock 7351001;sqlite/pg 两套)。改 schema 必须同步改这里
    ├─ lib/                            前后端共用的纯函数(无 IO)
    │   ├─ theme.ts                    主题预设 PRESETS、themeCss()、DEFAULT_THEME
@@ -218,11 +227,16 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ similar/index.ts            「找相似」服务(§6.19):指纹计算与存储、内存索引(粗筛 64 位前缀 → 完整哈希精排)、流式扫描降级、自适应后台索引器
    │   ├─ api/similar.ts              /media/:id/similar(§8.18)
    │   ├─ page-access.ts              服务端组件用 `pageAccess()`:按请求头判断游客是否被门禁挡住(`(app)/layout.tsx` 与根布局据此渲染入口页)
+   │   ├─ sessions.ts                 登录会话:设备列表 / 踢下线 / 滑动续期
+   │   ├─ audit.ts                    敏感操作审计(logs/audit.log,JSON Lines,5MB 轮转)
+   │   ├─ log.ts                      LOG_FORMAT=json 结构化日志 + requestId 上下文
+   │   ├─ instance-lock.ts            DATA_DIR/.instance.lock 单实例运行时检测
    │   ├─ keys.ts                     下载密钥:创建(upsert)/列表/删除/验证/过期清理
    │   ├─ notices.ts                  站点通知:列表/未读/发布/编辑/删除/已读
    │   ├─ files.ts                    serveMedia():thumb/preview/file/stream 的授权与输出(Range/ETag;无效密钥限流走 clientIp)
    │   ├─ queue.ts                    进程内任务队列:解码前轻量探测(probeLimiter)→ Scheduler 准入 → 重试 3 次指数退避(退避期间登记 `retryTimers`,`idle`/`idleIds` 视为未完成;媒体删除时 `cancelRetry`) + limiter()
    │   ├─ archive/                    压缩包上传解压与打包分享(§6.16):
+   │   │   ├─ import.ts               服务器路径导入的后台任务(kind=import)
    │   │   ├─ jobs.ts                 任务表读写、进程内实时进度 `__pgsJobs`、串行泳道 inLane、密码加密保存 sealSecret、全局横幅 addBanner、任务日志 logs/jobs.log、jobDto
    │   │   ├─ session.ts              压缩包分片上传会话:initArchive(指纹续传)/saveArchiveChunk/completeArchive/cancelUpload/sweepStaleUploads
    │   │   ├─ fetch.ts                直链后台下载(kind=fetch):createFetchJob(校验目标/上限/登记任务)/scheduleFetch/runFetch(泳道 fetch,任务内 2 路并发 downloadToTmp → ingestOne,进度/取消/横幅)/retryFetch(只重试失败链接)
@@ -372,6 +386,25 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
                                       studio/ImageStudio.tsx(页面与表单:顶部「返回设置」按钮(跳 /settings#other)、多配置接口设置、批量任务、历史折叠、分组模型列表)、studio/RefPicker.tsx(相册内点选参考图;**记住上一次的相册与页码**:点「确定」时写入 localStorage `pgs-studio-ref-last`(只记最近一次),再次打开直接定位到那里,相册已不存在或无权访问时回到「未归类」;**页码式翻页**:每页 48 张、只渲染当前页,可输入页码跳转,走 `GET /media?offset=&total=1`)、studio/TaskCard.tsx(任务卡片)、studio/parts.tsx(内置控件,不用原生下拉;`Modal` 弹窗带毛玻璃模糊蒙版 + `lib/modal-lock.ts` 背景冻结,`Pager` 页码翻页条);尺寸换算与共享类型在 lib/imagegen.ts
 ```
 
+> `src/components/settings/SessionsCard.tsx`:设置 → 其他里的「登录设备」卡片。
+
+**区域 → 实现说明索引**(§3 的树是文件清单的唯一权威列表;下表只给「去哪看实现」):
+
+| 区域 | 目录 / 文件 | `docs/file.md` |
+|---|---|---|
+| 服务端核心 | `src/server/*.ts`(config/http/router/auth/settings/permissions/rate/secret/cgroup/pressure/metrics/admission/queue/ready/page-access/gate) | §1 |
+| 数据层 | `src/db/*` | §2 |
+| 相册与媒体处理 | `src/server/albums.ts`、`album-totals.ts`、`src/server/media/*` | §3 |
+| 文件输出与高清预览 | `src/server/files.ts`、`src/server/hd/*` | §4 |
+| 存储(本地 / 挂载 / WebDAV) | `src/server/storage/*` | §5 |
+| 压缩包 / 打包 / 后台任务 | `src/server/archive/*`、`src/app/s/*` | §6 |
+| 生图 / Prompt / 找相似 | `src/server/imagegen/*`、`prompts/*`、`similar/*` | §7 |
+| 密钥 / 黑名单 / 通知 / 收藏 | `src/server/keys.ts`、`blocklist.ts`、`notices.ts`、`favorites.ts` | §8 |
+| API 层 | `src/server/api/*`、`src/app/api/*` | §9(参数与示例见 `docs/api.md`) |
+| 前端 | `src/app/**`、`src/components/**`、`src/lib/**` | §10 |
+| CLI 与脚本 | `cli/pgs.mjs`、`scripts/**` | §11(命令参考见 `docs/api.md` §1) |
+| 横切不变量(诊断清单) | — | §12 |
+
 ## 4. 核心概念
 
 ### 4.1 存储代码(storage code)与相册代码(album code)
@@ -506,7 +539,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_notice_reads**(通知已读):`user_id` + `notice_id` 复合主键 `read_at`;索引 `user_id`。存在即已读,「一键已读」= 批量插入缺失行。游客没有账户,服务端对游客不下发站点通知(`GET /notices` 返回空列表,前端也没有 localStorage 已读逻辑)。未读数用 `NOT EXISTS` 统计(不受孤儿已读行影响),`POST /notices/:id/read` 对不存在的通知返回 404。
 
-**pgs_jobs**(后台任务,`kind=extract|pack|fetch`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
+**pgs_jobs**(后台任务,`kind=extract|pack|fetch|import`):`id` `kind` `owner_id` `owner_name` `status`(`uploading|queued|running|done|failed|canceled|expired`) `title` `stage` `total_files/done_files/total_bytes/done_bytes` `stats`(created/duplicate/skipped/failed/albums/missing/archiveRetained/errors[]) `params`(目标相册、autoSub、duplicate、`pw`=AES-GCM 加密后的密码、background、expireHours…) `detail`(打包来源与文件夹明细) `error` `fingerprint`(压缩包续传指纹) `token`(唯一,打包直链令牌) `file_name` `file_size` `downloads` `last_download_at` `expires_at`(null=永久) `created_at/updated_at/finished_at/cleared_at`。
 
 **pgs_banners**(全局横幅):`id` `user_id` `kind`(success|error|info) `title` `body` `link` `job_id` `created_at` `acked_at`(非空=已确认;只有用户点「确认」才写入)。
 
@@ -520,355 +553,143 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 > 修改表结构:① 改 `schema.ts` ② 同步改 `bootstrap.ts` 的 `PG_DDL`(含 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`)与 `LITE_DDL`(含 `LITE_UPGRADE` 数组)③ 运行 `node scripts/check-config.mjs` 校验双驱动列定义一致。
 
-## 6. 服务端模块黑盒契约
+> 逐列含义、外键与索引的用途、PG/SQLite 双 DDL 的同步要求见 `docs/file.md` §2.2–§2.3。
 
-> 只列"暴露的接口 + 契约",实现细节请直接读对应文件。
+**pgs_sessions**(登录会话):`id` `user_id` `ua` `ip` `created_at` `last_seen_at` `expires_at`;删行即踢下线。
+
+**新增列**:`pgs_download_keys.rotated_at`(轮换中的旧密钥);`pgs_shares.password_hash / only_kind / allow_download / download_key_hash`。
+
+## 6. 服务端模块黑盒契约(索引)
+
+> 本章只给**一句话契约**。每个模块的内部实现、并发与内存细节、失败路径、改动时的踩坑点,见 `docs/file.md` 对应小节。
 
 ### 6.1 `config.ts`
-导出 `config`(只读,见 §10 全部环境变量)、`dirs`(`albums/derived/tmp/branding/hdCache/videoCache/fontCache/logs` 绝对路径)与 `ensureWritableFontCache()`。**其它业务文件不得直接读 `process.env`**(现状仅有 `db/index.ts` 直接读 `DATABASE_URL`,另有 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME` 的运行环境判断)。`dirs.hdCache` 默认 `DATA_DIR/cache/hd`(可用 `HD_CACHE_DIR` 改);`dirs.videoCache` = `DATA_DIR/cache/video`;`dirs.fontCache` = `DATA_DIR/cache/fontconfig`(模块加载与水印渲染前由 `ensureWritableFontCache()` 自动校验并回退可写 `XDG_CACHE_HOME` / `HOME`,防止非 root 容器出现 `Fontconfig error: No writable cache directories`);`dirs.logs` = `DATA_DIR/logs`。部分阈值**没有**环境变量而是硬编码常量,清单见 §10.2。`SESSION_SECRET` 的解析在 `secret.ts`(env → `DATA_DIR/secret.key` → 生产环境自动生成),`config.sessionSecretSource` 会告诉你是哪一种。
+全部环境变量的唯一解析入口(严格解析 + 越界钳制 + `configWarnings`),导出只读 `config`、`dirs`、`ensureWritableFontCache()`。`dirs` 全是绝对路径;媒体软预算启动时按 cgroup 内存推导。业务文件**禁止**直接读 `process.env`(例外只有 `db/index.ts` 的 `DATABASE_URL` 与 `NODE_ENV` / `NEXT_PHASE` / `NEXT_RUNTIME`)。
+→ `docs/file.md` §1.1
 
 ### 6.2 `http.ts`
-- `ApiError(status, code, message, headers?)`,工厂 `E.badRequest/unauthorized/forbidden/notFound/conflict/payloadTooLarge/tooMany`。
-- `ok(data, init?)` → `{ok:true,data}`;`fail(err, requestId?)` → `{ok:false,error:{code,message,requestId}}`(非 ApiError 记录日志并返回 500 `internal_error`)。
-- 入参助手:`readJson(req)`(流式读取 + `JSON_BODY_MAX_KB` 上限 + 校验 `application/json`)、`str(v,name,{max,optional})`、`intParam(v,def,min,max)`、`boolParam(v,def)`。
+统一错误与信封:`ApiError` + 工厂 `E.*`、`ok()` / `fail()`、入参助手(`readJson` / `str` / `intParam` / `boolParam` / `hasNul`)。可被客户端修复的数据库错误(非法编码 / 时间 / 超长等 SQLSTATE)映射为 400 而不是 500。
+→ `docs/file.md` §1.2
 
 ### 6.3 `router.ts`
-- `route(method, "/path/:param", access, handler)`;`access` ∈ `"public" | "user" | Perm`。
-- `handler(ctx)`,`ctx = {req, url, q(URLSearchParams), params, user|null, ip, requestId}`;返回 `Response` 原样输出,否则自动包装为 `ok(返回值)`。
-- `dispatch(req, pathParts)`:`await ensureReady()` → 匹配 → 鉴权 → 调用 → 统一错误处理;路径存在但方法不符返回 405;`decodeURIComponent` 失败返回 400;每个请求生成 `X-Request-Id` 并写入响应头与错误体。
-- `clientIp(req)`:默认只信任反代覆盖写入且格式合法(`net.isIP`)的 `X-Real-IP`,**不读** `X-Forwarded-For`;`TRUST_PROXY=n` 时取 `X-Forwarded-For` 倒数第 n 段(同样须是合法 IP)。取不到合法 IP 时不再回落全站共享的 `local` 桶,而是按 `UA+语言` 指纹分桶并告警一次(直接暴露端口时 `X-Real-IP` 可伪造,生产务必只经反代访问)。
-- **新增接口只需在 `server/api/*.ts` 里 `route(...)`**,新文件要在 `api/index.ts` 里 import。
+`route(method, path, access, handler)` 注册,**模块 import 即注册**。`dispatch` 顺序固定:初始化 → 路径匹配(405)→ 鉴权 → 入口门禁(`gate_required`)→ 权限 → NUL 校验 → handler → `ok()` 包装 + `x-request-id`。`clientIp()` 只信反代写入的 `X-Real-IP`(或按 `TRUST_PROXY` 取 XFF 倒数第 n 段),都拿不到时按 UA 指纹分桶。
+→ `docs/file.md` §1.3
 
 ### 6.4 `auth.ts`
-- `can(user, perm)`、`permsOf(user)`(均按 `permissions.ts` 的矩阵判定,`user=null` 视为游客)、`ROLES`、`isRole`(定义在 `lib/perms.ts`,此处转出)。
-- `hashPassword / verifyPassword`(scrypt)、`validatePasswordStrength`(≥8 位)。
-- `signToken/verifyToken`(`base64url(payload).hmac`)、`issueSession(userId, tokenVersion)`、`sessionCookie/clearCookie`、`issueStreamToken/verifyStreamToken`。
-- `authenticate(req, ip)`:依次尝试 `Authorization: Bearer <token>` → `Authorization: Basic base64(user:pass)` → Cookie `pgs_session`;返回 `AuthUser|null`。令牌带 `v`(token_version),与数据库不一致即视为失效。Basic 成功结果缓存 60 秒(上限 1000 条 LRU),用户对象缓存 15 秒(上限 2000 条)。
-- `verifyCredentials(username, password, ip)`:先查 IP 与用户名两个维度的失败限流,再校验;失败路径只跑 1 次 scrypt(时序均衡复用固定哈希);失败同时计入 IP 与用户名。
-- `bumpTokenVersion(userId)`:改密码/管理员重置时调用,使该用户所有旧令牌立即失效。
-- `syncEnvAdmin()`:启动时把 `ADMIN_USER/ADMIN_PASSWORD` 同步到 `source=env` 的账户(改 .env 重启即生效);**改名撞到已有用户名、或库里没有 env 行但存在同名(非 env)账户时都抛错拒绝启动**(不再静默接管同名账户:不覆盖其密码、不提权),不会删除任何账户。
-- `checkLoginRate / checkUserRate / recordLoginFailure / clearLoginFailures`:IP 维度 10 次/10 分钟、用户名维度 20 次/10 分钟,超限 429。**用户名维度只拦「陌生来源」**:曾用正确密码从同一 IP 登录过的 (用户名, IP) 不受锁定影响(`trustedSources`,进程内存),防止匿名刷错误密码把真实用户/env 管理员锁死;`POST /auth/password` 的旧密码校验共用同一套限流。
+`can(user, perm)` / `permsOf(user)` 按权限矩阵判定;scrypt 密码;HMAC 无状态令牌(会话 / 播放 / HD 三种载荷,`token_version` 改密码即失效);`authenticate` 依次尝试 Bearer → Basic → Cookie。登录限流 IP 10 次 / 用户名 20 次 / 10 分钟,失败路径只跑一次 scrypt。`syncEnvAdmin()` 在用户名冲突时**拒绝启动**而不是覆盖。
+→ `docs/file.md` §1.4
 
 ### 6.5 `settings.ts`
-`getSite()`(5 秒缓存,存放在 `globalThis.__pgsSiteCache` 以便页面 / 路由 bundle 共享)、`patchSite(patch)`(校验:主题预设白名单、`#RRGGBB`、启动页 URL 必须 `https://`、时长 800~20000ms)、`setIcon(version,mime)`、`publicSite(s)`(面向游客的子集,含 `iconUrl`)。
-
-`SiteSettings.gate`(`GateSetting`)的校验在 `patchSite`:`level` 1~4、`passHours` 1~168、`games` ⊆ `GAME_IDS` 且非空、`sequence` 3~8 个 0~11、`epoch` 非负整数。入口门禁的运行时逻辑见 §4.6 与 `server/gate.ts`。
+站点设置单行 JSON(`pgs_settings`),5s 缓存挂 `globalThis`;`patchSite()` 深合并后校验再落库。`publicSite()` 只暴露站点名 / 主题 / 启动页 / 图标 / 时区 / `guestBrowse`——**`gate.sequence` 与 `epoch` 永不出现在公开配置里**。`setIcon()` 写 `data/branding/icon` 并以 `?v=` 破缓存。
+→ `docs/file.md` §1.5
 
 ### 6.6 `albums.ts`
-- 树缓存:`loadTree()`(10 秒 TTL,写操作后调用 `invalidateAlbums()`;有 in-flight 合并,并随树一起缓存游客可见集合 `publicIds`),`descendants / breadcrumbs / effectivelyPublic`。媒体数量变化用 `invalidateMediaCaches()`(2 秒防抖),不要用 `invalidateAlbums()`。
-  - **失效隔离**:树和统计分别使用 `async-cache.ts`。以在途 Promise 身份区分代数,失效后旧请求仍可完成,但不能覆盖缓存或清除新查询。结构变化立即失效两者,媒体防抖到期只失效统计。失败不缓存。
-- 可见性:`visibleIds(user)` → `{t, allowed: Set|null}`(`null`=不受限);`resolveAlbum(code,user)`(返回同一快照的 `{t,album,allowed}`,不可见抛 404);`scopeIds(t, album, recursive, allowed)`。
-- 展示:`listAlbums(user, parent?)`、`albumDetail(code,user)`、`albumStatus(code,user)`、`albumDtos`(含 5 秒统计缓存:每相册计数/体积/处理中/失败、封面)、`unsortedCount()`。空列表跳过统计查询,详情与直接子相册一次组装;`album-totals.ts` 在每次组装内自底向上复用子树汇总,不跨访问者共享。`rootPath` 仅对具备 `album.mount` 的用户返回。
-- 变更:`createManaged`、`mountDir`、`updateAlbum`(`cascade:true` 时可见性级联到子孙;`readonly` 可改;`parent` 调整相册层级)、`deleteAlbum({media:'move'|'delete', purge, user})`、`deleteMediaByIds(ids, purge, {user, block})`、`relocateExtFile(row, targetAlbumId)`、`managedRelDir`、`realPath`。
-  - **移动相册文件夹(`updateAlbum` 的 `parent`)**:受管相册(`local`)通过 `managedRelDir` 按父链维护 `DATA_DIR/albums/...` 层级目录,移动任意相册时 `relocateManagedAlbum` 会同时把该子树中全部 `local` 受管相册在 VPS 上的源文件夹搬移到目的文件夹并同步更新子树内全部 `local` 媒体与黑名单记录的 `storage_key`(含上层为挂载/WebDAV 相册、子孙为 `local` 受管相册的混合嵌套);挂载服务器目录(`mounted`)自身移动时不会实际移动服务器上的源文件夹,仅改变数据库 `parent_id` 层级链接与项目界面展示。
-  - `deleteMediaByIds`:`purge=true` 才物理删除源文件;`block` 默认 `= !purge`,即未勾选删除源文件时把记录写入 `pgs_blocklist`(源文件保留)。「写黑名单 + 删记录」在同一事务里,物理删除在提交后执行,失败以 `{removed, failed[]}` 返回。扫描发现的"磁盘上已消失"的文件以 `block:false` 清理,不进黑名单。
-  - `relocateExtFile`:把挂载相册(ext)里的文件真正移动到目标相册目录并返回新的 `{storageKey, filename}`,**由调用方在移动成功后再更新数据库**;用 `fs.link`+`unlink`(跨盘回落 `COPYFILE_EXCL`)保证不覆盖已有文件,失败直接抛错;目标或源相册为只读时抛 403。
-  - **搬移串行化(v1.3.5)**:`relocateLocalFile` / `relocateExtFile` 外层包 `withMoveLock(row.id, ...)`,同一媒体 id 的搬移互斥;`moveNoOverwrite` 容忍 `unlink` 的 `ENOENT`(并发下另一请求已删源时,目标文件仍有效)。修复并发搬同一文件残留 nlink=2 孤儿硬链接。
-  - **建目录回滚(v1.3.5)**:`createManaged` 先 `mkdir` 后 `insert`,insert 失败时 `rm -rf` 已建目录;`cleanName` 过滤 `\u0000-\u001f` 与 `\u007f`(NUL 曾触发 PostgreSQL 22021 → 500 并留孤儿目录)。
-  - 删除挂载相册:只删挂载登记与 `ext` 记录,不动磁盘文件(`purge=true` 才物理删除);若其下挂有 `managed` 受管子相册则安全上移保留。**挂载根相册**(其物理路径之上没有别的挂载相册)只解除登记、不进黑名单;**挂载目录下的子文件夹相册**(DTO `mountSub=true`,判定见 `ancestorMountOf`)被删除时,**整个文件夹作为一条 `kind='folder'` 记录写入删除黑名单**(不逐个列出其中文件),原文件保留,扫描遇到黑名单中的目录直接跳过(不进入、不重建相册)。文件夹优先级高于文件:写入文件夹条目的同一事务里,删除黑名单中位于该文件夹内的文件条目与更深层文件夹条目;之后文件夹内路径不再单独写入黑名单(`deleteMediaByIds` 过滤)。`mountDir` 拒绝挂载位于黑名单文件夹内的目录。
-  - 删除受管相册:`media=move` 把文件真正搬到父相册目录(根级则 `_inbox`)并更新 `storage_key`;`media=delete` 连文件删除;子相册(及其子树内全部 `local` 物理目录)上移。
-- 扫描:`scanAlbum(code, recursive)`:读取目录(文件 `stat` 8 路受限并发)→ 子目录自动建嵌套相册(跳过 `.`/`@eaDir`/`#recycle`/`node_modules` 等)→ **跳过删除黑名单中的路径** → 新文件批量插入 `pending` 并入队 → `(size, mtime)` 变化的文件重新入队 → 消失/新增按 `(size, mtime)` 配对识别重命名(只改 `storage_key`,保留 id 与备注)→ 其余消失文件先打 `missing_at` 软删除标记(超过 7 天宽限期才真正清理);**消失的子目录同理按整棵子树处理**:先对子树内全部记录打 `missing_at`(同样受熔断保护),子树内所有记录都已缺失超过 7 天(或子树本无记录)才移除相册子树;目录在宽限期内回来则记录自动恢复。扫描互斥覆盖祖先/子孙:父相册(或子相册)正在扫描时,对子相册(或父相册)发起扫描返回 409→ **熔断**:消失比例超过 `SCAN_PRUNE_MAX_RATIO` 且记录数 ≥ `SCAN_PRUNE_MIN_COUNT` 时中止清理并报错(若根目录不可访问同样中止并保留记录)。状态在 `scanStates`(含 `added/removed/updated/renamed/missing/albumsCreated/error`)。
-- `browseDirs(path)`、`detectMountRoots()`(**自动探测挂载起点**:允许范围内真实存在的根目录 + 读取 `/proc/self/mountinfo` 得到的位于允许范围内的挂载卷,过滤 proc/tmpfs/overlay 等伪文件系统与数据目录内部挂载,附 `fstype` 与 `statfs` 磁盘空间,最多 64 项;非 Linux 或读不到挂载表时只返回根目录)、`assertMountAllowed(abs)`(async,先 `realpath`;受 `ALLOWED_MOUNT_ROOTS` 约束,留空时只允许数据目录与 `/photos /mnt /media /srv /home /volume1`)、`scanAllMounted()`(`SCAN_INTERVAL_MIN` 定时器调用)。
+相册树与可见性(`loadTree` 10s 缓存 + in-flight 合并、`visibleIds` → `allowed: Set|null`、`resolveAlbum` 不可见即 404、`effectivelyPublic` = 自身与所有祖先都 public)。变更:创建 / 挂载(目录 / WebDAV)/ 改(可见性级联、真正搬目录)/ 删(`media=move|delete`)/ 媒体改名与删除(黑名单 + 事务提交后才物理删除)/ 扫描(重命名配对、7 天软删除宽限、消失比例熔断)。
+→ `docs/file.md` §3.1
 
 ### 6.7 `storage/index.ts`
-`driverFor(code)` 返回 `StorageDriver{put,open(range),stat,remove,localPath}`;`materialize(code,key)` 返回可读的本地路径(WebDAV 会下载到 tmp,调用方负责 `cleanup()`);`moveFile` 处理跨设备 rename;`isStorageCode`。
-- `local` key 解析后必须仍在 `DATA_DIR` 内(防穿越)。`ext` 要求绝对路径。
-- WebDAV 驱动 `put` 不删除源临时文件(便于复用本地副本生成派生图);`open` 用 `Range` 取流,服务器忽略 Range 时在本地截取;写入前逐级 `MKCOL`。
-- **WebDAV 相册(`albums.ts`)**:`mountWebdav`(验证连接 + 目录 → `registerMount` 登记连接 → 建 `kind=managed, storage=webdav` 相册,默认只读)、`scanDavOne`(按 `PROPFIND Depth:1` 递归同步:新增入队、`(size,mtime)` 变化重处理、消失先软删除并有 7 天宽限、子目录映射为子相册、远端目录消失则清理子相册)。`scanAllMounted` 定时扫描最上层 WebDAV 相册。只读 WebDAV 相册拒绝上传/新建子相册/物理删除;在可写 WebDAV 相册下新建子相册会同步 `MKCOL`。删除黑名单对 webdav 键同样生效。
+`StorageCode = local | webdav | ext`;`driverFor()` 给 `put/open(range)/stat/remove/localPath`,`materialize()` 把远端文件落到本地临时路径。`local` key 解析后必须仍在 `DATA_DIR` 内(防穿越);`webdav` key = `<连接id>/<相对路径>`。
+→ `docs/file.md` §5.1(WebDAV 与派生图远端迁移见 §5.2–§5.3)
 
 ### 6.8 `media/*`
-- `types.ts`:`detectKind(filename)`(扩展名白名单,见 §9)、`safeName`、`randomId`。
-- `upload.ts`:`parseUpload(req)` → `{files:[{name,mime,tmp,size,hash,truncated}], fields}`;受 `MAX_UPLOAD_MB` 限制。
-- `chunks.ts`(**大文件分片上传**,v1.5.8):`initChunked({owner,filename,size,mime})`(校验 `MAX_UPLOAD_MB`/剩余磁盘/全局会话数 ≤200 且**单用户 ≤8**,`init` 内部串行化防并发穿过配额;会话另有创建后 24h 硬上限,创建 `DATA_DIR/tmp/chunks-<24位hex>/meta.json`,返回 `{uploadId,chunkSize,total}`,分片大小 = `UPLOAD_CHUNK_MB`)、`saveChunk`(原始二进制流式写 `.w-*` 临时名,长度必须等于应有大小才原子改名为 `p<6位序号>`,同序号重传幂等,可乱序)、`chunkStatus`(已收序号,断点续传)、`assembleChunks`(缺片 409 `chunks_missing`;按序拼接 + SHA-256,边拼边删分片,返回 `UploadedTmp` 交给 `ingestOne`,与普通上传共用去重/入库/派生流程)、`abortChunked`。会话只属于创建者(他人访问一律 404);`ready.ts#cleanTmp` 启动时全清、之后每小时清理 6h 无活动的 `chunks-*` 目录。
-- `frame.ts`(**视频截图**,v1.5.9):`extractFrame(row,user,{token,time})` 前端传来播放器真实 `currentTime`(超出片尾回退到末帧附近),`materialize` 原视频后以 `ffmpeg -ss <t> -i <原视频> -map 0:v:0 -frames:v 1 -c:v png`(不缩放、PNG 无损、帧精确)抽取,5 分钟超时,受独立并发闸(≤2)限制,结果暂存 `DATA_DIR/tmp/frame-<token>.png`;`saveFrame(token,user,album)` 计算 SHA-256 后复用 `resolveTarget` + `ingestOne(duplicate:'keep')` 入库(只读挂载相册 403,失败时暂存保留可改选别的相册);`cancelFrame(token,user)` 杀 ffmpeg 并删除残留(任务先于登记取消时留墓碑)。token 由前端生成(`[a-z0-9]{16,40}`),任务只属于创建者;未保存的截图 30 分钟后自动清除。文件名 `frameFilename()` = `<视频名(无扩展名)>_抽帧截图_<HH-MM-SS.mmm>_<YYYYMMDD-HHMMSS(站点时区)>.png`。
-- `ingest.ts`:
-  - `resolveTarget({album,dir,storage}, actor)` → `{album,storage,dirKey}`(`actor` = 发起请求的用户 / null 游客 / `"internal"` 仅后台任务复查):非 internal 时目标相册必须对 actor 可见(不可见 = 404,不回显相册名);`dir=` 下新建子目录/子相册需 `album.mount`。`dir` 必须落在已挂载相册根目录内(不存在的子目录自动创建并生成嵌套相册);`album` 为挂载相册则写入该目录;受管相册沿用相册自身存储代码(与显式 `storage` 冲突时 400);都不给则写入 `albums/_inbox`(`storage` 默认 `local`)。
-  - `ingestOne(file, target, {user,note,duplicate,keepName?})`:去重(同相册同 hash,`duplicate=skip` 默认)→ 唯一文件名(默认同名自动加 `-4位随机` 后缀;`keepName=true` 即上传 UI「保留原文件名」时**绝不改名**,同名已存在 → 该文件返回 409 冲突错误,不覆盖) → 放入存储 → 插入 `pending` → `enqueue(id, priority)`。返回 `{status: created|duplicate|error, id, link, ...}`。
-    - **入库串行化(v1.3.5)**:外层包 `withHashLock(hash:albumId, ...)`,同一 `(hash, 相册)` 的入库互斥,消除"先查后插"的并发竞态(20 路并发同一文件曾入库 2 条)。未加数据库唯一约束,因为 `album_id` 可为 NULL 且历史数据可能已有重复。
-  - `collectFiles / copyToTmp`:服务器路径导入使用。
-- `probe.ts`:解码前轻量探测 `probeMedia(id)` 与 `metaForRow(row)`——只读文件头(**JPEG / PNG / 经典 TIFF 先走 `headers.ts` 精确探测**:JPEG 沿段链跳到 SOF、PNG 读 IHDR、TIFF 读第一页 IFD,不受 256KB 限制也不 mmap;其余常规图片 256KB Buffer 交给 `sharp().metadata()`、BMP 读前 26B 头、HEIC 扫描 `ispe` box),**绝不解码整图,也不为探测下载 WebDAV 远程文件**(无本地副本的 WebDAV 文件按 `size + mime` 低置信度估算)。**尺寸已知**且超出有效像素上限(`limits.ts#pixelCapMp`:流式安全图取 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)`,其余取 `MEDIA_MAX_INPUT_MP`;**手动重试的任务 `isForced(id)` 放宽到 20000 / 5000MP**)或有效内存上限(`hardLimitMB`:自动 = `MEDIA_MAX_EST_MB`,手动重试 = 物理内存上限)时返回 `reject`(`[LIMIT]` 前缀);**尺寸未知**(只能按文件大小反推)时**绝不拒绝**,估算压到软预算改为独占启动,由 `processMedia` 读到真实尺寸后再用真实估算把关。
-- `headers.ts`:纯函数(无项目内依赖)。`jpegInfo/pngInfo/tiffInfo/rasterInfo(read)` 返回宽高、位深、分量、渐进/隔行位与 **`streamSafe`**(基线 JPEG SOF0/1 8 位 1/3 分量;非隔行 PNG;经典 TIFF 条带或瓦片 ≤32MB 且非 CMYK、8/16 位)。判不准一律 `streamSafe=false`(保守沿用旧估算)。`rasterInfoFile(path)` 用 fd 读,供 `probe.ts` 与 `derive.ts` 共用。
-- `estimate.ts`:纯函数 `estimateMemory(meta, stage)` 按「格式布局(流式 / 渐进隔行 / CMYK)× 百万像素 × 位深」估算工作集 MB,低置信度(`low`)自动 ×1.5;`meta.streamSafe` 为真(已校验逐行流式解码)且为单帧流式布局时,取旧系数与 `LARGE_STREAM_COEFS[stage]`(derive:固定 210MB + 0.25MB/MP;hd-miss:330MB + 0.25MB/MP;依据:158MB / 490MP 真实艺术扫描 JPEG 峰值 RSS 239MB,与 200MP 合成图 234MB 几乎相同——内存与像素数基本无关)中较小者并在结果上置 `streamSafe`(**小图估算不变**,只有大图受益);`limitMessage` / `pixelLimitMessage` 生成 `[LIMIT]` 文案(自动处理的文案提示可点「重新处理」放宽;手动重试仍装不下的文案写明物理上限与需要的内存);导出 `NON_CORRUPT_ERROR_PREFIXES = ["[LIMIT]", "[INTERRUPTED]"]`。
-- `limits.ts`(**超限分层策略**,v1.6.6):自动处理(上传 / 扫描)保守,用户手动「重新处理」放宽,仍装不下才失败。`pixelCapMp(streamSafe, force)`:自动 = 流式安全图 `max(MEDIA_MAX_INPUT_MP, MEDIA_MAX_STREAM_MP)` / 其余 `MEDIA_MAX_INPUT_MP`;`force` = 流式安全 `FORCE_STREAM_MP`(20000)/ 其余 `FORCE_BUFFERED_MP`(5000)。`hardLimitMB(force)`:自动 = `MEDIA_MAX_EST_MB`(0 = 管理员显式关闭则永不限制),`force` = `max(MEDIA_MAX_EST_MB, physicalCeilingMB())`,`physicalCeilingMB()` = 容器内存 ×90% − 进程基础占用(`config.media.derivation`)。`markForce(ids)` / `isForced(id)` / `clearForce(id)`:手动重试标记,**只存内存、6 小时 TTL**(重启后恢复保守策略),`processMedia` 成功 / `[LIMIT]` 失败 / `rejectMedia` 时清除,普通失败的指数退避重试期间保持。强制任务在 `Scheduler` 里照常「估算超预算 → 空闲时独占启动」,不会与其它图片任务并行。
-- `derive.ts`:导出 `processMedia(id)`(队列 runner,流程见 §7.2)、`rejectMedia(id, reason)`、`derivedPath(id, 'thumb'|'preview')`、`removeDerived(id)`(同时 `invalidateHd` 与 `invalidateVideoCache`)、`hintLocalCopy(id, file)` / `localHintFor(id)` / `dropLocalHint(id)`、`heicToJpeg(file, interactive?)`、`bmpInput(file)`(优先调 `ffmpeg` 文件进文件出转临时 PNG,回退 `bmpToPng`)。模块加载时设置 `sharp.cache(false)` 与 `sharp.concurrency(config.media.sharpConcurrency)`(`SHARP_CONCURRENCY`);内部有 `heicGate`、`heicHdGate`(交互式 HD 独立容量)与 `videoGate`。
-- `bmp.ts`:`isBmp(filename)`、`decodeBmp(buf)` → `{data: RGBA Buffer, width, height}`;支持 BI_RGB 1/4/8/16/24/32 位与 BI_BITFIELDS 16/32 位,不支持 RLE(抛错 → 记录 `failed`),作为无 `ffmpeg` 时 `bmpInput` 的回退。
-- `compat.ts`(**视频兼容播放**,详见 §6.10 末段):`compatStatus(row, stat, kind, prepare, onStart?)`(永不阻塞,返回 `idle|queued|running|ready|failed|disabled` + 进度)、`resolveCompatFile`、`describePlayback(row)`(详情接口的 `playback`)、`invalidateCompat(id)`(经 `faststart.onVideoInvalidate` 钩子在删除/替换/重处理时终止任务并清理)、`sweepCompatCache()`、`compatInfo()`(`/status.videoCompat`)。判定逻辑是 `lib/playback-plan.ts` 的纯函数 `planPlayback()`。
-- `corrupt.ts`:见 §6.13。`fetch-url.ts`:见 §8.4 的 `/media/upload-url` 与下方「直链上传的类型判定」。
-- **直链上传的类型判定**(`fetch-url.ts#downloadToTmp` + `sniff.ts`):① 文件名取 Content-Disposition → URL 最后一段 → 查询参数里带扩展名的 `filename/name/...`,**允许没有扩展名**;② Content-Type 只在「明确非媒体」(`text/*`、json/xml/pdf/zip/m3u8、`font/*`)时直接拒绝,其余(含缺失、`application/octet-stream`、未知)一律下载;③ 下载中凑满 512 字节就嗅探:既无可信扩展名、类型也不是 image/video、魔数又识别不了 → 立即中止(不下载整个文件);④ 最终扩展名:魔数识别结果优先(无扩展名则追加、图/视频种类冲突则替换),ISO-BMFF 家族(mp4/mov/m4v/3gp)文件头近似,此时信任远端 Content-Type;嗅探不出才回退 Content-Type 映射;⑤ 请求头为浏览器 UA + 同源 Referer,被 400/401/403/405/416/418/429 拒绝时换「Range: bytes=0-」方案重试同一跳;下载中 30 秒无数据即中断。
-- `metadata.ts`、`png.ts`、`webpmeta.ts`、`ai.ts`:见 §7.3。
-- `service.ts`:`listMedia`(游标分页、可见性、范围、搜索)、`getVisible`、`canSee`、`mediaDetail`、`updateMedia`、`batchAction`(`reprocess` 会 `markForce`)、`reprocessFailed`(先读失败原因再清空;`[LIMIT]` / `[INTERRUPTED]` 的文件标记强制重试并排在队尾,返回 `{total,limited,interrupted}`)、`baseUrl`、`hostTrusted`。
+上传入库(`resolveTarget` + `ingestOne`:哈希去重、同名后缀、`keepName` 冲突、`withHashLock`)、分片(`init/saveChunk/assemble`,单用户 ≤8 会话)、派生图(`processMedia`:probe → 解码 → thumb/preview + 平均色)、元数据(EXIF/XMP/IPTC/AI 参数/PNG 隐写)、格式解码器(BMP/APNG/GIF/WebP/MP4)、限制与估算(`pixelCapMp` / `hardLimitMB` / `estimateMemory` / `markForce`)、视频兼容与 faststart、截图、损坏清理、直链下载(SSRF 防护 + 类型嗅探)。
+→ `docs/file.md` §3.3–§3.12
 
 ### 6.9 `keys.ts`
-`createKey({key?,label?,expires:'never'|'24h'|'custom',ttlHours?,createdBy})`(**全局密钥**;相同密钥重复提交 = 更新标签与有效期)、`createFileKey({mediaId,label?,expires,ttlHours?,createdBy})`(**单文件临时密钥**:随机生成、永不覆盖已有密钥、明文入库、每文件 ≤50 条)、`listFileKeys(mediaId)`、`deleteKeysForMedia(ids)`(`albums.ts#deleteMediaByIds` 调用)、`listKeys`(含 `scope: global|file`、`filename`)、`deleteKeyById`、`deleteKeyByValue`、`verifyKey(key, countUse, mediaId?)`(过期即惰性删除;**全局密钥对任何文件有效,单文件密钥只对其绑定的 `mediaId` 有效**,不传 `mediaId` 只认全局密钥)、`purgeExpiredKeys()`(每小时定时,顺带清理已不存在文件的遗留单文件密钥)。全局密钥明文只在创建响应里出现一次;单文件密钥明文管理员可随时查看。
-
-**全局密钥 ↔ 单文件密钥互斥**:`key_hash` 全表唯一,全局密钥不能与「仍在有效期内(含永久)」的单文件密钥同值(自定义值 → 409 `conflict`;自动生成撞上 → 重新生成);同值的单文件密钥已过期则先清除再创建;单文件密钥生成时若与任何已有密钥同值则重新随机。
+全局密钥只存 `sha256` + 前 2 位 hint(明文只在创建响应里出现一次);单文件密钥随机生成、明文入库(`plain_key`)供管理员回看、每文件 ≤50 条。`verifyKey(key, countUse, mediaId?)`:全局密钥对任何文件有效,单文件密钥只对它绑定的文件有效;`key_hash` 全表唯一,两类密钥不能同值。
+→ `docs/file.md` §8.1
 
 ### 6.10 `files.ts`
-`serveMedia(req, id, variant, user)`,`variant ∈ thumb|preview|file|stream`,实现 §4.3 的授权表;无效密钥限流通过 `router.ts#clientIp(req)` 取客户端 IP(遵守 `TRUST_PROXY`);派生图带 `ETag`、`Last-Modified` 与 `Cache-Control`(游客可公共缓存,登录态 private);派生图未生成时返回占位 SVG(`x-pgs-state: processing`,不缓存)。
-- **原文件与视频在线播放(HTTP Range + MP4 Fast Start)**:
-  - 支持普通 `GET`(200)、`HEAD`(200/206,零流开销)及单段 `Range`(`bytes=start-end`、`bytes=start-`、`bytes=-suffix` → `206 Partial Content`,非法或越界返回 `416` + `Content-Range: bytes */<size>`);带 `Accept-Ranges: bytes`、`X-Accel-Buffering: no`、`Cache-Control`(`stream` 为 `private, max-age=3600, no-transform`,允许浏览器稀疏 206 缓存;原文件接口为 `private, no-store, no-transform`)、`Content-Range`、`Content-Length`、`ETag`、`Last-Modified`,并兼容 `If-None-Match`(304)与 `If-Range`(匹配时 206,不匹配时回退 200 全量);流式输出支持背压并在客户端断开(`AbortSignal`/`cancel`)时立即 `destroy()` 底层文件句柄或 S3 流。
-  - `variant === "file"`(`/f/:id?key=` 与 `/media/:id/file`)始终返回未经修改的原始文件字节;`variant === "stream"`(`/media/:id/stream`)对 MP4/M4V/MOV 自动通过 `media/faststart.ts#resolveVideoPlaybackSource` 解析/生成 `moov` 位于 `mdat` 之前的 Fast Start 派生缓存文件(`DATA_DIR/cache/video/<id前2位>/<id>.<ver12>.faststart.mp4`,响应头 `x-pgs-faststart: hit|miss|coalesced|native|fallback`),已符合 Fast Start 的原视频直接标记 `native` 免重复处理,FFmpeg 不可用或异常时自动回退原视频。
-  - **非标容器 patched 模式**:`moov` 已在 `mdat` 之前但容器非标(典型:`Twitter-vork muxer` 的 `ctts` v1 有符号负偏移 + `cslg` + 缺失 `edts/elst`,会让 Safari/WebKit 等解复用器 PTS 跳变、画面定格或无法起播)的 MP4,`faststart.ts` 读取 `moov`(≤32MB)交给 `media/moovpatch.ts#normalizeMoov` 做**等长**规范化(`ctts`→v0 并平移、插入标准 `edts/elst`、移除 `cslg`/`iods`,余量用 `free` 补齐;无法补齐时退化为 `cslg`→`free` 原地改名),`resolveVideoPlaybackSource` 返回 `kind:"patched"`(`x-pgs-faststart: patched`,ETag 标记 `-mp-`)。`files.ts#patchedStream` 对 `[moov.offset, moov.offset+moov.size)` 输出修补后的 moov、其余字节直读原文件,因此 `mdat` 偏移与全部 `stco/co64` 保持有效,**无需拷贝 GB 级 `mdat`、不占用 `cache/video/`**。≤128MB 的文件优先走 FFmpeg 重封装(顺带重新交织音视频),失败回退 patched。
-  - **开放式 Range 裁剪与拉模式背压(仅 `stream`)**:浏览器 `<video>` 的 `Range: bytes=start-` 由 `media/mp4.ts#clampOpenRange` 裁成有界窗口——起播(`start=0`)取 `max(4MiB, moovEnd+512KiB)`(`moovEnd` 来自 patched/派生/原文件的布局登记,未知取 16MiB,保证单次请求拿到完整 moov 与首块音视频),Seek/续读(`start>0`)钳制为 4MiB(`SEEK_CHUNK_BYTES`),`bytes=a-b` 与 `bytes=-N` 严格按请求返回,`/f`、`/file` 原文件下载不裁剪;浏览器消费完一个窗口会自动续发下一段 Range,拖动/Scrubbing 时每条请求最多多传一个窗口。`toWeb()` 为拉模式:源流先 `pause()`,`pull()` 才 `resume()`,队列满即暂停,文件读取水位 64KB。
-  - **播放源一致性与缓存保护**:① `If-Range: "<id>-orig-…"` 续传时,即使派生文件/patched 刚就绪,本次仍用原文件响应 206(同一次 `<video>` 会话不混用 `stco` 偏移,也不因 ETag 不匹配退化成 200 全量);② `evictVideoCache(keepKey)` 淘汰时跳过刚生成的条目,且源文件大于缓存容量上限时不生成派生副本(非标容器回退 patched,其余回退原文件),杜绝"刚生成即自删 → `ENOENT` 500";③ 所有 `ffmpeg`/`ffprobe` 子进程通过 `config.ts#childEnv()` 清空 `LD_PRELOAD`(容器为 Node/sharp 预加载的 jemalloc 不注入外部二进制);④ `/status` 的 `tools.ffmpeg|ffprobe` 由 `media/metadata.ts#probeTools()` 提供(缓存 60s、超时 15s、失败重试一次,`ready.ts` 启动时预热)。
-  - **Range 被上游吞掉的自检**:浏览器 `<video>/<audio>`(`Sec-Fetch-Dest: video|audio`)的 GET 一定带 `Range`(Chrome/Firefox `bytes=0-`,Safari `bytes=0-1`)。`media/mp4.ts#isMediaElementMissingRange` 判定「媒体元素请求却无 Range」,`media/playback.ts#noteStreamRequest` 计数并(限频 10 分钟一次)`console.warn`,该响应加头 `x-pgs-range: missing`;`/status.playback.rangeVerdict` 为 `ok|range-stripped|unknown`(最近 30 分钟出现过缺 Range 即 `range-stripped`)。**排查方法**:`node scripts/check-range.mjs <站点URL> --origin-ip <源站IP>` 对比公网域名与源站直连,谁先返回 200 谁就是吞 Range 的层(经验:带正确 ETag 的 `If-None-Match` 也得不到 304 ⇒ 反代整站剥离了条件/Range 头,典型是 Nginx `proxy_cache`;宝塔 `/www/server/nginx/conf/proxy.conf` 在 http 级默认 `proxy_cache cache_one`,面板里缓存开关显示关闭也不会覆盖,站点须显式 `proxy_cache off;`)。
-  - **视频兼容播放(浏览器解不了的视频,v1.5.5)**:`<video>` 能否出画面取决于「容器 + 视频编码 + 像素格式 + 音频编码」,而非扩展名。典型故障:**MKV + HEVC Main10(10-bit)+ AAC**——ffprobe 元数据正常、音频能解码、进度条照常走,但没有视频解码器,画面只剩封面图且**不触发 `error` 事件**。处理链路:
-    1. **规划**(`lib/playback-plan.ts#planPlayback`,纯函数,有单测):依据 `meta.video`(`videoCodec`/`pixelFormat`/`audioCodec`)+ 扩展名/MIME 给出降级阶梯 `ladder`(`direct` 原文件 → `remux` 无损转封装为 MP4 → `h264` 转 H.264 8-bit+AAC)与每级的 `canPlayType` 探测串 `checks`。MP4/MOV/M4V/WebM + 常见编码走 `direct`;MKV/AVI/TS 等容器走 `remux`;H.264 10-bit/4:2:2、MPEG-4 ASP、WMV、ProRes、HEVC RExt、MKV 内 VP8 等浏览器普遍没有解码器 → 只给 `h264`;音频是 AC-3/E-AC-3/DTS/TrueHD/PCM 等 → 即使是 MP4 也不 `direct`,走 `remux`(音频转 AAC)。HEVC/VP9/AV1 属「看浏览器」:`checks` 里带探测串,由浏览器决定是否跳过该级。元数据缺失时按容器猜,保证总有兜底。
-    2. **详情接口**返回 `playback{ladder,checks,reasons,compat,videoCodec,audioCodec,bitDepth,…}`;`compat=false`(无 ffmpeg 或 `VIDEO_TRANSCODE=false`)时阶梯只剩 `direct`。
-    3. **兼容格式生成**(`media/compat.ts`,后台异步,不阻塞请求):`GET /media/:id/playback?variant=remux|h264&prepare=1` 启动并返回 `{status,progress,error,url}`,浏览器轮询;`remux` = `-c copy`(HEVC 加 `-tag:v hvc1`,音频 AAC/MP3 直通否则转 AAC);`h264` = libx264 `veryfast` CRF 23 High 8-bit yuv420p、最高 1080p、音频 AAC 立体声、HDR(PQ/HLG)先尝试色调映射到 SDR(ffmpeg 无 zscale 时自动退回普通转换)、ffmpeg 以较低优先级运行并带「无进度 180s 强杀」看门狗,进度来自 `-progress`。H.264 转码受独立并发门 `VIDEO_TRANSCODE_CONCURRENCY`(默认 1)限制,排队/运行任务总数 ≤32;同 `(id,ver,kind)` 合并;失败按 5s×2ⁿ 退避(上限 60s),`prepare` 在退避期内只返回失败原因。
-    4. **播放**:`/media/:id/stream.mp4?t=…&v=remux|h264` 输出派生 MP4(同样走 Range/ETag/开放式 Range 裁剪,响应头 `x-pgs-faststart: compat-remux|compat-h264`,ETag 前缀 `c-remux`/`c-h264`);未就绪返回 `409 compat_not_ready`(带 `Retry-After`)。原文件始终只读、字节不变。
-    5. **浏览器侧**(`components/useVideoPlayback.ts`):按 `canPlayType` 选阶梯起点;兼容格式准备期间展示进度;运行时三重兜底——`loadedmetadata` 后 `videoWidth===0`(只有音频轨可用)、播放 >1s 但 `getVideoPlaybackQuality().totalVideoFrames===0`、`MediaError` 3/4——自动沿阶梯降级到下一级;网络类错误(2)与最后一级仍失败才报错并允许重试。**新增格式时只需改 `planPlayback`,前端与服务端自动适配。**
-    6. **缓存**:派生文件与 Fast Start 派生同目录同版本号 `ver`,与其各自独立计容(上限相同,见 §10.2),按**最近访问**做 LRU 与 TTL(默认 `HD_CACHE_TTL_DAYS`=7 天;**v1.5.6 起每个视频可单独设置留存时间**:`pgs_media.compat_retention_days`,`null`=默认、`0`=永久、1~3650 天;设置经 `PATCH /media/:id {compatRetentionDays}`(`media.edit`),生效值缓存在 `compat.ts` 的 `st.retention`(首次使用索引时从库加载),`getCompatFile` 与定时 `sweepCompatCache`(每小时)按各自 TTL 清理;永久留存的派生不过期,容量超限时排在 LRU 最后淘汰;详情接口对有编辑权限的用户返回 `compatRetention{days,defaultDays,files[{variant,size,lastAccess,expiresAt}]}`);原视频删除/替换/重处理由 `invalidateVideoCache` 钩子终止进行中的转码并清理。`/status.videoCompat` 暴露文件数/体积/运行与排队数/统计。
+`serveMedia(req, id, variant, user)`,`variant ∈ thumb | preview | file | stream`。**授权矩阵**:派生图看得到就能取;`file/stream` 必须带有效下载密钥或具备 `original`;**始终返回原始字节**;只读挂载与 WebDAV 的"缺行"返回 403 而非 404。Range / `If-None-Match` / `If-Range` / 背压 / 断连销毁齐全。
+→ `docs/file.md` §4.1
 
 ### 6.11 `queue.ts`、`admission.ts`、`pressure.ts` 与 `ready.ts`
-
-**单点准入调度(`admission.ts` + `queue.ts`,状态在 `globalThis.__pgsQueue2`)**
-- `enqueue(id, priority = false)`:`priority=true` 插队到最前;任务类别(`image|heic|video`)与内存估算由解码前的轻量探测补全;同 id 去重;若该 id 正在运行,登记进 `dirty`,运行结束后自动补跑一次;若该 id 正处于失败退避等待,则取消退避定时器并立即重新入队。失败重试期间(1s/4s/16s)id 记在 `retryTimers`,`idle()` / `idleIds()`(`upload?wait=1`)据此判断「还没处理完」,不会在退避窗口内提前返回;`cancelRetry(ids)` 供媒体删除后取消待触发的重试。
-- **解码前轻量探测**:`pump()` 对队首窗口未探测的任务调用 `probeMedia(id)`(`probeLimiter(4)` 并发,不占解码内存预算);若探测返回 `reject`(超过有效像素上限或有效内存上限,见 §6.8 `limits.ts`;手动重试的任务按放宽后的上限探测),直接调 `rejectMedia(id, reason)` 写 `[LIMIT]` 失败并摘除,不进入解码。
-- **单点准入(`Scheduler`)**:所有等待只发生在 `admission.ts` 一处,判定顺序固定为:
-  1. **总并发与类别并发池**:`totalConcurrency`(`THUMB_CONCURRENCY`)且类别池未满(`image = THUMB_CONCURRENCY`、`heic = HEIC_CONCURRENCY`、`video = VIDEO_CONCURRENCY`),某类别满额时跳过队首继续挑选后面可运行的其它类别任务(消除 HEIC 阻塞 JPEG 的队首阻塞);
-  2. **软内存预算(`MEDIA_BUDGET_MB`)与压力折扣**:并发任务估算内存总和 ≤ 有效预算;单个超软预算的大任务仅在当前无任何媒体任务运行时允许**独占启动**(`exclusive`);`MEDIA_BUDGET_MB=0` 时关闭预算约束;
-  3. **老化防饥饿(aging)与交互式优先**:被预算阻塞超过 30 秒(`agingMs`)的队首大任务成为栅栏,阻止后来的小任务继续插队;交互式 HD 请求(`withHd`)优先于后台派生任务,支持 `AbortSignal` 断开取消与 15 秒超时(`503 hd_busy` + `Retry-After`),并用 `AsyncLocalStorage` 禁止同一调用链嵌套申请预算。
-- **动态内存压力状态机(`pressure.ts` + `metrics.ts`)**:每秒读取 cgroup 工作集 `anon / limit`(无 cgroup 限制时取 `RSS / totalmem`):`<70% normal`、`70%~85% elevated`(有效预算 ×0.7)、`85%~93% high`(暂停 HEIC/视频/大图重任务,轻任务继续)、`>93% critical`(有任务运行时暂停新准入,空闲时仍放行最小任务以保证永不死锁);升级立即生效,降级需回落 5 个百分点并连续 3 次采样。
-- **失败重试**:非 `[LIMIT]` 异常最多重试 3 次,间隔 1s / 4s / 16s;手动点击"重新处理"时重置 `attempts = 0`。
-
-**初始化与崩溃回路保护(`ready.ts`)**
-- `ensureReady()` 进程内只执行一次:`assertSecureConfig` → `runBootstrap` → 创建 `dirs` 全部目录 → `syncEnvAdmin` → **先执行 `await cleanTmp(0)` 清空遗留临时文件**(防止误删随后刚启动任务的临时文件)→ 扫描 `status='pending'` 记录:若 `processing_started_ms` 非空(说明上次进程在处理该文件时因 OOM/`SIGBUS` 崩溃中断),将 `attempts + 1`,达到 3 次则直接标记 `status='failed'` 且 `error='[INTERRUPTED] ...'` 不再入队(阻断无限崩溃回路),其余按 `created_at` 倒序最多 20000 条重新入队 → 启动 `startMetricsSampler()` 与定时任务。
+`ready.ts#ensureReady()` 进程内只执行一次:安全配置校验 → 幂等建表 → 建目录 → 同步 env 管理员 → 清临时文件 → 恢复 `pending`(崩溃中断计数达 3 次直接 `failed [INTERRUPTED]`)→ 启动采样器与定时任务。`queue.ts` 负责清单 / 去重 / 退避重试 / dirty 补跑;`admission.ts#Scheduler` 是所有"何时能开跑"判定的**唯一入口**(类别并发池 + 软内存预算 + 老化 + 交互式 HD 优先);`pressure.ts` 按内存占用分 normal / elevated / high / critical 四档并据此折扣预算或暂停重任务。
+→ `docs/file.md` §1.8–§1.11
 
 ### 6.12 `blocklist.ts`
-- `blockedExtKeys()`:黑名单中 `storage='ext'` 的绝对路径集合(5 秒内存缓存,`invalidateBlocklist()` 失效),扫描时用于跳过。
-- `addToBlocklist(rows, user)`:把即将删除的 `pgs_media` 行写入黑名单(同 `(storage,key)` 已存在则忽略),并冗余保存相册代码。
-- `listBlocklist()`:按创建时间倒序返回,`leftJoin pgs_albums` 带出当前相册名;每项附 `folder`(文件夹条目 `{files,albums,size}` 摘要,普通文件为 `null`),不返回 `meta`。
-- **文件夹条目**(`FOLDER_KIND='folder'`,无需改表):`storage='ext'`、`storage_key`=文件夹绝对路径、`filename`=相册名、`album_id`=原父相册、`meta.folder`(`FolderInfo`:原相册代码/名称/父相册/可见性/只读/排序/文件数/总大小/相册数)。`unblock(id)` 遇文件夹条目走 `unblockFolder`:校验目录仍在且被某个已登记挂载覆盖 → 事务内删除该条目及其内部残留条目 → 以原代码(冲突则新代码)、原父相册(缺失则回落到物理上级挂载相册)重建挂载相册 → 后台 `scanAlbum` 重新索引全部内容(含曾单独被排除的文件与子文件夹相册),返回 `{id,albumId,albumCode,folder:true}`。`purgeBlocked` 对文件夹条目 `fs.rm` 递归删除整个文件夹(同样要求可写挂载,且拒绝删除挂载根目录);`pruneMissingBlocked` 对文件夹条目按「是否为目录」检测。`blockedFolderRoots()` / `nestedBlockIds(dir)` 供 `albums.ts` 使用。
-- `unblock(id)`:校验源文件仍存在 → 重新插入 `pgs_media`(`status=pending`,沿用原相册/备注/元数据)→ 删除黑名单行 → `enqueue(id, true)` 重新生成缩略图;源文件缺失抛 `source_missing`,已存在同路径记录抛 409。
-- `pruneMissingBlocked({force?})`:**自动清理源文件已不存在的黑名单记录**(源文件都没了,谈不上「解除」;典型:挂载相册里被排除的文件后来在服务器上被直接删掉)。`ready.ts` 启动 60 秒后跑一次,之后每 `BLOCKLIST_PRUNE_INTERVAL_MS`(10 分钟)一次;定时模式需**连续 2 次**检测确认缺失才删(内存计数 `__pgsBlockPrune.strikes`),`POST /blocklist/prune`(设置页「清理失效记录」)`force` 一次即删。保护:只认 `ENOENT/ENOTDIR` 为缺失(权限/IO 错误一律保留);`ext` 记录所属挂载根目录不可访问或是**空目录**(疑似磁盘没挂上)时整个挂载下的记录跳过;`webdav` 不检测(网络错误无法与「不存在」区分)。返回 `{checked,removed,skipped}`。
-- `purgeBlocked(id)`:物理删除源文件并移除黑名单行。`ext` 文件按**源文件路径**匹配已登记的挂载(取最深一层)判断只读;匹配不到(登记已移除)同样拒绝。
-- 唯一约束冲突统一用 `@/db` 的 `isUniqueViolation()` 判断(兼容 PG `23505` 与 SQLite `UNIQUE constraint failed`)。
-- 刻意不 import `albums.ts`(避免与 `albums.ts → blocklist.ts` 形成循环依赖)。
+删除即"排除":黑名单记录源文件仍在盘上的文件;`kind=folder` 行代表整个相册文件夹(`meta.folder` 存原相册信息),恢复时按原代码 / 原父相册重建挂载相册并后台重扫。`pruneMissingBlocked` 只认 `ENOENT` / `ENOTDIR`,定时模式需连续两次确认。刻意不 import `albums.ts`(避免循环依赖)。
+→ `docs/file.md` §8.2
 
 ### 6.13 `media/corrupt.ts`(疑似损坏文件)
-- `noteUploadActivity()`:每次入库(含失败)调用,重置自动清理倒计时。
-- **非损坏错误硬性排除**:凡是 `error` 以 `[LIMIT]`(像素或内存估算超限)或 `[INTERRUPTED]`(处理多次中断)开头的记录,属于资源限制或运行中断而非文件损坏,`corruptSummary()`、未指定 `ids` 的 `purgeCorrupt()` 与定时 `sweep()` 均将其排除,**绝不自动物理删除用户原文件**。
-- `corruptSummary(limit)`:返回 `{count, items[≤limit], autoPurgeHours, purgeInSec}`。
-- `purgeCorrupt(ids?, {physical})`:**仅 local** 且 `physical`(路由里 = 调用者具备 `media.purge`;自动清理恒为 true)才连源文件删除(不进黑名单);WebDAV(用户云盘)、挂载目录(ext)与无 `media.purge` 时一律只删登记、**写入删除黑名单**(`block:true`),不动用户文件——否则源文件仍在磁盘上,下次扫描会重新入库并再次失败,形成无限循环。可在「设置 → 相册管理 → 删除黑名单」恢复或(管理员)彻底删除。
-- `startCorruptSweeper()`:每 10 分钟检查,若「距上次上传 ≥ `CORRUPT_AUTO_PURGE_HOURS`」则自动清理真正的损坏文件;`0` 关闭。
+`[LIMIT]` / `[INTERRUPTED]` 开头的失败**绝不算损坏**。`purgeCorrupt(ids?, {physical})`:仅 `local` 且具备 `media.purge` 才连源文件删,其余(挂载 / WebDAV / 无权限)只删登记并写黑名单,避免"删了记录、文件还在、下次扫描又回来"的循环。自动清理需距上次上传 ≥ `CORRUPT_AUTO_PURGE_HOURS`。
+→ `docs/file.md` §3.10
 
 ### 6.14 `hd/*`(高清预览)
-
-对外入口(`server/api/hd.ts` 调用):`requestHdToken(req,id,user,ip,w)`、`serveHd(req,id,user,ip)`、`recentSecurityEvents(limit)`、`userMarkCode(userId)`;`hdCacheInfo()` 由 `/status` 使用。
-
-- `service.ts`
-  - **宽度档位**:`hdWidths()` = `[1280,1600,1920,2560,3840]` 中小于 `HD_WIDTH` 的项加上 `HD_WIDTH`;`snapWidth(raw)` 吸附到不小于请求值的最小档(缺省取最大档)。
-  - **令牌**:payload `{m:媒体id, s:"hd", u:用户id|null, w:宽度, exp}`,TTL `HD_TOKEN_TTL_SEC`(默认 90s);`checkHdToken` 校验 scope / 媒体 / 用户绑定。
-  - **`serveHd` 流程与三路预算分流**:
-    1. 验令牌(失败 → `hdStrike` + 403 `hd_token_invalid`)→ `guardHd(...,'serve')` → `loadVisibleImage`(`HD_COLS` 列投影,排除大字段,并检查 `row.missingAt` 与相册可见性)→ `versionOf(row)`(原文件不存在 → `invalidateHd` + 404);
-    2. **游客水印成品磁盘缓存(`cache/hd/` 下带 `.<wmFp8>` 后缀的文件)**:当水印开启、请求者为未登录游客(`uid === null`)且域名可信(`!wmDependsOnHost() || hostTrusted(req)`)时,以 `id + ver + width + wmFingerprint(host)` 查找成品缓存,命中直接返回(零 sharp 解码/合成开销);
-    3. **未命中成品缓存时按三路申请 `Scheduler` 预算**:
-       - `hit`(无水印基图缓存命中):仅申请轻量水印阶段预算 `wmEst`,执行 `applyWatermark`;
-       - `coalesced`(同图同尺寸已有请求正在 `convert`):先等待 `inflight` Promise 拿到基图(期间不重复扣减解码预算),再申请 `wmEst` 执行 `applyWatermark`;
-       - `miss`(基图未命中):用 `metaForRow(row)` 估算解码内存(超 `MEDIA_MAX_EST_MB` 返回 413 `hd_too_large`),申请覆盖 `convert + applyWatermark` 的预算,`convert` 产生产物并写入缓存后调用 `res.adjust(wmEst)` 立即释放解码差额,再完成水印合成;游客可缓存请求异步写入 `putCachedWm`;
-    4. 响应头含 `cache-control: private, no-store, max-age=0`、`x-pgs-cache: hit|miss|coalesced`、`x-pgs-wm-cache: hit|miss|off|skip-user|untrusted-host`、`x-pgs-wm`、`x-pgs-hd-width`、`x-pgs-animated`(`0` 静态 / `1` 动图:WebP、GIF、APNG / `degraded` 动画安全降级,降级时附 `x-pgs-degraded-reason`)。
-  - **`convert`(静态图片与动态 WebP 分流)**:`materialize` 原文件 → `storage==='ext'` 的常规图片先 `COPYFILE_FICLONE` 复制私有副本防 `SIGBUS` → HEIC 走 `heicToJpeg(file, true)`(`heicHdGate`),BMP 走 `bmpInput(file)` → 通过 `media/webp.ts#probeWebpFile` 区分静态 WebP(`pages=1`,继续走原有 `sharp().rotate().resize().webp()`)与多帧动态 WebP(`pages>1`,走 `convertAnimatedWebp`:`sharp(src,{animated:true}).resize()` 作用于全部帧并保留帧数/帧延迟/循环次数/透明通道,`watermark.ts#applyWatermark` 在第一帧 `top:0,left:0` 合成水印);当动态图超出动画安全边界(帧数 `>300`、多帧总像素 `>HD_MAX_INPUT_MP`、多帧估算内存 `>MEDIA_MAX_EST_MB`、多帧编码失败)时,安全降级为带水印首帧静态预览(`x-pgs-animated: degraded`,且不污染正常 HD 缓存)。
-  - **GIF / APNG 与动态 WebP 同样输出多帧动态 WebP**(按文件**内容**识别,不看扩展名):`media/gif.ts#probeGifFile` / `media/apng.ts#probeApngFile` 统计帧数与每帧延迟(≤10ms 规整为 100ms,与浏览器一致),多帧时走 `animatedOrDegrade`(与 WebP 相同的帧数 / 总像素 / 内存降级与 `anim_process_failed` 兜底)。GIF 由 libvips `animated:true` 整体缩放后编码;**APNG** 因 libvips 只读首帧,由 `convertAnimatedApng` 自行合成每帧完整画面(`renderApngFrames`,逐帧缩放后堆叠为 raw + `pageHeight` 编码,相邻近似帧被合并时同样回退无损 + 1LSB 微调保帧数)。`probe.ts#headerMeta` 对 GIF / APNG 用同一套块扫描给出真实 `pages`,所以内存估算与硬限制与动态 WebP 一致。`versionOf` 对 gif / png / apng 加缓存代数标签(`gif-anim-v1` / `apng-anim-v1`),升级后旧版「只有首帧」的 HD 缓存自动失效重建。
-- `original.ts` + `origcache.ts`(**原图原画预览,v1.6.7,仅 admin**,流程见 §7.6.1):`requireOriginalView(user)` 是唯一的权限判定入口(`can(user,"original.view")`,该 perm 为 adminOnly,矩阵里不可授予);`originalInfo / serveOriginalTile / serveOriginalFile` 三个入口都先判称号再走 `loadVisibleImage` + `versionOf`。**不使用令牌、不接受下载密钥**,每个请求都按登录称号校验。大图切片由后台任务(`gate = limiter(1)` 串行 + `Scheduler.withHd` 内存准入 + `hardLimitMB(true)` 物理内存上限)用 sharp `tile({layout:"dz"})` 逐行流式生成到 `cache/orig/`;`origcache.ts` 负责缓存目录、`info.json`、LRU+TTL、按图失效。
-- `cache.ts`:管理基图(`cache/hd/<id前2位>/`)与游客水印成品(与基图同在 `cache/hd/<id前2位>/`,文件名多一段 `.<wmFp8>`),共享 `HD_CACHE_MAX_MB` 容量上限、`HD_CACHE_TTL_DAYS` 过期时间与失效代数 `gen`(`invalidateHd(id)` 同步清理两类缓存)。
-- `watermark.ts`:`buildLayer` 在常规尺寸下直接将旋转文字瓦片合成到 `W×H` 画布并单次编码 PNG;极小图(`W<pad` 或 `H<pad`)先在 `CW×CH` 画布合成,再 `extract` 裁回 `W×H`,避免 sharp 合成瓦片尺寸超过底图;`layerFor` 缓存 ≤24 个水印层(FIFO);登录用户奇数行叠加 `userMarkCode(userId)`(`U-XXXXXX`)。
-- `guard.ts`:1 分钟滑动窗口限流 + 批量访问检测 + 封禁 + `logs/security.log`。
+宽度档位 `[1280,1600,1920,2560,3840]` 小于 `HD_WIDTH` 的项 + `HD_WIDTH`;短期令牌(`s:"hd"`,TTL 默认 90s)只能用于 HD,不能当播放令牌。`serveHd` 三路预算(hit / coalesced / miss)全部经 `Scheduler.withHd`,超时或繁忙返回 503 `hd_busy`。水印在服务端合成进像素;游客水印成品可磁盘缓存。`guard.ts` 做四维限流 + 批量抓取检测 + 封禁 + 安全日志。
+→ `docs/file.md` §4.2–§4.3
 
 ### 6.15 其余服务端文件速览
-
-- `cgroup.ts` / `metrics.ts`:`readCgroup()` 解析容器 cgroup v2(`/sys/fs/cgroup/memory.current`、`memory.max`、`memory.stat` 的 `anon`/`inactive_file`)与 v1 回落;`startMetricsSampler()` 每秒采样更新 10 分钟峰值 RSS/anon、事件循环延迟(`perf_hooks.monitorEventLoopDelay`)与 `pressure.ts` 压力状态;`collectMetrics()` 供 `/status` 读取。
-- `db/index.ts`:`DB_DRIVER` 选驱动;导出 `db`、`pool`、`dbKind`、`rawQuery(sql)`、`nullSafeEq(col,val)`、`pingDb()`、`closeDb()`。
-- `db/bootstrap.ts`:`runBootstrap()` 幂等建表/索引与老库列升级(`PG_DDL` + `LITE_DDL` + `LITE_UPGRADE`)。
-- `secret.ts`:`resolveSessionSecret()`、`isPlaceholderSecret()`。
-- `rate.ts`:`hit(key, perMinute, message?)`、`count(key)`、`overLimit(key, perMinute)`;1 分钟滑动窗口,最多 20000 个键。
-- `notices.ts`:`listNotices(user)`、`unreadCount`、`createNotice`、`updateNotice`、`deleteNotice`、`markAllRead`、`markRead`;表见 §5。
+`permissions.ts`(矩阵热更新,多实例需重启)、`rate.ts`(1 分钟滑动窗口)、`secret.ts`(会话密钥解析 + 生产弱口令拒绝启动)、`cgroup.ts`(内存读数 + 字体缓存可写回退)、`metrics.ts`(每秒采样)、`page-access.ts`(页面外壳判定,数据仍在 API 层授权)、`gate.ts`(通行证 / 小游戏重放 / 星座暗号 / `epoch` 撤销)、`notices.ts`、`favorites.ts`、`album-totals.ts`。
+→ `docs/file.md` §1.6–§1.7、§1.12、§8.3–§8.4、§3.2
 
 ### 6.16 `archive/*`(压缩包上传解压 · 打包分享 · 横幅)
-- `session.ts`:`initArchive(user, {filename(.zip), size, lastModified, album, storage, autoSub, duplicate})`:按 `sha256(用户+文件名+大小+修改时间)` 指纹查找 **24 小时内** 未完成的同一压缩包 → 命中返回已收分片 `received[]`(`resumed:true`),否则新建 `DATA_DIR/jobs/<jobId>/`(`data.part` 稀疏预分配 + `ok/<序号>` 标记);单用户未完成 ≤4、全站 ≤40;分片大小 = `UPLOAD_CHUNK_MB`(0 时用 50MB);体积受 `ARCHIVE_MAX_MB`、磁盘受 `MIN_FREE_DISK_MB` 约束。`saveArchiveChunk` 按偏移流式写入并严格校验长度,可并行/乱序/幂等;`completeArchive` 校验分片齐全后 rename 为 `archive.zip`,记录加密后的密码并转 `queued`。
-- `zipfetch.ts`(**压缩包直链下载**,v1.6.11):`createZipFetchJob(user,{url,password?,album,storage,autoSub,duplicate,keepName})` 校验链接/目标/密码(每人下载中 ≤3、全站 ≤10)后登记 `kind=extract, status=downloading` 任务(`params.source="url"`、`params.url`;密码同样 AES-GCM 加密存 `params.pw`),入串行泳道 `zipfetch` 一次下一个;`media/fetch-url.ts#downloadArchive` 与图片/视频直链**共用 SSRF 防护**(逐跳解析固定公网 IP、重定向 ≤5、30 秒空闲超时),并校验:非 HTML、**文件头必须是 ZIP 魔数**(rar/7z/网页立即中止)、声明大小 ≤ `ARCHIVE_MAX_MB`、剩余磁盘 ≥ 体积 + `MIN_FREE_DISK_MB`(下载中每 128MB 复查)、声明长度与实收一致。落盘 `jobs/<id>/data.part` → 改名 `archive.zip` → 转 `queued` → `scheduleExtract`,之后与本地上传完全相同。下载失败 → 清理目录、任务 `failed`(`clearedAt` 立即写入,不可重试需重新提交);仅 `params.background=true` 时才发失败横幅。**不防范压缩包内容恶意**,界面只做「请使用可信来源」与「必须是标准 .zip」提示。
-- `extract.ts#runExtract`(泳道 `extract`,一次一个包):zip.js 读中央目录(文件名按 UTF-8 标志 / 合法 UTF-8 / GB18030 解码)→ 过滤(目录、`__MACOSX`、点号开头、`Thumbs.db`、不支持类型、空文件计入 `skipped`)→ 加密包先 `checkPasswordOnly` 校验密码 → 逐个条目流式解到 `tmp/ex-*`(边写边算 SHA-256)→ `ingestOne`(**同名不同内容自动改名不覆盖,仅内容哈希相同才跳过**;`duplicate=keep` 时不跳过)。`autoSub=true` 时压缩包内文件夹逐层映射为同名子相册:受管相册 `createManaged`(同名已存在则复用),挂载相册则 `resolveTarget({dir})` 在服务器目录下建同名文件夹并建挂载子相册(UI 中链接显示);`false` 时全部放入当前相册。全部成功 → 删除压缩包、横幅 success;有失败 → 保留压缩包 24 小时(`retryExtract` 可重试,重试强制按哈希跳过已入库项)、横幅 error。
-- `pack.ts`:`planPack` 按相册树展开(只含调用者可见的相册与文件,`includeSub=false` 仅本相册;子相册**默认只递归 `public`**,与 `shares.ts#sharedAlbumIds` 同口径,`includePrivate=true` 才含调用者可见的私有子相册;`createPack` 另要求 `original` 权限,因为打包读取的是原文件字节),**zip 内路径用相册显示名**(同级重名自动加 (2),非法字符替换为 `_`),不出现服务器目录/ID;选中文件打包放在压缩包根。`createPack` 校验磁盘后入泳道 `pack`,`runPack` 用 `zipwrite.ts` 写 `shares/<id>.zip.part` → rename,生成 24 字节随机 `token`,过期时间 `expireHours`(null=永久,最长 87600 小时)。`setShareExpiry` 从现在起重新计时;`expireShare` 删除文件、令牌置空、状态 `expired`、`cleared_at` 记录并写 `logs/jobs.log`(记录保留供设置页查看)。
-- `zipwrite.ts`:**不压缩**(stored),1MB 读缓冲;CRC32 用 `zlib.crc32`,单遍写后回填本地头 CRC(不用 data descriptor,兼容性最好);自动 Zip64(单文件/偏移 ≥4GB、条目 >65535);密码 = WinZip AES-256(AE-2,PBKDF2-SHA1 1000 次 + 小端计数器 CTR + HMAC-SHA1 截断 10 字节)。
-- `maintenance.ts`:启动 `recoverJobs`;每分钟 `sweepJobs`:24h 未续传的上传残留 → 删分片与记录;过期分享 → `expireShare`;保留满 24h 的失败压缩包 → 删除;孤儿目录/文件(>1h 无记录)→ 删除;陈旧记录与已确认横幅(30 天)→ 清理。
-- 密码只以 AES-256-GCM(密钥由 `SESSION_SECRET` 派生)加密存于 `params.pw`,任何接口都不返回;DTO 仅暴露 `hasPassword`。
-- 下载直链 `app/s/[token]/[[...name]]/route.ts`:免登录,HEAD/单段 Range,`attachment`,无效令牌按 IP 限流(`KEY_RATE_PER_MIN`),访问到期链接时惰性清除;仅 `start=0` 的请求计入下载次数。
+`session.ts` 分片上传(指纹续传、单用户 ≤4)+ `extract.ts` 解压入库(GB18030 文件名、加密包、`autoSub` 映射子相册、失败保留 24h 可重试);`pack.ts` 打包(**额外要求 `original`**,stored 不压缩、WinZip AES-256、`expireHours`);`fetch.ts` / `zipfetch.ts` 直链后台下载;`jobs.ts` 任务 DTO / 横幅 / 泳道;`maintenance.ts` 恢复与清扫。
+→ `docs/file.md` §6.1–§6.4
 
-### 6.17 `imagegen/*`(AI 生图工作台)
+### 6.17 `imagegen/*`
+多配置 profiles(Key 只回 `hasKey`/`keyHint`,换 origin 未重填则清 Key);`client.ts` 兼容 `images/generations` 与 `images/edits`(多图 `image[]`),不跟随重定向;`tasks.ts` 按账户隔离、落盘可恢复、全局同时 ≤8、参考图取无水印基图、`targetCount` / `fallbackIds` / `n` / `perRound` 语义见文档;结果走 `ingestOne` 正常入库。
+→ `docs/file.md` §7.1
 
-- `config.ts`:**多配置(profiles,≤20 个)**;`normalizeBaseUrl()` 只接受 http/https,无路径时补 `/v1`;`publicConfig()` 只回传每个配置的 `hasKey`/`keyHint`;`saveProfile/deleteProfile` 管理配置,`saveConfig`(旧接口)的 baseUrl/apiKey 作用于当前配置。更换服务器 origin 且未重新填写时清除该配置的旧 Key。允许内网地址(需 `imagegen` 权限才能配置,默认仅 admin)。
-- `client.ts`:无参考图 → `POST {base}/images/generations`(JSON);有参考图 → `POST {base}/images/edits`(multipart,多图字段 `image[]`)。结果支持 `b64_json` 与 `url`(与接口不同源的 url 走带 SSRF 防护的 `downloadToTmp`)。不跟随重定向。
-- `tasks.ts`:**按账户隔离**(见 §8.16);**参考图内容**:相册图片取服务端高清预览基图(`hd/service.ts#hdBaseForRef`,复用 HD 基图缓存,**无水印**、长边≤2048,取不到退回已生成的预览图,**绝不使用原文件字节**),上传图是用户自己的文件原样压缩;**上传参考图清理**(`sweepRefs`):被任务引用的 3 天后删、未被引用的 6 小时后删、删除任务时独占的立即删,启动 30 秒后、每小时、每次上传各清一次。**参数含义**:`n` = 每个请求出几张图(界面「每次生成」);`perRound` = 每个请求带几张参考图(界面「每个请求带参考图」,仅开启相册抽图时有效),两者不重复。任务在服务端执行,与页面无关。单任务并发 1~8,全局同时请求 ≤8;批次 ≤200;相册抽图按洗牌发牌(抽完一遍前不重复);仅对 429 自动退避重试;结果经 `ingestOne` 入库(默认未归类),**文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`**。**目标数** `targetCount`:累计张数 + 在途张数达到目标就不再发新请求(末批 n 自动收缩),未发出的批次直接移除。**备选配置** `fallbackIds`:主配置返回 401/402/403 或含「quota/余额/额度」等错误 → 本次运行内标记该配置不可用并顺序改用下一个(429 限流只对当前批次换配置);备选配置没有所选模型时改用其自填的第一个模型,实际使用的「配置 · 模型」记入 `item.via`。**删除记录可同时删文件**:任务卡「删除记录」在有结果图且有 `media.purge` 时弹出带勾选项的确认框「同时删除本地文件」,勾选则调用 `DELETE /imagegen/tasks/:id?files=1`(见 §8.16),并广播 `pgs:albums` / `pgs:changed` 刷新图库。**历史**:普通任务只保留最近 1+5 条(`HISTORY_KEEP`),更早的自动删除;**批量任务(`params.batch`)只在内存、不落盘、最多留 5 条**。前端 `studio/parts.tsx#ProcImg` 对「processing…」占位图(头 `x-pgs-state: processing`)静默重试,就绪后无感替换。上传的参考图存 `DATA_DIR/imagegen/refs/`,7 天过期。
-
-### 6.18 `prompts/*`(Prompt 记录)
-
-- **文件即数据源,不入库**:`DATA_DIR/prompts/<用户id>/<12位hex>.md`,front matter(`id/title/tags/parent/created/updated`,值为 JSON 编码)+ 原样正文。写入走临时文件 + rename;同账户写操作与导出经 `withPromptLock` 串行。
-- **账户隔离**:路径只由 `ctx.user.id` 与校验过的 12 位 hex ID 拼出;删除账户时整目录清除。
-- **分支**:`parent` 指向原提示词;读取时断开指向不存在记录或成环的引用。删除默认把分支上移一层,`?branches=all` 连同删除。
-- **导出**:复用 `archive/zipwrite.ts#writeZip`;每棵分支树一个文件夹(内含 `.md`),根目录 `prompts.xml` 用嵌套 `<prompt>` 表达关系。
-- **导入**:`.zip`(XML 优先,包内 XML 未引用的 `.md` 也导入)或单个 `.md`;`overwrite` 整库替换(先写后删),`merge` 不删除也不改写已有正文,同 ID 内容冲突另存为分支,重复导入结果不变。上限:文件 20MB、单条目 512KB、解压总量 64MB、每账户 2000 条、正文 32000 字、标签 20 个 × 30 字。
-- **生图页联动**:提示词框下「从记录导入 / 保存到记录」(覆盖原条目、作为分支、新建独立);草稿字段 `promptId` 记住来源,清空文本框即解除。记录页「去生图」经 `components/prompts/handoff.ts`(sessionStorage)交接,只填提示词,其它生图参数不动。
+### 6.18 `prompts/*`
+**文件即数据源,不入库**:`DATA_DIR/prompts/<用户id>/<12位hex>.md`,front matter + 原样正文;按账户隔离;`parent` 组成分支树;ZIP 导入导出复用 `archive/zipwrite.ts`。上限:单条 512KB、每账户 2000 条。
+→ `docs/file.md` §7.2
 
 ### 6.19 `similar/*`(找相似:感知哈希)
+thumb → 32×32 灰度 → DCT → **每 64 个系数一块、各块按本块中位数二值化**,因此 64/128/256 位可按公共前缀互比,规模变大不需迁移。后台索引器只读 thumb、AIMD 自适应批量、压力高时暂停;查询三档降级(memory / stream / busy),排名缓存 90s 但**可见性过滤每次重做**。
+→ `docs/file.md` §7.3
 
-- **算法(`lib/phash.ts`)**:thumb 小图 → 32×32 灰度 → 二维 DCT → 按 zigzag(低频→高频)去直流取系数,**每 64 个系数为一块,各块用本块中位数二值化**。因每块阈值只依赖自己,哈希的前 k 块就是完整的 64k 位 pHash:64 / 128 / 256 位的哈希可按公共前缀互相比较,所以位数随库规模 / 内存变化**无需迁移或重算旧数据**。参考 pHash.org / ImageHash(DCT + 中位数)与 Meta PDQ 的思路,做了「分块前缀」「粗筛 + 精排」「按环境分档降级」三点改造。
-- **位数选择** `pickBlocks(图片数, 内存上限)`:≤15 万张 256 位;≤100 万张 128 位;更大 64 位;内存上限 <384MB 强制 64 位、<768MB 最多 128 位。判定阈值 `maxRatio(bits)`:64 位 0.22、128 位 0.24、256 位 0.26(距离 / 位数;无关图片约 0.5)。
-- **索引器(后台,`startSimilarIndexer`,启动 30 秒后开始;媒体处理完成会唤醒)**:只读 thumb(WebDAV 外置派生图用 `fetchRemoteDerived`),不碰原文件。游标 `afterId` 轮询「status=ready 且无指纹」的图片;**AIMD 自适应批量**(4~48,定时器被拖慢 >250ms 即减半);转码队列忙 / 压力 elevated 时每批 ≤4 且间隔 5~10 秒;压力 high / critical 暂停 30 秒并释放内存索引;出错指数退避(≤2 分钟);无法解码的写 `bits=0` 不再重试,缩略图暂缺的下一轮再试;扫完一轮睡 5 分钟并清孤儿行。
-- **查询 `rankSimilar(id)`** 三档:① **memory**(首选):内存索引每图 24 字节(8 字节 64 位前缀 + 16 字节定长 id),预算 = 内存上限 3%(夹在 8~96MB,典型 1GB 容器≈百万级),先按 64 位前缀汉明距离 ≤22 粗筛(每距离桶 ≤400),再取候选的完整哈希精排;② **stream**(降级):图片多到放不进预算 / 压力 high 时不建索引,从库里按主键分页(每页 4000)流式比较,常数内存,时间预算 2.5s(high 时 1.2s),超时 `partial=true`;③ **busy**:压力 critical 直接返回提示,不做任何计算。排名结果缓存 90 秒(仅缓存全局排名,**可见性过滤每次请求都重做**)。结果最多 200 张。
-- **可见性**:`GET /media/:id/similar` 先 `getVisible` 校验基准图,再用 `media/service.ts#visibleMediaByIds` 对整份排名做相册可见性过滤后分页,游客 / 低权限账户看不到私有相册的相似图。按用户 / IP 每分钟 60 次限流。
-- **前端**:详情页(`Viewer.tsx`)「图片详情」标题右侧两个按钮:**图生图↗**(需 `imagegen` 权限;`prompts/handoff.ts#sendRefToStudio` 写 sessionStorage 后跳 `/studio`,`ImageStudio` 把 `m:<id>` 设为唯一参考图——服务端用其**无水印高清预览**,不发送原图)与 **找相似↗**(`similar/state.ts#openSimilar`)。弹窗见 §13。
+## 7. 关键流程(索引)
 
-
-## 7. 关键流程
+> 流程的**逐步实现**(每一步的判据、失败分支、涉及的函数与坑)见 `docs/file.md` 对应小节;这里只给主干,便于快速回忆。
 
 ### 7.1 上传 / 入库
-```
-POST /media/upload  (multipart)   ← 大文件(> UPLOAD_CHUNK_MB)改走分片:init → PUT chunk×N → complete,合并后进入同一个 ingestOne
-  parseUpload → 临时文件+sha256(体积上限 MAX_UPLOAD_MB,先查剩余磁盘)
-  resolveTarget(album|dir|storage, actor)   ← 目标相册对 actor 不可见 → 404;目标为只读挂载相册时直接 403
-  对每个文件(limiter(concurrency)): ingestOne
-     去重 → uniqueKey → driver.put → INSERT pending → enqueue(priority)
-  返回 {target:{album,albumName,storage}, summary, results[]}
-  (wait=1 时用 idleIds 只等本次上传的文件处理完)
-后台: probeMedia(id) 轻量探测 → Scheduler 准入 → processMedia(id) → status=ready
-```
-**保留原文件名**:上传对话框的复选框「保留原文件名,不自动重命名」(三种上传方式共用,偏好存 localStorage `pgs-upload-keepname`)对应 `keepName` 参数:勾选后文件名只做文件系统安全清洗(`safeName`),同位置已有同名文件时该文件失败并提示冲突,而不是加随机后缀。
-
-上传的文件落在哪:响应 `target` 明确给出相册与存储;前端上传对话框在选择相册时显示"将保存到"的路径,每轮结束后在弹窗顶部以横幅提示"成功 N 个 / 已存在 M 个 / 失败 K 个"并提供跳转(不再追加在历史列表底部)。有失败项时自动清除已成功项、仅保留失败项,第二轮起按钮改为「继续上传」;直链上传(`/media/upload-url`)前端按每批 5 条逐批请求以展示进度,规则相同。未选择相册 → "未归类(收件箱)",登录用户在「全部」与「相册 → 未归类」中可见。全部文件失败时响应为 `ok:false` + HTTP 422。
+`parseUpload`(流式 multipart + 边写边算 SHA-256)→ `resolveTarget`(相册可见 / 只读挂载拦截 / 挂载目录建子目录需 `album.mount`)→ `ingestOne`(同相册同哈希去重、同名自动后缀、`keepName` 冲突报错、`withHashLock` 串行)→ 落盘 → 插入 `pending` → `enqueue` → 派生图 → `ready`。
+→ `docs/file.md` §3.3
 
 ### 7.2 派生图(`media/derive.ts#processMedia`)
-
-任务在进入 `processMedia` 前已由 `probe.ts#probeMedia` 完成文件头探测与上限检查,并由 `Scheduler` 分配类别槽位与内存预算。
-
-1. **列投影与启动标记**:按 `PROCESS_COLS` 查询必要列(不拉 `meta`/`search_text`),调 `invalidateHd(id)` 与 `invalidateVideoCache(id)`,写入 `processing_started_ms = Date.now()`。
-2. **取得本地路径**:优先复用 `localHints`(上传到 WebDAV 时保留的本地副本),否则 `materialize()`。`finally` 中必定清理临时文件。
-3. **图片**:
-   - `storage === 'ext'` 的常规图片先 `copyFile(..., COPYFILE_FICLONE)` 复制到 `tmp/src-*` 私有副本,防止外部截断引发 `SIGBUS`。
-   - HEIC 调 `heicToJpeg(file)` 转 JPEG Buffer;BMP 调 `bmpInput(file)`(优先 `ffmpeg` 文件进文件出转 `tmp/bmp-*.png`,失败回退内置 `decodeBmp`)。
-   - **大图(艺术扫描,数百 MB / 数百 MP)**:基线 JPEG / 非隔行 PNG / 条带或瓦片 TIFF 在 `sequentialRead` + 一次性缩放下内存与像素数基本无关(300MP JPEG 实测峰值 RSS ≈270MB、935MB PNG ≈210MB),探测阶段按 `streamSafe` 走低内存通道,不再因「像素 × 2.2MB/MP」被误拒;渐进 JPEG / 隔行 PNG / CMYK 等无法流式的大图仍按整图缓冲估算,超硬限制以 `[LIMIT]` 失败并在错误信息里说明原因。`ext` 挂载文件的私有副本在临时盘剩余空间不足(< 文件大小 + `MIN_FREE_DISK_MB`)且为 JPEG/PNG/TIFF 时跳过复制、直接读原文件。读到真实尺寸后 `processMedia` 会用真实估算再把关一次(`[LIMIT]` 开头的错误不重试)。HD 同理:`streamSafe` 的大图像素上限放宽到 `max(HD_MAX_INPUT_MP, pixelCapMp(true))`,静态转换启用 `sequentialRead`。
-   - **超限不再是「死胡同」(v1.6.6,`media/limits.ts`)**:`[LIMIT]` 只代表「自动处理的保守阈值挡住了」,不代表这张图处理不了。① 流式安全大图的像素上限单独放宽(`MEDIA_MAX_STREAM_MP`,默认 4000);② 流式估算按真实扫描图重标定(490MP ≈ 333MB);③ 用户点击「重新处理」(设置 → 系统状态底部按钮 `POST /system/reprocess`、详情页单文件重处理、`/media/batch reprocess`、CLI)时,`[LIMIT]` / `[INTERRUPTED]` 的文件被 `markForce`:像素上限放宽(流式 20000MP / 其余 5000MP)、内存上限放宽到物理内存(容器内存 ×90% − 基础占用),在队列里**独占启动**逐张处理,排在其它普通文件之后;④ 只有估算仍超过物理内存才再次以 `[LIMIT]` 失败,文案写明已放宽到多少 MB、仍装不下、需要更大内存的容器。普通失败(损坏 / 不支持)不放宽安全阀。
-   - `makeDerived(id, input)`:`sharp(input, INPUT_OPTS).rotate().resize(PREVIEW_WIDTH).webp({quality:84}).toFile(previewTmp)`,再以 `previewTmp` 为输入缩到 `THUMB_WIDTH` 写 `thumbTmp`,取 1×1 平均色后原子 `rename` 到 `derived/`。
-   - `extractImageMeta(file, facts, tz)` 读取原文件头部(`EXIF_READ_BYTES`,TIFF 逐级放大到 64MB)提取 EXIF/XMP/IPTC/ICC/PNG 文本块与 AI 参数。
-4. **视频**:`videoGate(probeVideo)` → 多候选时间点 `videoGate(grabVideoFrame)` 抽帧并用 `isBlankFrame()` 跳过纯黑片头 → `makeDerived`。
-5. **写回**:更新宽高/时长/拍摄时间/`color`/`meta`/`search_text`,置 `status='ready'`、`attempts=0`、`processing_started_ms=null`。触发像素上限时写 `[LIMIT]` 前缀并不再重试。
-
-> 内存估算系数与实测基准见 §16。
+`materialize` 取本地文件 → `metaForRow` + `estimateMemory` 按真实尺寸复核上限 → 解码(HEIC 独立闸、BMP 走 ffmpeg 优先、视频走 ffmpeg)→ 产出 thumb/preview WebP + 平均色 → 更新 `status/width/height/duration/meta/search_text`。成功或 `[LIMIT]` 时清强制标记并失效 HD / 视频缓存;非 `[LIMIT]` 由队列指数退避重试。
+→ `docs/file.md` §3.4
 
 ### 7.3 元数据结构(`pgs_media.meta`)
-```ts
-MediaMeta {
-  summary: {                         // 固定字段,前端缺失显示 N/A
-    file:      { format,width,height,megapixels,colorSpace,iccProfile,bitDepth,hasAlpha,density,orientation }
-    camera:    { make,model,lens,lensMake,software,serial }
-    exposure:  { exposureTime,fNumber,iso,focalLength,focalLength35,exposureProgram,exposureBias,meteringMode,flash,whiteBalance,sceneType }
-    time:      { taken,created,modified,timezone }
-    gps:       { latitude,longitude,altitude,direction }
-    authoring: { title,description,artist,copyright,keywords,rating,userComment }
-  }
-  ai:    { tool,prompt,negativePrompt,model,seed,steps,sampler,cfgScale,size,params{},raw } | null
-  video: { container,duration,resolution,videoCodec,frameRate,pixelFormat,videoBitrate,totalBitrate,audioCodec,audioChannels,sampleRate,createdAt,title,encoder,make,model,software,latitude,longitude } | null
-  text:  { PNG 文本块 / 隐写解出的键值 }
-  raw:   { "IFD0"|"EXIF"|"GPS"|"XMP"|"IPTC"|"ICC"|"JFIF"|"Interop"|"PNG-IHDR"|"FFprobe-Tags": {原始字段} }
-}
-```
-AI 参数来源:PNG `parameters`(Stable Diffusion WebUI)、`Comment`+`Software`(NovelAI,含 alpha 通道 LSB 隐写 `stealth_pngcomp/pnginfo`;**WebP 同样支持两处来源**:`EXIF` 块的 UserComment/ImageDescription JSON,与带 alpha 的 WebP 透明通道隐写,见 `webpmeta.ts`)、`prompt`(ComfyUI API 图)、`invokeai_metadata`、JPEG/WebP 的 EXIF `UserComment`。无则 `ai=null`,前端显示 N/A。
-时间口径:`taken_at` 与 `summary.time.taken/created/modified` 同一套换算(`metadata.ts#resolveTime`,统一输出 ISO 绝对时刻)——EXIF 墙上时间若带 `OffsetTimeOriginal/Digitized/OffsetTime` 偏移则按「墙上时间 + 偏移」(exifr 不会自动合并偏移,且其 `Date` 随进程 `TZ` 变化,必须先还原墙上时间),否则按站点时区解释,结果与服务进程 `TZ` 无关。PNG `iTXt` 块缺少语言/翻译关键字后的 NUL 分隔符时整块忽略(`png.ts#parseTextChunk`)。
-增删展示字段:改 `metadata.ts`(提取)+ `lib/meta-labels.ts`(标签)。
+`{summary:{camera,lens,exposure,size,dates,authoring,gps,…}, ai, video, text, raw}`;EXIF 读取上限 `EXIF_READ_BYTES` 逐级放大;AI 参数识别 Stable Diffusion / NovelAI / ComfyUI / InvokeAI;中文标签在 `src/lib/meta-labels.ts`。
+→ `docs/file.md` §3.5
 
 ### 7.4 删除与删除黑名单
-```
-DELETE /media/:id?purge=0|1     (purge=1 需要 media.purge,即仅 admin)
-  purge=1 → 事务删记录 → 提交后物理删除源文件 → 删派生图(源文件删失败会返回 409 并说明)
-  purge=0 → 事务内:记录移入 pgs_blocklist + 删除记录 → 删派生图;源文件保留
-             (挂载目录重新扫描时按路径跳过,不会再入库)
-POST /blocklist/:id/restore → 复用原 media_id 重新插入记录(status=pending) + enqueue → 缩略图/预览图重新生成
-                              (文件夹条目:恢复相册到原层级并后台重扫,其中所有内容一并解除黑名单)
-DELETE /blocklist/:id       → 彻底删除源文件并移除黑名单行(需 media.purge;源文件删失败返回 409;只读挂载 / 挂载登记已移除 → 403)
-```
-黑名单记录的源文件若之后在服务器上被删除,定时任务会自动清除该记录(§6.12 `pruneMissingBlocked`)。
-删除挂载目录下的子文件夹相册(`DELETE /albums/:code`,仅 admin)时,黑名单只新增一条文件夹记录,见 §6.6 与 §6.12。
-前端 `Viewer.tsx` 用 `dlg.confirmCheck()` 弹出带勾选框的确认框:勾选"同时删除服务器上的原文件"才 `purge=1`,否则 `purge=0`。批量删除走 `POST /media/batch {action:"delete"}`。
+默认 = 数据库排除 + 写黑名单(源文件不动,扫描按 `(ext, 绝对路径)` 跳过);`purge` 才物理删除且需 `media.purge`,并在事务提交后执行,失败以 `{removed, failed[]}` 如实返回。只读挂载目录一律 403(否则"删了记录、文件还在、下次扫描又回来")。
+→ `docs/file.md` §3.1、§8.2
 
 ### 7.5 父子相册不产生重复文件
-- 列表:`GET /media?album=` 默认 `recursive=0`,父相册只显示自身文件;子相册文件只在子相册内出现。
-- 上传:`resolveTarget` 按所选相册决定落盘位置(父相册 → 父目录;子相册 → 子目录),一次上传只写一份;目标为只读挂载相册时拒绝。
-- 移动:`batchAction('move')` / `PATCH /media/:id {album}` 对 `storage='ext'` 的文件调用 `relocateExtFile` **先搬文件、成功后再改库**,避免父/子目录各留一份;搬失败时记录保持原归属并在逐项结果里返回原因。
-- 扫描:每个目录只索引**本层**文件,子目录交给对应子相册;`(storage,storage_key)` 唯一索引兜底防重复记录;消失/新增按 `(size,mtime)` 配对识别重命名,不产生"删一条+建一条"。
+每个文件只属于一个相册;父相册列表只列自身文件,子相册的文件只在子相册里出现;递归只在显式 `recursive=1` / 打包 / 回收站场景展开。
+→ `docs/file.md` §3.1–§3.2
 
 ### 7.6 高清预览(HD)
-
-```
-前端 Viewer(useHd.ts)
-  GET /media/:id/hd-token?w=<屏宽×DPR>   → guardHd('token') → loadVisibleImage → {token, width, expiresIn}
-  GET /media/:id/hd?t=<token>&w=<档位>    → serveHd()  (见 §6.14)
-        1) 每次请求先校验: 令牌 + 限流 + 可见性 + missingAt + versionOf
-        2) 游客且域名可信: 先查 cache/hd/ 里的水印成品缓存 → 命中直接返回(零 sharp 合成)
-        3) 未命中成品缓存: 按 hit / coalesced / miss 三路向 Scheduler 申请内存预算:
-             hit / coalesced → 仅申请水印阶段预算 wmEst → applyWatermark
-             miss            → 申请全流水线预算 → convert → putCached → adjust(wmEst) → applyWatermark
-                               (游客可缓存时异步 putCachedWm) → Response(no-store)
-  浏览器: res.blob() → URL.createObjectURL;只保留当前 ±1 张,切换即 revoke;当前图就绪 250ms 后预加载相邻 2 张
-```
-- **缓存的是处理结果,不是访问权限**:无论命中基图还是游客水印成品缓存,每次请求都先完整执行令牌、限流、可见性与 `missingAt` 校验;登录用户因含动态标识 `U-XXXXXX` 不读写游客成品缓存。
-- 失效:`processMedia` 开头、`removeDerived`、文件被删/不存在、`versionOf` 变化(大小/mtime/hash 任一改变)、水印配置或 `host` 变化(`wmFingerprint` 改变自动 miss)。
-- 运维接口:`GET /security/events`(最近事件)、`GET /security/watermark?code=U-XXXXXX`(由水印反查用户,需 `users` 权限)、`/status` 里的 `hd` 块(命中/未命中/合并/淘汰/过期/失效/转换次数 + 缓存文件数与字节)。
+查看器放大 → `GET /media/:id/hd-token?w=` 取短期令牌 → `GET /media/:id/hd?t=` 命中缓存直接返回,否则经准入调度器解码 → 服务端合成水印 → 输出 WebP(动图保留帧,超边界安全降级为静态首帧)。令牌与媒体 / 用户绑定,不能当播放令牌。
+→ `docs/file.md` §4.2–§4.3
 
 #### 7.6.1 原图原画预览(仅 admin)
-
-```
-查看器顶栏「原 / HD」按钮(仅 can("original.view") 即 admin 可见;切换图片自动回到 HD)
-  GET /media/:id/original-info   → requireOriginalView → loadVisibleImage → versionOf → 判定模式
-     direct (≤16MP 且 ≤48MB,或多帧动图):{url}  浏览器原生格式 = /media/:id/file(原字节);HEIC/BMP/TIFF 等 = /media/:id/original-file(无损 PNG)
-     tiles  (其余大图):缓存命中 → {state:"ready", tiles:{tileSize:512,maxLevel,ext}};否则启动后台任务,返回 {state:"preparing",startedAt},前端每 1.5s 轮询
-  GET /media/:id/original-tile?v=&l=&x=&y=   → 仅数字参数拼路径 cache/orig/<id2>/<id>.<ver>/p_files/<l>/<x>_<y>.<ext>,越界 404、非数字 400
-前端 OriginalView/ZoomStage:
-  底图 = 最低清层级(整图 ≤512px 一块);按「设备像素 / 原图像素」选层级 cur = maxLevel - floor(log2(1/ppp)+0.25);
-  只请求视野(+15% 边距)内的方块;更粗层级里已加载的方块垫底,放大时先看到模糊图再被细化;视野外的方块立即卸载;
-  视图回调节流 100ms;放大上限放宽到「2 倍 1:1」(≤400×),内容盒不加 will-change 以便放大后重新栅格化
-```
-- **切片**:libvips `dzsave`(sharp `.tile()`),512px、无重叠;有损来源(JPEG/HEIC/AVIF/WebP)输出 q95 4:4:4 JPEG,无损来源或带透明通道输出 PNG;`rotate()` 校正 EXIF 方向;顺序读失败(5~8 方向)自动退回随机读。生成在 `<id>.<ver>.tmp-*` 里完成后一次 rename,失败/文件中途变化(`genOf` 变化)则丢弃。
-- **缓存与失效**:目录名含 `versionOf`(大小/mtime/hash),文件变化自动换新;`invalidateHd(id)`(重处理/删除/替换)同步 `removeOrigFor`;容量 8GB / 3 天未访问由 `pruneOrigCache` 清理(每次生成后与 `sweepHdCache` 定时器各调用一次)。
-- **安全**:`original.view` 是 adminOnly(`normalizeMatrix` 拒绝授予任何其他称号);三个路由 access 即 `original.view`,handler 内再判一次;瓦片响应 `cache-control: private, max-age=600`(URL 含版本号),direct 转 PNG 响应 `no-store`;任务启动写 `original_prepare` 安全日志。
+`GET /media/:id/original-info` 判定 `direct`(≤16MP 且 ≤48MB)或 `tiles`;`tiles` 由后台串行生成 DeepZoom 512px 金字塔到 `cache/orig/`;`original-file` 返回的是**经旋转 / 重编码的 PNG**(供查看器显示),不是原始字节;真正下载原文件走 `files.ts` 的 `file`。
+→ `docs/file.md` §4.4
 
 ### 7.7 压缩包上传 → 解压入库
-```
-前端 UploadDialog「压缩包」模式(useArchiveUpload)
-  勾选「压缩包有密码」→ PasswordDialog;浏览器先读 ZIP 中央目录(zipscan.ts)提示嵌套文件夹,可勾选「自动创建同名子相册」
-  POST /jobs/archive/init → PUT /jobs/archive/:id/chunk × N(3 路并行;断网/429/5xx 无限退避自动重连;上传期间 beforeunload 拦截关闭)
-  POST /jobs/archive/:id/complete {password} → 任务转 queued → 泳道 extract 解压(进度 /jobs/:id 每秒轮询;可「后台执行」)
-全部成功:压缩包删除 + 全局横幅(需确认)+ pgs:changed/pgs:albums 静默刷新 + 缩略图自动生成
-中途离开:残留保留 24 小时,同一压缩包再次 init 续传剩余分片,否则清扫器清除
-```
+`init`(24h 指纹续传)→ 分片 `PUT`(严格长度,可乱序)→ `complete`(缺片 409)→ 排队解压(文件名编码回退、过滤 `__MACOSX` / 点号开头的垃圾、加密包先校验密码、同名不同内容自动改名、`autoSub` 建子相册)→ 全成功删包,有失败保留 24h 可重试。
+→ `docs/file.md` §6.1
 
 ### 7.7.1 直链后台下载(「后台静默下载」)
-```
-前端 UploadDialog「直链上传」勾选「后台静默下载」(偏好 localStorage `pgs-upload-bgfetch`)→ POST /jobs/fetch {urls[≤200], album|storage, duplicate, keepName}
-  createFetchJob:校验目标(相册可见/非只读)与每人进行中 ≤10 个 → 任务 queued(链接、目标、去重/改名策略存 params;title = 单链接取文件名,多链接「N 个直链文件」)
-  泳道 fetch(一次一个任务,任务内 2 路并发):downloadToTmp(signal, onProgress)(SSRF/重定向/体积/嗅探规则与前台直链上传完全一致)→ ingestOne
-  进度:doneFiles/totalFiles + stats.curPct(正在下载各文件完成度之和)合成总进度,stage = 「文件名 · 34%」;托盘每 2 秒轮询,每完成一个文件静默刷新图库
-  完成:横幅(成功/部分失败,失败链接与原因列在正文,最多 5 条)+ pgs:changed/pgs:albums 静默刷新;取消 = DELETE /jobs/:id(中止下载、已入库保留);重启 → recoverJobs 重新入队(强制 duplicate=skip,幂等)
-  POST /jobs/:id/retry:只重下 stats.errors 里的失败链接
-```
+`POST /jobs/fetch` → 落库 `kind=fetch` → 泳道串行 `downloadToTmp`(固定公网 IP、逐跳校验、体积与磁盘) → `ingestOne`;每完成一个文件静默刷新前端;仅 `background=true` 才发完成横幅。
+→ `docs/file.md` §6.3
 
-### 7.7.2 压缩包直链下载(v1.6.11)
-```
-前端 UploadDialog「压缩包」→ 来源切到「🔗 直链下载」,填 .zip 直链(可勾选「压缩包有密码」「自动创建同名子相册」,选项与本地上传一致)
-  POST /jobs/archive/fetch {url, password?, album, storage, autoSub, duplicate, keepName} → 任务 status=downloading(泳道 zipfetch 串行)
-  GET /jobs/:id 每 0.7 秒轮询:progress.doneBytes/totalBytes + stats.speed(字节/秒)→ 进度条 / 速度 / 剩余时间(远端未声明大小时只显示已下载量)
-  下载完成 → status 变 queued/running → 前端自动切到「解压中」(同 §7.7);失败 → 回到表单并显示原因(链接是网页 / 不是 ZIP / 超过上限 / 内网地址 / 磁盘不足…)
-  「取消下载」= DELETE /jobs/:id(中止下载流并清除残留);「后台执行」/ 关闭对话框 = POST /jobs/:id/background,完成或失败由全局横幅通知
-  重启:downloading 任务从头重新下载(maintenance.ts#recoverJobs → recoverZipFetch)
-```
+### 7.7.2 压缩包直链下载
+`POST /jobs/archive/fetch` → 登记 `kind=extract, status=downloading` → `downloadArchive`(ZIP 魔数 / 大小 / 磁盘)→ `jobs/<id>/archive.zip` → `queued` → 与本地压缩包同一条解压流程;下载失败任务不可重试,需重新提交。
+→ `docs/file.md` §6.3
 
 ### 7.8 打包分享
-```
-POST /jobs/pack {ids[] | album+includeSub+includePrivate?, password?, expireHours} → planPack → 任务 queued → 泳道 pack → zipwrite → shares/<id>.zip
-  GET /shares(设置页「分享」被观察时 1s/6s 轮询)→ 进度、来源详情、直链 /s/<token>/<文件名> 明文可反复复制
-  PATCH /shares/:id {expireHours} 改有效期;到期 → expireShare 删文件,记录保留为「已过期 · 已自动清除」
-  点「后台执行」→ params.background=true,完成时发全局横幅
-```
+`POST /jobs/pack`(**需 `original`**;同用户并发 ≤5;磁盘校验)→ `planPack` 只含调用者可见内容(子相册默认只递归公开的)→ 泳道 `pack` 串行生成 ZIP(stored + Zip64 + 可选 AES-256)→ 直链 `/s/<token>/<文件名>`(免登录、Range、单 token ≤6 条流、仅 `start=0` 计下载数)。
+→ `docs/file.md` §6.2
 
 ## 8. REST API(`/api/v1`)
+
+> 本表是**路由清单**(`scripts/check-docs.mjs` 会与 `src/server/api/*.ts` 逐条双向核对,新增路由必须加在这里)。每个路由的完整参数、权限含义、响应示例与 agent 操作配方见 `docs/api.md`(按功能分组;CLI 命令在 `docs/api.md` §1)。
 
 ### 8.1 约定
 - 基址 `http(s)://host:PORT/api/v1`。除文件输出类接口外均为 JSON。
@@ -884,8 +705,10 @@ POST /jobs/pack {ids[] | album+includeSub+includePrivate?, password?, expireHour
 | 方法 路径 | 权限 | 参数 | 返回 / 说明 |
 |---|---|---|---|
 | POST `/auth/login` | public | body `{username,password}` | `{user,perms,token,expiresInSec}`,并 Set-Cookie;失败 401,按 IP 限流 |
-| POST `/auth/logout` | public | — | 清除 Cookie(令牌是无状态 HMAC,单个令牌无法单独吊销) |
+| POST `/auth/logout` | public | — | 删除当前会话并清除 Cookie |
 | POST `/auth/logout-all` | user | — | 退出所有设备:递增 `tokenVersion`,该账户已签发的全部令牌(Cookie/Bearer/CLI)立即失效 |
+| GET `/auth/sessions` | user | — | 我的登录设备列表 |
+| DELETE `/auth/sessions/:id` | user | — | 单独踢掉某个会话 |
 | GET `/auth/me` | public | — | `{user\|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}}` |
 | POST `/auth/password` | user | `{oldPassword,newPassword}` | 修改自己的密码(env 管理员不可);旧密码错误 → 400 `wrong_password`,与登录共用失败限流;成功后令牌失效,响应带 `reloginRequired:true` |
 | GET `/site` | public | — | 公开站点配置 `{siteName,theme,splash,iconUrl,guestBrowse}` |
@@ -1093,7 +916,6 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | PUT `/favorites/item/:mediaId` | user | `{folders?: string[]}` | 收藏 / 改归类(缺省=保持原归类,新收藏进「未分类」;`[]`=放回未分类;分类必须属于自己);**媒体必须对当前用户可见**,否则 404 |
 | DELETE `/favorites/item/:mediaId` | user | — | 取消收藏 |
 
-
 ### 8.14 入口门禁(定义在 `server/api/gate.ts`;除 config / revoke 外均**不受门禁限制**,流程见 §4.6)
 
 | 方法 路径 | 权限 | 参数 | 说明 |
@@ -1169,6 +991,17 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 |---|---|
 | GET `/media/:id/similar` | 按感知哈希查找相似图片;参数 `page`(默认 1,越界回落到最后一页)、`size`(6~60,默认 24)。返回 `{items[含 similarity(0~100)/distance], total, page, pages, size, state{tier: memory\|stream\|busy, partial, indexed, total, bits, pressure, note?}}`;仅图片(视频 400)、基准图不可见 404、频繁 429;`state.indexed/total` 是**全库口径**(含私有相册),仅具备 `browse.private` 的账户返回真实值,其余置 0 |
 
+### 8.19 审计、横幅批量确认、分享解锁与相似扩展(参数见 `docs/api.md`)
+
+| 方法 路径 | 权限 | 参数 | 说明 |
+|---|---|---|---|
+| GET `/audit` | status | `limit, day, action` | 审计日志 |
+| POST `/banners/ack-all` | user | `{kind?,before?}` | 全部确认 |
+| POST `/share/:token/unlock` | public | `{password}` | 解锁口令分享 |
+| GET `/share/:token/m/:id/file` | public | `key` | 分享级密钥下载原图(需开启下载) |
+| POST `/similar/by-upload` | user | multipart | 以图搜图(不落库) |
+| GET `/similar/duplicates` | user | `album` | 库内查重 |
+| POST `/similar/rebuild` | status | — | 重建相似索引 |
 
 ## 9. 支持的文件类型
 图片:`jpg jpeg png gif webp avif bmp tif tiff heic heif hif`(动态 WebP、GIF、APNG 在高清预览中均保留多帧动画并转为动态 WebP 输出,缩略图/预览图仍取首帧;APNG 通常以 `.png` 命名,也接受 `.apng` 扩展名;HEIC 由 `heic-convert` 解码;BMP 优先由 `ffmpeg` 转临时 PNG,无 `ffmpeg` 时回退 `media/bmp.ts`)。
@@ -1186,7 +1019,10 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | `PORT` | 3000 | 服务端口(`next start` 直接读取) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / `admin123456` | 超级管理员;每次启动同步到数据库。**生产环境若仍是占位/弱口令会拒绝启动**(`secret.ts#isWeakAdminPassword`:去掉末尾数字符号后命中 admin/password/changeme/change-me 等黑名单,或 <8 位);拒绝时 `/api/health` 与 `/api/v1/health/ready` 返回 503,容器会显示 unhealthy |
 | `SESSION_SECRET` | 自动生成 | 令牌签名密钥;留空时生产环境自动生成并持久化到 `DATA_DIR/secret.key`(0600) |
-| `SESSION_DAYS` | 30 | 登录令牌有效天数 |
+| `SESSION_DAYS` | 30 | 登录令牌有效天数(剩余不足一半时滑动续期) |
+| `LOG_FORMAT` | text | `json` = 单行 JSON 日志并带 requestId |
+| `ALLOW_MULTI_INSTANCE` | false | 忽略单实例锁冲突(readiness 不再因此降级) |
+| `GATE_BIND` | ua | 门禁通行证绑定来源:`ua` / `ip` / `off` |
 | `COOKIE_SECURE` | 未设置时:`PUBLIC_BASE_URL` 为 https 则 true,否则 false | HTTPS 反代后建议显式设为 true |
 | `PUBLIC_BASE_URL` | 空 | 生成文件链接用的对外地址(空则取请求头,并受 `ALLOWED_HOSTS` 约束) |
 | `ALLOWED_HOSTS` | 空 | 可用于生成链接/水印的 Host 白名单,逗号分隔 |
@@ -1292,6 +1128,8 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 3. **自动化门禁**:`node scripts/check-config.mjs` 强制校验 `src/` 读取的每一个环境变量均已在 `docker-compose.yml` 映射(或在 `NOT_MAPPED` 白名单登记理由)且已在 `.env.example` 说明。
 
 ## 11. 命令行(`cli/pgs.mjs`)
+
+> 下面是命令清单(便于速查)。**每个命令的完整参数、默认值、示例与对应 HTTP 接口见 `docs/api.md` §1**;命令与接口的权限校验完全一致,CLI 不做也不应做本地提权。
 
 零依赖,Node ≥ 22。认证:`PGS_URL` + (`PGS_TOKEN` 或 `PGS_USER`/`PGS_PASSWORD`);`pgs login` 会把令牌连同 `url` 存到 `~/.config/pgs/credentials.json`(0600);**未指定 `--url`/`PGS_URL` 时默认使用保存的 url,且已保存的令牌只发往它当初登录的服务器**(地址不一致时不发送并提示;显式 `--token`/`PGS_TOKEN` 不受限)。非幂等请求(POST/PATCH,上传类除外)只在 429 时重试,不对 5xx/超时重试,避免重复创建资源。参数解析用 `util.parseArgs`,未知参数直接报错。
 

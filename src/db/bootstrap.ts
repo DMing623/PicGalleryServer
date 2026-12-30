@@ -199,10 +199,25 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
   "body" text DEFAULT '' NOT NULL,
   "link" text,
   "job_id" text,
+  "dedupe_key" text,
+  "meta" jsonb,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "acked_at" timestamp with time zone
 );
+CREATE TABLE IF NOT EXISTS "pgs_sessions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "ip" text DEFAULT '' NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "expires_at" timestamp with time zone NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" USING btree ("user_id");
 -- 老库升级:补齐新增字段(幂等)
+ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "rotated_at" timestamp with time zone;
+ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "dedupe_key" text;
+ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "meta" jsonb;
 ALTER TABLE "pgs_users" ADD COLUMN IF NOT EXISTS "token_version" integer DEFAULT 0 NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "readonly" boolean DEFAULT false NOT NULL;
 ALTER TABLE "pgs_albums" ADD COLUMN IF NOT EXISTS "pinned" boolean DEFAULT false NOT NULL;
@@ -213,6 +228,10 @@ ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "missing_at" timestamp with tim
 ALTER TABLE "pgs_media" ADD COLUMN IF NOT EXISTS "compat_retention_days" integer;
 ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "media_id" text;
 ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "plain_key" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "password_hash" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "only_kind" text;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "allow_download" boolean DEFAULT false NOT NULL;
+ALTER TABLE "pgs_shares" ADD COLUMN IF NOT EXISTS "download_key_hash" text;
 CREATE INDEX IF NOT EXISTS "pgs_albums_parent_idx" ON "pgs_albums" USING btree ("parent_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "pgs_albums_root_uq" ON "pgs_albums" USING btree ("root_path");
 CREATE INDEX IF NOT EXISTS "pgs_media_sort_idx" ON "pgs_media" USING btree ("sort_at","id");
@@ -238,7 +257,7 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" USING btree 
 `;
 
 /**
- * 搜索优化(issue §6.4):
+ * 搜索优化:
  *  - pg_trgm + GIN 索引让 LIKE '%词%' 能走索引,避免全表顺序扫描;
  *  - status 索引基数极低(几乎都是 ready),改成只索引未完成的记录。
  * 这些语句依赖 contrib 扩展,失败不影响启动(只是没有加速)。
@@ -309,6 +328,16 @@ CREATE TABLE IF NOT EXISTS "pgs_media" (
   "uploaded_by" text,
   "created_at" text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS "pgs_sessions" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "ip" text DEFAULT '' NOT NULL,
+  "created_at" text NOT NULL,
+  "last_seen_at" text NOT NULL,
+  "expires_at" text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" ("user_id");
 CREATE TABLE IF NOT EXISTS "pgs_blocklist" (
   "id" text PRIMARY KEY NOT NULL,
   "media_id" text,
@@ -339,7 +368,8 @@ CREATE TABLE IF NOT EXISTS "pgs_download_keys" (
   "last_used_at" text,
   "use_count" integer DEFAULT 0 NOT NULL,
   "media_id" text,
-  "plain_key" text
+  "plain_key" text,
+  "rotated_at" text
 );
 CREATE TABLE IF NOT EXISTS "pgs_settings" (
   "key" text PRIMARY KEY NOT NULL,
@@ -374,7 +404,11 @@ CREATE TABLE IF NOT EXISTS "pgs_shares" (
   "created_at" text NOT NULL,
   "expires_at" text NOT NULL,
   "views" integer DEFAULT 0 NOT NULL,
-  "last_view_at" text
+  "last_view_at" text,
+  "password_hash" text,
+  "only_kind" text,
+  "allow_download" integer DEFAULT 0 NOT NULL,
+  "download_key_hash" text
 );
 CREATE TABLE IF NOT EXISTS "pgs_media_phash" (
   "media_id" text PRIMARY KEY NOT NULL,
@@ -432,6 +466,8 @@ CREATE TABLE IF NOT EXISTS "pgs_banners" (
   "body" text DEFAULT '' NOT NULL,
   "link" text,
   "job_id" text,
+  "dedupe_key" text,
+  "meta" text,
   "created_at" text NOT NULL,
   "acked_at" text
 );
@@ -461,6 +497,11 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" ("expires_at
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */
 const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
+  { table: "pgs_shares", column: "password_hash", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "password_hash" text' },
+  { table: "pgs_shares", column: "only_kind", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "only_kind" text' },
+  { table: "pgs_shares", column: "allow_download", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "allow_download" integer DEFAULT 0 NOT NULL' },
+  { table: "pgs_shares", column: "download_key_hash", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "download_key_hash" text' },
+  { table: "pgs_download_keys", column: "rotated_at", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "rotated_at" text' },
   { table: "pgs_users", column: "token_version", ddl: 'ALTER TABLE "pgs_users" ADD COLUMN "token_version" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "readonly", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "readonly" integer DEFAULT 0 NOT NULL' },
   { table: "pgs_albums", column: "pinned", ddl: 'ALTER TABLE "pgs_albums" ADD COLUMN "pinned" integer DEFAULT 0 NOT NULL' },
@@ -470,6 +511,8 @@ const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
   { table: "pgs_media", column: "missing_at", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "missing_at" text' },
   { table: "pgs_media", column: "compat_retention_days", ddl: 'ALTER TABLE "pgs_media" ADD COLUMN "compat_retention_days" integer' },
   { table: "pgs_download_keys", column: "media_id", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "media_id" text' },
+  { table: "pgs_banners", column: "dedupe_key", ddl: 'ALTER TABLE "pgs_banners" ADD COLUMN "dedupe_key" text' },
+  { table: "pgs_banners", column: "meta", ddl: 'ALTER TABLE "pgs_banners" ADD COLUMN "meta" text' },
   { table: "pgs_download_keys", column: "plain_key", ddl: 'ALTER TABLE "pgs_download_keys" ADD COLUMN "plain_key" text' },
 ];
 

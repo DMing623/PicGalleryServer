@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { createImportJob } from "../archive/import";
+import { jobDto } from "../archive/jobs";
+import { createPack } from "../archive/pack";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, dbKind, nullSafeEq, rawQuery } from "@/db";
 import { media } from "@/db/schema";
@@ -13,7 +16,7 @@ import { collectFiles, copyToTmp, ingestOne, resolveTarget, type IngestResult } 
 import { downloadToTmp } from "../media/fetch-url";
 import { cancelFrame, extractFrame, isFrameToken, saveFrame } from "../media/frame";
 import { markForce } from "../media/limits";
-import { batchAction, getVisible, listMedia, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
+import { batchAction, filterVisibleIds, getVisible, listMedia, albumFilterIds, mediaDays, mediaDetail, reprocessFailed, updateMedia } from "../media/service";
 import { getSite, isValidTimezone } from "../settings";
 import { abortChunked, assembleChunks, chunkStatus, initChunked, saveChunk } from "../media/chunks";
 import { parseUpload, type UploadedTmp } from "../media/upload";
@@ -27,8 +30,11 @@ import { route, type Ctx } from "../router";
 /** 媒体接口:列表/搜索、详情、上传、导入、修改、删除、批量、文件输出 */
 
 route("GET", "/media", "public", async (ctx) => {
-  // 匿名搜索限流:LIKE '%词%' 是相对昂贵的查询,也是便宜的 DoS 入口(issue §6.4)
+  // 匿名搜索限流:LIKE '%词%' 是相对昂贵的查询,也是便宜的 DoS 入口
   if (!ctx.user && ctx.q.get("q")) hit(`search:${ctx.ip}`, config.searchRatePerMin);
+  // 只读开关缺权限 → 403,而不是静默忽略(B5/A1):调用方能区分「没有失败文件」与「无权查看」
+  const includeFailed = boolParam(ctx.q.get("includeFailed"), false);
+  if (includeFailed && !can(ctx.user, "media.edit")) throw E.forbidden("需要权限: media.edit");
   return listMedia({
     user: ctx.user,
     album: ctx.q.get("album"),
@@ -46,7 +52,7 @@ route("GET", "/media", "public", async (ctx) => {
     to: ctx.q.get("to"),
     by: ctx.q.get("by") === "upload" ? "upload" : "sort",
     // 仅管理员/管理者可显式查看失败记录(用于排查);普通浏览默认过滤掉
-    includeFailed: boolParam(ctx.q.get("includeFailed"), false) && can(ctx.user, "media.edit"),
+    includeFailed,
   });
 });
 
@@ -60,7 +66,7 @@ route("PATCH", "/media/:id", "media.edit", async (ctx) => {
 route("DELETE", "/media/:id", "media.delete", async (ctx) => {
   await getVisible(ctx.params.id, ctx.user);
   const purge = boolParam(ctx.q.get("purge"));
-  // 物理删除源文件需要 media.purge(仅 admin);manager 的删除保持"排除/回收站"语义(issue §1.10)
+  // 物理删除源文件需要 media.purge(仅 admin);manager 的删除保持"排除/回收站"语义
   if (purge && !can(ctx.user, "media.purge")) throw E.forbidden("物理删除源文件需要管理员权限");
   const r = await deleteMediaByIds([ctx.params.id], purge, { user: ctx.user });
   if (r.failed.length) throw E.conflict(`记录已删除,但源文件删除失败:${r.failed[0].error}`);
@@ -68,6 +74,12 @@ route("DELETE", "/media/:id", "media.delete", async (ctx) => {
 });
 
 route("POST", "/media/batch", "user", async (ctx) => {
+  // A3:批量下载 = 生成打包任务(需要 share + original,由 createPack 校验)
+  if ((await ctx.req.clone().json().catch(() => null))?.action === "download") {
+    if (!can(ctx.user, "share")) throw E.forbidden("需要权限: share");
+    const b = await readJson(ctx.req);
+    return jobDto(await createPack(ctx.user!, { ids: b.ids, password: b.password, expireHours: b.expireHours }));
+  }
   const body = await readJson(ctx.req);
   // count / ids 只是「全选范围」的只读解析(受可见性约束),不要求编辑权限(打包分享等也要用)
   const need = body.action === "delete" ? "media.delete" : body.action === "count" || body.action === "ids" ? null : "media.edit";
@@ -164,8 +176,10 @@ async function ingestUploaded(ctx: Ctx, files: UploadedTmp[], param: (k: string)
       const ids = results.map((r) => r.id).filter((v): v is string => !!v);
       await idleIds(ids, Math.min(60_000, Math.max(1, Number(param("waitMs")) || 20_000)));
     }
-    const body = { target: { album: target.album?.code ?? null, albumName: target.album?.name ?? null, storage: target.storage }, summary, results };
-    // 全部失败时返回 ok:false,避免客户端按 ok 判断误以为成功(issue §3.1)
+    // 写字段缺权限 → 忽略并在响应里列出(A1):调用方能看到 note 没有被写入
+    const ignored = param("note") && !can(ctx.user, "media.edit") ? ["note"] : [];
+    const body = { target: { album: target.album?.code ?? null, albumName: target.album?.name ?? null, storage: target.storage }, summary, results, ...(ignored.length ? { ignored } : {}) };
+    // 全部失败时返回 ok:false,避免客户端按 ok 判断误以为成功
     if (!summary.created && !summary.duplicate) {
       return json(
         { ok: false, error: { code: "upload_failed", message: "所有文件都上传失败", details: body } },
@@ -326,7 +340,7 @@ route("POST", "/media/upload-url", "upload", async (ctx) => {
   return json({ ok: true, data: body });
 });
 
-/** 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传,issue §4.3) */
+/** 批量查询 hash 是否已存在,供客户端做幂等同步(先查后传,) */
 route("POST", "/media/exists", "upload", async (ctx) => {
   const b = await readJson(ctx.req);
   const hashes = Array.isArray(b.hashes) ? b.hashes.map(String).slice(0, 5000) : [];
@@ -340,7 +354,12 @@ route("POST", "/media/exists", "upload", async (ctx) => {
     const target = await resolveTarget({ album: (b.album as string | null) ?? null, dir: (b.dir as string | null) ?? null, storage: null }, ctx.user);
     where = and(where, nullSafeEq(media.albumId, target.album?.id ?? null)) ?? where;
   }
-  const rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
+  let rows = await db.select({ hash: media.hash, id: media.id, albumId: media.albumId }).from(media).where(where);
+  // 全库模式按调用者可见范围过滤(B10/A9):看不见的相册里的文件视同不存在,不能当哈希探测旁路
+  if (!hasTarget && rows.length) {
+    const vis = new Set(await filterVisibleIds(rows.map((r) => r.id), ctx.user));
+    rows = rows.filter((r) => vis.has(r.id));
+  }
   return { existing: rows.map((r) => ({ hash: r.hash, id: r.id, album: r.albumId })) };
 });
 
@@ -352,6 +371,8 @@ route("POST", "/media/import", "album.mount", async (ctx) => {
   const target = await resolveTarget({ album: b.album as string, dir: b.dir as string, storage: b.storage as string }, ctx.user);
   const list = await collectFiles(paths, b.recursive !== false);
   if (list.length > 20000) throw E.badRequest("单次导入文件过多(上限 20000)");
+  // A2:background=true 转为后台任务,避免大目录导入被反代超时打断
+  if (b.background === true) return jobDto(await createImportJob(ctx.user!, target, list, b));
   const concurrency = Math.min(config.thumbConcurrency, Math.max(1, Number(b.concurrency) || 4));
   const run = limiter(concurrency);
   const results = await Promise.all(
@@ -399,8 +420,17 @@ route("GET", "/media/:id/playback", "public", async (ctx) => {
   // 游客 4 次/分钟/IP、登录用户 20 次/分钟,防止匿名者逐个触发 libx264 全片转码占满转码通道
   const onStart = () => hit(ctx.user ? `playprep:u:${ctx.user.id}` : `playprep:ip:${ctx.ip}`, ctx.user ? 20 : 4, "启动兼容转换过于频繁,请稍后再试");
   const st = await compatStatus(row, info, variant, boolParam(ctx.q.get("prepare"), false), onStart);
+  // 游客只拿到粗粒度状态(A7):排队/运行/暂停都是 running,不暴露进度与队列深度,失败原因统一;登录用户返回完整字段
+  const view = ctx.user
+    ? st
+    : {
+        ...st,
+        status: st.status === "queued" || st.status === "paused" ? ("running" as const) : st.status,
+        progress: null,
+        error: st.status === "failed" ? "视频兼容转换失败" : st.status === "disabled" ? "当前不支持兼容转换" : null,
+      };
   return {
-    ...st,
+    ...view,
     url: st.status === "ready" ? `/api/v1/media/${row.id}/stream.mp4?t=${issueStreamToken(row.id)}&v=${variant}` : null,
   };
 });
@@ -439,9 +469,12 @@ route("GET", "/media-timeline", "public", async (ctx) => {
   const { visibleIds } = await import("../albums");
   const { allowed } = await visibleIds(ctx.user);
   if (allowed && !allowed.size) return { months: [] };
-  const key = allowed ? `a:${createHash("sha1").update([...allowed].sort().join(",")).digest("hex")}` : "*";
+  const scoped = await albumFilterIds(ctx.user, ctx.q.get("album"), boolParam(ctx.q.get("recursive"), false));
+  if (scoped && !scoped.length) return { months: [] };
+  const ids = scoped ?? (allowed ? [...allowed] : null);
+  const key = ids ? `a:${createHash("sha1").update([...ids].sort().join(",")).digest("hex")}` : "*";
   return timelineCache.get(key, async () => {
-  const cond = allowed ? sql`album_id IN (${sql.join([...allowed].map((i) => sql`${i}`), sql`, `)})` : sql`true`;
+  const cond = ids ? sql`album_id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})` : sql`true`;
   // SQLite 没有 to_char,用 substr 截取 ISO 时间串的年月
   const month = dbKind === "sqlite" ? sql`substr(sort_at, 1, 7)` : sql`to_char(sort_at, 'YYYY-MM')`;
   const rows = await rawQuery(
@@ -459,5 +492,6 @@ route("GET", "/media-days", "public", async (ctx) => {
   let tz = ctx.q.get("tz") || (await getSite()).timezone;
   if (!isValidTimezone(tz)) throw E.badRequest("tz 不是合法的 IANA 时区");
   tz = tz.trim();
-  return mediaDays(ctx.user, ctx.q.get("month") ?? "", tz, ctx.q.get("by") === "sort" ? "sort" : "upload");
+  const ids = await albumFilterIds(ctx.user, ctx.q.get("album"), boolParam(ctx.q.get("recursive"), false));
+  return mediaDays(ctx.user, ctx.q.get("month") ?? "", tz, ctx.q.get("by") === "sort" ? "sort" : "upload", ids);
 });

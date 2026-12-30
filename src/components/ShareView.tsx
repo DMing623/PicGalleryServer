@@ -1,11 +1,12 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, createContext, useContext } from "react";
 import { api, qs } from "@/lib/api";
 import { duration as fmtDuration } from "@/lib/format";
 import { remainText } from "./ShareDialog";
 import ZoomStage from "./ZoomStage";
+import Markdown from "./Markdown";
 import { clearVisibleInterval, visibleInterval } from "@/lib/perf";
 import { useBodyLock } from "@/lib/modal-lock";
 
@@ -41,6 +42,7 @@ interface Info {
   iconUrl: string;
   title: string;
   expiresAt: string;
+  allowDownload?: boolean;
   item?: Item;
   album?: { code: string; name: string; description: string; isRoot: boolean; mediaCount: number; childCount: number; hiddenChildCount: number; hiddenTotal: number; crumbs: Array<{ code: string; name: string }>; children: Child[] };
 }
@@ -183,6 +185,23 @@ function useShareHd(token: string, item: Item | null) {
   return { state: st && st.id === id ? st : null, retry: () => setN((x) => x + 1) };
 }
 
+const DownloadCtx = createContext(false);
+
+function DownloadButton({ token, id }: { token: string; id: string }) {
+  if (!useContext(DownloadCtx)) return null;
+  return (
+    <button
+      className="btn absolute bottom-4 left-4 z-[220] !py-1 text-xs"
+      onClick={() => {
+        const key = window.prompt("输入该分享的下载密钥");
+        if (key) window.location.assign(`/api/v1/share/${token}/m/${id}/file${qs({ key: key.trim() })}`);
+      }}
+    >
+      ⬇ 下载原图
+    </button>
+  );
+}
+
 function Stage({ token, item, onSwipe }: { token: string; item: Item; onSwipe: (d: 1 | -1) => void }) {
   const hd = useShareHd(token, item);
   const [stream, setStream] = useState<{ id: string; url: string | null } | null>(null);
@@ -206,6 +225,7 @@ function Stage({ token, item, onSwipe }: { token: string; item: Item; onSwipe: (
     const url = stream?.id === item.id ? stream.url : null;
     return (
       <div className="absolute inset-0 flex items-center justify-center">
+        <DownloadButton token={token} id={item.id} />
         {url && !vErr ? (
           <video key={item.id} className="max-h-full max-w-full" src={url} poster={item.previewUrl} controls playsInline autoPlay onError={() => setVErr("该视频的格式暂不支持在线播放")} />
         ) : (
@@ -221,7 +241,12 @@ function Stage({ token, item, onSwipe }: { token: string; item: Item; onSwipe: (
 
   const s = hd.state;
   if (s?.status === "ready" && s.url) {
-    return <ZoomStage key={item.id} src={s.url} natW={item.width} natH={item.height} zoomable alt={item.filename} onSwipe={onSwipe} />;
+    return (
+      <>
+        <ZoomStage key={item.id} src={s.url} natW={item.width} natH={item.height} zoomable alt={item.filename} onSwipe={onSwipe} />
+        <DownloadButton token={token} id={item.id} />
+      </>
+    );
   }
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
@@ -299,6 +324,9 @@ function Gone() {
 
 export default function ShareView({ token }: { token: string }) {
   const [info, setInfo] = useState<Info | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [pw, setPw] = useState("");
+  const [pwErr, setPwErr] = useState("");
   const [gone, setGone] = useState(false);
   const [code, setCode] = useState<string | null | undefined>(undefined);
   const [items, setItems] = useState<Item[]>([]);
@@ -326,7 +354,8 @@ export default function ShareView({ token }: { token: string }) {
         setInfo(r);
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status === 404 && !a) setGone(true);
+        if (status === 401) setLocked(true);
+        else if (status === 404 && !a) setGone(true);
         else if (status === 404) setCode(null); // 子相册不在范围内:回到分享根
         else if (!info) setGone(true);
       }
@@ -396,6 +425,28 @@ export default function ShareView({ token }: { token: string }) {
   const single = useMemo(() => (info?.kind === "media" && info.item ? [info.item] : []), [info]);
 
   if (gone) return <Gone />;
+  if (locked)
+    return (
+      <form
+        className="panel mx-auto mt-24 flex w-[min(90vw,340px)] flex-col gap-3 rounded-3xl p-5"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setPwErr("");
+          try {
+            await api(`/share/${token}/unlock`, { method: "POST", json: { password: pw } });
+            setLocked(false);
+            void loadInfo(code ?? null);
+          } catch (err) {
+            setPwErr((err as Error).message);
+          }
+        }}
+      >
+        <b>🔒 该分享需要访问口令</b>
+        <input className="field" type="password" value={pw} maxLength={32} onChange={(e) => setPw(e.target.value)} placeholder="访问口令" autoFocus />
+        {pwErr && <p className="text-xs text-red-600">{pwErr}</p>}
+        <button className="btn btn-primary" disabled={!pw}>进入</button>
+      </form>
+    );
   if (!info) return <p className="muted py-24 text-center text-sm">加载中…</p>;
 
   const remain = remainText(info.expiresAt);
@@ -413,10 +464,12 @@ export default function ShareView({ token }: { token: string }) {
 
   if (info.kind === "media" && single.length) {
     return (
+      <DownloadCtx.Provider value={!!info.allowDownload}>
       <div>
         <Lightbox token={token} items={single} index={0} setIndex={() => undefined} single />
         <div className="fixed inset-x-0 top-0 z-[210]">{header}</div>
       </div>
+      </DownloadCtx.Provider>
     );
   }
 
@@ -441,7 +494,7 @@ export default function ShareView({ token }: { token: string }) {
             {a.hiddenChildCount === 0 && a.hiddenTotal > 0 && `(下级另有 ${a.hiddenTotal} 个隐藏相册未分享)`}
           </span>
         </nav>
-        {a.description && <p className="muted mt-1 break-words text-sm">{a.description}</p>}
+        {a.description && <Markdown text={a.description} className="muted mt-1 break-words text-sm" />}
 
         {a.children.length > 0 && (
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
@@ -469,7 +522,11 @@ export default function ShareView({ token }: { token: string }) {
         {loadingMore && <p className="muted py-3 text-center text-xs">加载中…</p>}
         {!loadingMore && !items.length && !a.children.length && <p className="muted py-16 text-center text-sm">这个相册里暂时没有文件</p>}
       </div>
-      {open !== null && <Lightbox token={token} items={items} index={open} setIndex={setOpen} onClose={() => setOpen(null)} />}
+      {open !== null && (
+        <DownloadCtx.Provider value={!!info.allowDownload}>
+          <Lightbox token={token} items={items} index={open} setIndex={setOpen} onClose={() => setOpen(null)} />
+        </DownloadCtx.Provider>
+      )}
     </div>
   );
 }

@@ -54,3 +54,6 @@ export function keyedAsyncCache<T>(ttlMs: number, maxKeys = 64, now = Date.now) 
     },
   };
 }
+
+/** 列表 total 计数缓存(P4):10 秒,按筛选条件分桶 */
+export const totalCache = keyedAsyncCache<number>(10_000, 200);

@@ -12,16 +12,19 @@ import { users } from "@/db/schema";
 import { fatalConfigError } from "../ready";
 import { can, hashPassword, invalidateUserCache, isRole, ROLES, validatePasswordStrength, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
-import { getMount, listMounts, quotaOf } from "../storage/webdav";
-import { E, json, readJson, str, intParam } from "../http";
-import { createFileKey, createKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
+import { davStatus, getMount, listMounts, quotaOf } from "../storage/webdav";
+import { instanceConflict } from "../instance-lock";
+import { similarStatus } from "../similar";
+import { E, json, ok, readJson, str, intParam } from "../http";
+import { createFileKey, createKey, rotateKey, deleteKeyById, deleteKeyByValue, listFileKeys, listKeys, verifyKey } from "../keys";
 import { probeTools } from "../media/metadata";
 import { corruptSummary, purgeCorrupt } from "../media/corrupt";
 import { invalidateAlbums, invalidateMediaCaches } from "../albums";
 import { gateStats, queueStats } from "../queue";
 import { runtimeSnapshot } from "../metrics";
 import { deletePromptsForUser } from "../prompts/store";
-import { route } from "../router";
+import { readAudit } from "../audit";
+import { clientIpMode, route } from "../router";
 
 /** 下载密钥、用户账户、系统状态 */
 
@@ -32,6 +35,7 @@ route("GET", "/keys", "keys", async () => ({ keys: await listKeys() }));
 /** 创建或更新全局密钥(相同密钥重复提交 = 更新有效期;不能与有效期内的单文件密钥相同,409)。 body: {key?, label?, expires: never|24h|custom, ttlHours?} */
 route("POST", "/keys", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
+  if (b.rotate === true) return json({ ok: true, data: await rotateKey({ ...b, createdBy: ctx.user!.id }) }, { status: 201 });
   return json({ ok: true, data: await createKey({ ...b, createdBy: ctx.user!.id }) }, { status: 201 });
 });
 
@@ -40,15 +44,18 @@ route("DELETE", "/keys/:id", "keys", async (ctx) => {
   return { deleted: true };
 });
 
-/** 按明文密钥删除: DELETE /keys?key=xxxx(兼容旧写法) */
+/** 兼容入口(B6):明文密钥会出现在访问日志里,仅为旧脚本保留;新代码请用 POST /keys/revoke。响应带 Deprecation 头 */
+const DEPRECATED_KEY_HEADERS = { deprecation: "true", "cache-control": "no-store", warning: '299 - "key in query string is logged by proxies; use the POST variant"' };
+
+/** 按明文密钥删除: DELETE /keys?key=xxxx(兼容旧写法,已弃用) */
 route("DELETE", "/keys", "keys", async (ctx) => {
   const k = ctx.q.get("key");
   if (!k) throw E.badRequest("缺少 key 参数");
   if (!(await deleteKeyByValue(k))) throw E.notFound("密钥不存在");
-  return { deleted: true };
+  return ok({ deleted: true }, { headers: DEPRECATED_KEY_HEADERS });
 });
 
-/** 推荐写法:密钥放 body,避免明文进访问日志(issue §1.5) */
+/** 推荐写法:密钥放 body,避免明文进访问日志 */
 route("POST", "/keys/revoke", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
   const k = typeof b.key === "string" ? b.key : "";
@@ -57,7 +64,8 @@ route("POST", "/keys/revoke", "keys", async (ctx) => {
   return { deleted: true };
 });
 
-route("GET", "/keys/verify", "keys", async (ctx) => ({ valid: await verifyKey(ctx.q.get("key"), false, ctx.q.get("media")) }));
+/** 兼容入口(已弃用,B6):query 里的明文密钥会进访问日志;新代码请用 POST /keys/verify */
+route("GET", "/keys/verify", "keys", async (ctx) => ok({ valid: await verifyKey(ctx.q.get("key"), false, ctx.q.get("media")) }, { headers: DEPRECATED_KEY_HEADERS }));
 
 route("POST", "/keys/verify", "keys", async (ctx) => {
   const b = await readJson(ctx.req);
@@ -141,7 +149,7 @@ route("PATCH", "/users/:id", "users", async (ctx) => {
     const pw = str(b.password, "password");
     validatePasswordStrength(pw);
     set.passwordHash = await hashPassword(pw);
-    // 管理员重置密码后,该用户的所有旧令牌立即失效(issue §1.4)
+    // 管理员重置密码后,该用户的所有旧令牌立即失效
     set.tokenVersion = (row.tokenVersion ?? 0) + 1;
   }
   if (!Object.keys(set).length) throw E.badRequest("没有可更新的字段");
@@ -166,13 +174,13 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
 /* ---------- 系统 ---------- */
 
 /**
- * 健康检查(issue §3.1/§10.6):
+ * 健康检查:
  *  - /health       liveness:进程活着就返回 ok(供容器 HEALTHCHECK 用,不依赖数据库)
  *  - /health/ready readiness:数据库连通 + DATA_DIR 可写 + 磁盘剩余空间
  */
 route("GET", "/health", "public", async () => ({ status: "ok", version: config.version }));
 
-route("GET", "/health/ready", "public", async () => {
+route("GET", "/health/ready", "public", async (ctx) => {
   const checks: Record<string, { ok: boolean; detail?: string }> = {};
   try {
     await pingDb();
@@ -196,8 +204,10 @@ route("GET", "/health/ready", "public", async () => {
   }
   const fatal = fatalConfigError();
   checks.config = fatal ? { ok: false, detail: fatal.slice(0, 200) } : { ok: true };
+  const conflict = config.allowMultiInstance ? null : instanceConflict();
+  checks.singleInstance = conflict ? { ok: false, detail: conflict } : { ok: true };
   const ok = Object.values(checks).every((c) => c.ok);
-  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
+  return json({ ok, data: { status: ok ? "ready" : "degraded", version: config.version, checks, clientIp: { mode: clientIpMode(ctx.req), ok: clientIpMode(ctx.req) !== "fingerprint" }, queue: { running: queueStats().running, waiting: queueStats().waiting }, ...(config.warnings.length ? { configWarnings: config.warnings.slice(0, 50) } : {}) } }, { status: ok ? 200 : 503 });
 });
 
 /**
@@ -326,8 +336,18 @@ async function buildStatus(): Promise<Record<string, unknown>> {
   const disk = await fs.statfs(config.dataDir).catch(() => null);
   const rt = runtimeSnapshot();
   const storage = await storageSplit(disk);
+  // 容量预测(O4):按最近 7 天入库量估算可用天数
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const g7 = await rawQuery(sql`SELECT CAST(coalesce(sum(size),0) AS DOUBLE PRECISION) AS bytes FROM pgs_media WHERE storage = 'local' AND created_at >= ${since}`);
+  const perDay = Number((g7.rows[0] as { bytes?: number } | undefined)?.bytes ?? 0) / 7;
+  const usable = disk ? Math.max(0, Number(disk.bavail) * Number(disk.bsize) - config.minFreeDiskMb * 1048576) : null;
+  const daysLeft = usable !== null && perDay > 0 ? Math.floor(usable / perDay) : null;
+  const capacity = { bytesPerDay: Math.round(perDay), daysLeft, level: usable === 0 || (daysLeft !== null && daysLeft < 7) ? "red" : daysLeft !== null && daysLeft < 30 ? "yellow" : "green" };
   const value = {
     storage,
+    capacity,
+    similar: similarStatus(),
+    webdav: davStatus(),
     app: config.appName,
     version: config.version,
     uptimeSec: Math.round(process.uptime()),
@@ -357,16 +377,28 @@ async function buildStatus(): Promise<Record<string, unknown>> {
   return value;
 }
 
-route("GET", "/status", "status", async () => {
-  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒(issue §6.3);同一时刻只允许一个在算,避免请求堆积
-  if (statusCache && Date.now() - statusCache.at < 5000) return statusCache.value;
-  statusRunning ??= buildStatus().finally(() => {
-    statusRunning = null;
-  });
-  return statusRunning;
+route("GET", "/status", "status", async (ctx) => {
+  // 系统页每 3 秒轮询一次,全表聚合很贵:缓存 5 秒;同一时刻只允许一个在算,避免请求堆积
+  let value: Record<string, unknown>;
+  if (statusCache && Date.now() - statusCache.at < 5000) value = statusCache.value;
+  else {
+    statusRunning ??= buildStatus().finally(() => {
+      statusRunning = null;
+    });
+    value = await statusRunning;
+  }
+  // 客户端 IP 来源按当前请求实时计算(不进缓存):fingerprint = 反代没传 X-Real-IP,限流按 UA 指纹分桶
+  return { ...value, clientIp: { mode: clientIpMode(ctx.req), ok: clientIpMode(ctx.req) !== "fingerprint" } };
 });
 
 route("GET", "/status/queue", "status", async () => queueStats());
+
+/** 审计日志(S2):最近 N 条敏感操作(新→旧)。?limit=1~500(默认 100)&day=YYYY-MM-DD(UTC)&action=media.purge */
+route("GET", "/audit", "status", async (ctx) => {
+  const day = ctx.q.get("day");
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw E.badRequest("day 必须是 YYYY-MM-DD");
+  return { items: await readAudit({ limit: intParam(ctx.q.get("limit"), 100, 1, 500), day, action: ctx.q.get("action") }) };
+});
 
 /* ---------- 疑似损坏文件(处理失败) ---------- */
 

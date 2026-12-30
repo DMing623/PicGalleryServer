@@ -33,7 +33,7 @@ interface QueueState {
   prober: Prober | null;
   rejector: Rejector | null;
   waiters: Array<() => void>;
-  /** 每个 id 的重试次数(指数退避,issue §2.7) */
+  /** 每个 id 的重试次数(指数退避,) */
   attempts: Map<string, number>;
   /** 退避等待中的重试定时器:退避期间任务不在 queued/running,必须靠它才能让 idle/idleIds 知道「还没处理完」 */
   retryTimers: Map<string, ReturnType<typeof setTimeout>>;

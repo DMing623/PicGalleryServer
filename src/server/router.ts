@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
-import { authenticate, can, type AuthUser, type Perm } from "./auth";
+import { AUDITED, audit, type AuditSpec } from "./audit";
+import { authenticate, can, renewCookie, type AuthUser, type Perm } from "./auth";
 import { config } from "./config";
 import { gateBlocks, gateDenied, isGateExempt } from "./gate";
 import { ApiError, E, fail, hasNul, ok } from "./http";
+import { requestContext } from "./log";
 import { ensureReady } from "./ready";
 
 /** 极简路由器:method + 路径模板 + 访问级别。所有 /api/v1 路由在 src/server/api/* 中注册。 */
@@ -30,12 +32,14 @@ interface Route {
   segs: string[];
   access: Access;
   handler: Handler;
+  /** 命中 audit.ts 的 AUDITED 表时为对应规格 */
+  audit?: AuditSpec;
 }
 
 const routes: Route[] = [];
 
 export function route(method: string, pattern: string, access: Access, handler: Handler) {
-  routes.push({ method, segs: pattern.split("/").filter(Boolean), access, handler });
+  routes.push({ method, segs: pattern.split("/").filter(Boolean), access, handler, audit: AUDITED[`${method} ${pattern}`] });
 }
 
 function match(segs: string[], parts: string[]): Record<string, string> | null {
@@ -46,7 +50,7 @@ function match(segs: string[], parts: string[]): Record<string, string> | null {
       try {
         params[segs[i].slice(1)] = decodeURIComponent(parts[i]);
       } catch {
-        // 非法的 % 转义:返回 400 而不是 500(issue §3.1)
+        // 非法的 % 转义:返回 400 而不是 500
         throw E.badRequest("路径参数编码无效");
       }
     } else if (segs[i] !== parts[i]) return null;
@@ -83,8 +87,24 @@ export function clientIp(req: Request): string {
   return `noip:${createHash("sha1").update(fp).digest("hex").slice(0, 12)}`;
 }
 
-export async function dispatch(req: Request, parts: string[]): Promise<Response> {
+/** 当前请求的客户端 IP 来源(S3):x-forwarded-for(TRUST_PROXY>0 且命中)/ x-real-ip / fingerprint(UA 指纹兜底,限流粒度很粗) */
+export function clientIpMode(req: Request): "xff" | "x-real-ip" | "fingerprint" {
+  const ip = clientIp(req);
+  if (ip.startsWith("noip:")) return "fingerprint";
+  const n = config.trustProxy;
+  if (n > 0) {
+    const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (hops.length >= n && hops[hops.length - n] === ip) return "xff";
+  }
+  return "x-real-ip";
+}
+
+export function dispatch(req: Request, parts: string[]): Promise<Response> {
   const requestId = req.headers.get("x-request-id")?.slice(0, 64) || randomUUID();
+  return requestContext.run({ requestId }, () => handle(req, parts, requestId));
+}
+
+async function handle(req: Request, parts: string[], requestId: string): Promise<Response> {
   try {
     await ensureReady();
     const method = req.method === "HEAD" ? "GET" : req.method;
@@ -114,13 +134,34 @@ export async function dispatch(req: Request, parts: string[]): Promise<Response>
       const url = new URL(req.url);
       for (const [k, v] of url.searchParams) if (hasNul(k) || hasNul(v)) throw E.badRequest("查询参数包含非法字符");
       for (const v of Object.values(params)) if (hasNul(v)) throw E.badRequest("路径参数包含非法字符");
-      const out = await r.handler({ req, url, q: url.searchParams, params, user, ip, requestId });
-      if (out instanceof Response) {
-        if (!out.headers.has("x-request-id")) out.headers.set("x-request-id", requestId);
-        return out;
+      const hctx: Ctx = { req, url, q: url.searchParams, params, user, ip, requestId };
+      let out: unknown;
+      if (r.audit) {
+        // 审计(S2):处理完成后统一落一条;读请求体用 clone,不影响 handler
+        const spec = r.audit;
+        const body = spec.peek ? await req.clone().json().catch(() => ({})) : {};
+        const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+        const wanted = !spec.when || spec.when(hctx, b);
+        const rec = (result: string) => {
+          if (wanted) audit({ actor: user?.username ?? null, ip, action: spec.action, target: spec.target ? spec.target(hctx, b) : null, result, requestId });
+        };
+        try {
+          out = await r.handler(hctx);
+        } catch (e) {
+          rec(`error:${e instanceof ApiError ? e.code : "internal"}`);
+          throw e;
+        }
+        rec("ok");
+      } else {
+        out = await r.handler(hctx);
       }
-      const res = ok(out);
-      res.headers.set("x-request-id", requestId);
+      const res = out instanceof Response ? out : ok(out);
+      if (!res.headers.has("x-request-id")) res.headers.set("x-request-id", requestId);
+      // 会话滑动续期(S6):只对常规接口,登录/登出自己管理 Cookie
+      if (user?.sid && parts[0] !== "auth" && !res.headers.has("set-cookie")) {
+        const renewed = await renewCookie(req);
+        if (renewed) res.headers.append("set-cookie", renewed);
+      }
       return res;
     }
     if (pathMatched) return fail(new ApiError(405, "method_not_allowed", "不支持的请求方法"), requestId);

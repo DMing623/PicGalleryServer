@@ -35,8 +35,11 @@ export default function TimelinePicker({
   to,
   onApply,
   onClose,
+  album,
 }: {
   tz: string;
+  /** 在相册范围内打开时只统计该相册(F4) */
+  album?: string;
   from?: string;
   to?: string;
   /** from/to 缺省 = 全部时间;均为站点时区的 YYYY-MM-DD(闭区间) */
@@ -66,7 +69,7 @@ export default function TimelinePicker({
       return;
     }
     setLoading(true);
-    api<DaysResp>(`/media-days${qs({ month: key, by: "upload", tz })}`)
+    api<DaysResp>(`/media-days${qs({ month: key, by: "upload", tz, album })}`)
       .then((r) => {
         if (dead) return;
         cache.current.set(key, r);
@@ -79,7 +82,7 @@ export default function TimelinePicker({
     return () => {
       dead = true;
     };
-  }, [key, tz]);
+  }, [key, tz, album]);
 
   const minYmd = bounds.min ? ymdOfInstant(Date.parse(bounds.min), tz) : null;
   const maxYmd = bounds.max ? ymdOfInstant(Date.parse(bounds.max), tz) : null;

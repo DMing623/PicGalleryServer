@@ -7,11 +7,11 @@ import { can } from "../auth";
 import { resolveAlbum } from "../albums";
 import { retryExtract, scheduleExtract } from "../archive/extract";
 import { createFetchJob, retryFetch } from "../archive/fetch";
-import { abortJob, ackBanner, getJob, isJobId, jobDto, listBanners, mayTouch, paramsOf, patchJob, patchParams, type JobRow } from "../archive/jobs";
+import { abortJob, ackAllBanners, ackBanner, getJob, isJobId, jobDto, listBanners, mayTouch, paramsOf, patchJob, patchParams, type JobRow } from "../archive/jobs";
 import { createZipFetchJob } from "../archive/zipfetch";
 import { createPack, deletePack, setShareExpiry } from "../archive/pack";
 import { archiveStatus, cancelUpload, completeArchive, initArchive, saveArchiveChunk, sessionDir } from "../archive/session";
-import { E, boolParam, readJson } from "../http";
+import { E, boolParam, intParam, readJson } from "../http";
 import { resolveTarget } from "../media/ingest";
 import { route, type Ctx } from "../router";
 
@@ -73,6 +73,20 @@ route("POST", "/jobs/fetch", "upload", async (ctx) => jobDto(await createFetchJo
 
 /** 我的任务:进行中 + 最近 5 分钟内结束的(供全局任务托盘与完成后的静默刷新) */
 route("GET", "/jobs", "user", async (ctx) => {
+  // 批次视图(A10):?batch=<batchId> 返回该批全部任务与汇总
+  const batch = ctx.q.get("batch");
+  if (batch) {
+    const all = await db.select().from(jobs).where(and(eq(jobs.ownerId, ctx.user!.id), eq(jobs.kind, "fetch"))).orderBy(desc(jobs.createdAt)).limit(500);
+    const items = all.filter((r) => paramsOf(r).batchId === batch).map((r) => ({ ...jobDto(r), detail: null }));
+    const summary = { jobs: items.length, active: 0, totalFiles: 0, doneFiles: 0, failed: 0 };
+    for (const x of items) {
+      if (x.status === "queued" || x.status === "running") summary.active++;
+      summary.totalFiles += x.progress.totalFiles;
+      summary.doneFiles += x.progress.doneFiles;
+      summary.failed += (x.stats as { failed?: number } | null)?.failed ?? 0;
+    }
+    return { items, summary };
+  }
   const recent = new Date(Date.now() - 5 * 60_000);
   // 已停止推进(>60s 没收到分片)的未完成上传也列出,用户才能在托盘里看到并取消;上传中的分片会每 5s 刷新 updatedAt,不会误列
   const stale = new Date(Date.now() - 60_000);
@@ -168,7 +182,14 @@ route("DELETE", "/shares/:id", "share", async (ctx) => {
 
 /* ---------- 全局横幅(需点击确认才消失) ---------- */
 
-route("GET", "/banners", "user", async (ctx) => ({ items: await listBanners(ctx.user!.id) }));
+/** 未确认横幅:?limit=1~200(默认 50)&cursor=<上一页 nextCursor>;返回 {items,total,nextCursor}。成功类 24 小时后自动过期 */
+route("GET", "/banners", "user", async (ctx) => listBanners(ctx.user!.id, { limit: intParam(ctx.q.get("limit"), 50, 1, 200), cursor: ctx.q.get("cursor") }));
+
+/** 全部确认:body 可带 {kind:"success|error|info"} 只确认某类、{before:ISO} 只确认该时刻之前的 */
+route("POST", "/banners/ack-all", "user", async (ctx) => {
+  const b = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
+  return { acked: await ackAllBanners(ctx.user!.id, { kind: typeof b.kind === "string" ? b.kind : null, before: typeof b.before === "string" ? b.before : null }) };
+});
 
 route("POST", "/banners/:id/ack", "user", async (ctx) => {
   if (!(await ackBanner(ctx.user!.id, ctx.params.id))) throw E.notFound("横幅不存在");

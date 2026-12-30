@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { collectRoutes, documented } from "./lib/routes.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const JSON_OUT = process.argv.includes("--json");
@@ -84,6 +85,22 @@ for (const key of docRoutes) {
   if (!codeRoutes.has(key)) fail("routes", `project.md §8 列出了 ${key},但 src/server/api/*.ts 中不存在该路由`);
 }
 
+/* ---------- ①b docs/api.md ↔ 代码(D1) ---------- */
+const api = read("docs/api.md");
+const allRoutes = collectRoutes(ROOT);
+for (const r of allRoutes) {
+  if (!documented(api, r)) fail("api.md", `代码路由 ${r.method} ${r.path} 未在 docs/api.md 出现`);
+}
+for (const m of api.matchAll(/\b(GET|POST|PUT|PATCH|DELETE)\s+`?(\/[A-Za-z0-9_:\/.-]*[A-Za-z0-9_])/g)) {
+  const p = m[2].replace(/^\/api\/v1/, "");
+  const known = allRoutes.some((r) => r.method === m[1] && new RegExp(`^${r.path.replace(/[.]/g, "\\.").replace(/:[A-Za-z]+/g, "[^/]+")}$`).test(p));
+  if (!known && !/^\/(f|v|s|api)(\/|$)/.test(p)) fail("api.md", `docs/api.md 写了 ${m[1]} ${m[2]},代码中不存在`);
+}
+const apiHeads = new Set([...api.matchAll(/^#{2,4} (\d+(?:\.\d+)*)/gm)].map((m) => m[1]));
+for (const m of api.matchAll(/(?<!project\.md |file\.md |`docs\/file\.md` )本文 §(\d+(?:\.\d+)*)/g)) {
+  if (!apiHeads.has(m[1])) fail("api.md", `docs/api.md 引用了不存在的小节 §${m[1]}`);
+}
+
 /* ---------- ② 环境变量 ↔ project.md §10 ---------- */
 const ENV_EXEMPT = new Set(["NODE_ENV", "NEXT_PHASE", "NEXT_RUNTIME", "HOME", "XDG_CACHE_HOME"]);
 const codeEnvs = new Set();
@@ -112,6 +129,16 @@ const allFiles = [
   ...walk(".github/workflows"),
 ];
 
+// D3:同名文件必须各自被记录(提及次数 ≥ 同名文件数),避免 service.ts 之类互相顶替
+const byBase = new Map();
+for (const rel of allFiles.filter((x) => x.startsWith("src/server/") || x.startsWith("src/lib/"))) {
+  const b = path.posix.basename(rel);
+  byBase.set(b, (byBase.get(b) ?? 0) + 1);
+}
+for (const [b, n] of byBase) {
+  const seen = sec3.match(new RegExp(`(?<![A-Za-z0-9_-])${b.replace(/[.]/g, "\\.")}`, "g"))?.length ?? 0;
+  if (seen < n) fail("tree", `同名文件 ${b} 共 ${n} 个,project.md §3 只提到 ${seen} 次`);
+}
 for (const rel of allFiles) {
   const base = path.posix.basename(rel);
   // 对同名文件(如 route.ts / page.tsx / layout.tsx / index.ts / service.ts / README.md)检查带父目录的片段或文件名
