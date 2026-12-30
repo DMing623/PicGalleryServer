@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { forgetAllDevices } from "../devices";
 import { deleteFavoritesForUser } from "../favorites";
 import { hdCacheInfo } from "../hd/cache";
 import { compatInfo } from "../media/compat";
@@ -155,6 +156,7 @@ route("PATCH", "/users/:id", "users", async (ctx) => {
   if (!Object.keys(set).length) throw E.badRequest("没有可更新的字段");
   await db.update(users).set(set).where(eq(users.id, row.id));
   invalidateUserCache();
+  if (set.passwordHash) await forgetAllDevices(row.id);
   const [out] = await db.select().from(users).where(eq(users.id, row.id)).limit(1);
   return userDto(out);
 });
@@ -167,6 +169,7 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
   await db.delete(users).where(eq(users.id, row.id));
   await deleteFavoritesForUser(row.id).catch(() => undefined); // 其收藏夹与分类一并清除
   await deletePromptsForUser(row.id).catch(() => undefined); // 其 Prompt 记录一并清除
+  await forgetAllDevices(row.id);
   invalidateUserCache();
   return { deleted: true };
 });

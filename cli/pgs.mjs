@@ -72,6 +72,7 @@ const OPTIONS = {
   "auto-sub": { type: "boolean" },
   "zip-password": { type: "string" },
   out: { type: "string" },
+  min: { type: "string" },
   "no-failed": { type: "boolean" },
   background: { type: "boolean" },
   "share-password": { type: "string" },
@@ -106,6 +107,15 @@ if (flags.version) {
 }
 
 const CRED_FILE = path.join(process.env.HOME ?? ".", ".config", "pgs", "credentials.json");
+// 设备令牌单独保存(logout 不删):否则每次重新登录都会被当成新设备并触发告警
+const DEVICE_FILE = path.join(path.dirname(CRED_FILE), "devices.json");
+function readDevices() {
+  try {
+    return JSON.parse(fs.readFileSync(DEVICE_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
 const trimUrl = (u) => String(u).replace(/\/+$/, "");
 
 function readCredFile() {
@@ -163,6 +173,8 @@ const AUTH = TOKEN ? `Bearer ${TOKEN}` : "Basic " + Buffer.from(`${USER}:${PASS}
 async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) {
   // 登录请求自带用户名/密码,不附带 Authorization(避免过期/失效的旧凭据干扰)
   const headers = p === "/auth/login" ? {} : { authorization: AUTH };
+  headers["user-agent"] = `pgs-cli/${VERSION}`;
+  if (p === "/auth/login" && readDevices()[BASE]) headers.cookie = `pgs_device=${readDevices()[BASE]}`;
   let payload = body;
   if (body instanceof Uint8Array) {
     headers["content-type"] = "application/octet-stream"; // 分片上传:原始二进制
@@ -196,6 +208,11 @@ async function call(method, p, body, { retries = 3, timeoutMs = 120_000 } = {}) 
           continue;
         }
         throw e;
+      }
+      const device = p === "/auth/login" && /pgs_device=([A-Za-z0-9_-]+)/.exec(res.headers.get("set-cookie") ?? "");
+      if (device) {
+        fs.mkdirSync(path.dirname(DEVICE_FILE), { recursive: true });
+        fs.writeFileSync(DEVICE_FILE, JSON.stringify({ ...readDevices(), [BASE]: device[1] }, null, 2), { mode: 0o600 });
       }
       return j.data;
     } catch (e) {
@@ -404,6 +421,8 @@ const HELP = `PicGalleryServer CLI ${VERSION}
          注意:不带 --album/--dir 时,幂等去重是「全库比对」(只看你有权查看的相册),可能跳过本相册其实没有的文件;要按目标相册去重请显式给 --album
   import <服务器路径...> [--album|--dir|--storage] [-c 并发] [--background]   服务器本地路径复制导入(--background 转后台任务)
   similar <本地图片> | dupes [--album 代码]        以图搜图 / 库内查重
+  compare <相册A> <相册B> [--min 90] [--recursive] [--out 文件.json]
+                                   对比两个相册,找出 A 里 B 已有同样或更好版本的图片 ID
   media list [--album 代码] [-q 关键词] [--kind image|video] [--limit N] [--cursor C] [--all] [--json]
   media get <id> [--links] | media note <id> <文本> | media rename <id> <新文件名> | media rm <id> [--purge]
   media retention <id> default|forever|<天数1-3650>   视频兼容格式(转码 MP4)缓存留存时间
@@ -875,6 +894,22 @@ async function main() {
       const fd = new FormData();
       fd.append("file", await fs.openAsBlob(sub), path.basename(sub));
       return out(await call("POST", "/similar/by-upload", fd));
+    }
+    case "compare": {
+      if (!sub || !a1) throw new Error("用法: pgs compare <相册A> <相册B> [--min 90] [--recursive] [--out 文件]");
+      let r = await call("GET", `/similar/compare${qs({ a: sub, b: a1, min: flags.min, recursive: flags.recursive ? 1 : "", file: flags.out ? 1 : "" })}`, undefined, { timeoutMs: 600_000 });
+      if (r.file) {
+        const full = await fetch(`${BASE}${r.file.url}`, { headers: { authorization: AUTH, "user-agent": `pgs-cli/${VERSION}` } });
+        if (!full.ok) throw new Error(`下载对比报告失败: HTTP ${full.status}`);
+        const text = await full.text();
+        if (!flags.out) r = JSON.parse(text);
+        else {
+          fs.writeFileSync(flags.out, text);
+          console.error(`完整结果已写入 ${flags.out}`);
+          delete r.file;
+        }
+      }
+      return out(r);
     }
     case "dupes":
       return out(await call("GET", `/similar/duplicates${qs({ album: flags.album })}`));

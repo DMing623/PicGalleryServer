@@ -94,7 +94,7 @@ const S: State = (g.__pgsSimilar ??= {
 
 /* ---------- 环境感知 ---------- */
 
-function pressure(): string {
+export function pressure(): string {
   try {
     return String(queueStats().admission.pressureState);
   } catch {
@@ -130,14 +130,14 @@ async function counts(force = false): Promise<State["counts"]> {
   return S.counts;
 }
 
-async function policyBlocks(): Promise<Blocks> {
+export async function policyBlocks(): Promise<Blocks> {
   const c = await counts();
   return pickBlocks(c.images, memLimit());
 }
 
 /* ---------- 计算与存储 ---------- */
 
-async function thumbBuffer(id: string): Promise<Buffer | null> {
+export async function thumbBuffer(id: string): Promise<Buffer | null> {
   try {
     return await fs.readFile(path.join(dirs.derived, id.slice(0, 2), `${id}.thumb.webp`));
   } catch {
@@ -147,7 +147,7 @@ async function thumbBuffer(id: string): Promise<Buffer | null> {
 }
 
 /** 读取 thumb → 32×32 灰度 → pHash;读不到派生图返回 null(稍后重试),解码失败抛错(记为无法计算) */
-async function computeHash(id: string, blocks: Blocks): Promise<string | null> {
+export async function computeHash(id: string, blocks: Blocks): Promise<string | null> {
   const buf = await thumbBuffer(id);
   return buf ? hashBuffer(buf, blocks) : null;
 }
@@ -163,7 +163,7 @@ async function hashBuffer(buf: Buffer | string, blocks: Blocks): Promise<string>
   return phashHex(data, blocks);
 }
 
-async function saveHash(id: string, hex: string) {
+export async function saveHash(id: string, hex: string) {
   const row = { mediaId: id, bits: hex ? hex.length * 4 : 0, hash: hex, computedAt: new Date() };
   await db.insert(mediaPhash).values(row).onConflictDoUpdate({ target: mediaPhash.mediaId, set: { bits: row.bits, hash: row.hash, computedAt: row.computedAt } });
   if (hex) {

@@ -2,9 +2,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, ne, notLike, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { banners, jobs } from "@/db/schema";
+import { observerSince, securityFloor } from "../devices";
 import type { AuthUser } from "../auth";
 import { config, dirs } from "../config";
 
@@ -252,33 +253,40 @@ export async function mergeBanner(b: {
   else await db.insert(banners).values({ id: randomBytes(10).toString("hex"), userId: b.userId, dedupeKey: b.dedupeKey, ...patch });
 }
 
-function bannerWhere(userId: string) {
+function bannerWhere(userId: string, observer: number) {
+  // 安全告警(sec:…)只给比该新设备更早受信任的会话看,见 server/devices.ts
+  const visible = or(isNull(banners.dedupeKey), notLike(banners.dedupeKey, "sec:%"), gt(banners.dedupeKey, securityFloor(observer)));
   const cutoff = new Date(Date.now() - SUCCESS_BANNER_TTL_MS);
-  return and(eq(banners.userId, userId), isNull(banners.ackedAt), or(ne(banners.kind, "success"), gt(banners.createdAt, cutoff)));
+  return and(eq(banners.userId, userId), isNull(banners.ackedAt), or(ne(banners.kind, "success"), gt(banners.createdAt, cutoff)), visible);
 }
 
 /** 未确认横幅:最新在前,支持 limit(1~200,默认 50)与游标分页(cursor = 上一页最后一条的 createdAt ISO) */
-export async function listBanners(userId: string, opts: { limit?: number; cursor?: string | null } = {}) {
+export async function listBanners(userId: string, opts: { limit?: number; cursor?: string | null; sid?: string } = {}) {
+  const observer = await observerSince(userId, opts.sid);
   const limit = Math.min(200, Math.max(1, Math.floor(opts.limit ?? 50)));
   const cur = opts.cursor ? new Date(opts.cursor) : null;
-  const where = cur && !Number.isNaN(cur.getTime()) ? and(bannerWhere(userId), lt(banners.createdAt, cur)) : bannerWhere(userId);
+  const where = cur && !Number.isNaN(cur.getTime()) ? and(bannerWhere(userId, observer), lt(banners.createdAt, cur)) : bannerWhere(userId, observer);
   const rows = await db.select().from(banners).where(where).orderBy(desc(banners.createdAt)).limit(limit + 1);
-  const [t] = await db.select({ n: sql<number>`count(*)` }).from(banners).where(bannerWhere(userId));
+  const [t] = await db.select({ n: sql<number>`count(*)` }).from(banners).where(bannerWhere(userId, observer));
   const items = rows.slice(0, limit);
   const last = items[items.length - 1];
   return { items, total: Number(t?.n ?? 0), nextCursor: rows.length > limit && last ? new Date(last.createdAt as unknown as string).toISOString() : null };
 }
 
-export async function ackBanner(userId: string, id: string): Promise<boolean> {
-  const rows = await db.select({ id: banners.id }).from(banners).where(and(eq(banners.id, id), eq(banners.userId, userId))).limit(1);
+export async function ackBanner(userId: string, id: string, sid?: string): Promise<boolean> {
+  const observer = await observerSince(userId, sid);
+  const rows = await db.select({ id: banners.id, key: banners.dedupeKey }).from(banners).where(and(eq(banners.id, id), eq(banners.userId, userId))).limit(1);
+  if (rows[0]?.key?.startsWith("sec:") && !(rows[0].key > securityFloor(observer))) return false;
   if (!rows.length) return false;
   await db.update(banners).set({ ackedAt: new Date() }).where(eq(banners.id, id));
   return true;
 }
 
 /** 全部确认(可按 kind 过滤;before = 只确认 createdAt 不晚于该时刻的,避免误清刚到的失败通知) */
-export async function ackAllBanners(userId: string, opts: { kind?: string | null; before?: string | null } = {}): Promise<number> {
-  const conds = [eq(banners.userId, userId), isNull(banners.ackedAt)];
+export async function ackAllBanners(userId: string, opts: { kind?: string | null; before?: string | null; sid?: string } = {}): Promise<number> {
+  const observer = await observerSince(userId, opts.sid);
+  // 本会话看不到的安全告警不能被「全部确认」顺带清掉
+  const conds = [eq(banners.userId, userId), isNull(banners.ackedAt), or(isNull(banners.dedupeKey), notLike(banners.dedupeKey, "sec:%"), gt(banners.dedupeKey, securityFloor(observer)))!];
   if (opts.kind === "success" || opts.kind === "error" || opts.kind === "info") conds.push(eq(banners.kind, opts.kind));
   if (opts.before) {
     const d = new Date(opts.before);

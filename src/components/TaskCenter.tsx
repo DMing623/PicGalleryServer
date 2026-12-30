@@ -181,16 +181,16 @@ export default function TaskCenter() {
     <>
       {first && b && (
         <div className="fixed inset-x-0 top-0 z-[300] flex justify-center px-3" style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 8px)" }} role="alertdialog" aria-live="assertive" aria-label="全局通知">
-          <div className="glass-strong fade-in w-full max-w-xl rounded-2xl p-4 shadow-2xl" style={{ background: colors[b.kind], border: "1px solid color-mix(in srgb, var(--fg) 18%, transparent)", backdropFilter: "blur(16px)" }}>
-            <div className="flex items-start gap-3">
-              <span className="text-xl">{b.kind === "success" ? "✅" : b.kind === "error" ? "⚠️" : "ℹ️"}</span>
+          <div className="glass-strong fade-in flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-xl flex-col self-start overflow-y-auto overscroll-contain rounded-2xl p-4 shadow-2xl" style={{ background: colors[b.kind], border: "1px solid color-mix(in srgb, var(--fg) 18%, transparent)", backdropFilter: "blur(16px)" }}>
+            <div className="flex shrink-0 items-start gap-3">
+              <span className="shrink-0 text-xl">{b.kind === "success" ? "✅" : b.kind === "error" ? "⚠️" : "ℹ️"}</span>
               <div className="min-w-0 flex-1">
-                <div className="font-semibold">{b.title}</div>
-                {b.body && <p className="mt-1 whitespace-pre-line break-words text-sm">{b.body}</p>}
+                <div className="font-semibold [overflow-wrap:anywhere]">{b.title}</div>
+                {b.body && <p className="mt-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]">{b.body}</p>}
                 {Math.max(total, items.length) > 1 && <p className="muted mt-1 text-xs">还有 {Math.max(total, items.length) - 1} 条待确认通知</p>}
               </div>
             </div>
-            <div className="mt-3 flex justify-end gap-2">
+            <div className="mt-3 flex shrink-0 flex-wrap justify-end gap-2">
               {b.link && (
                 <button
                   className="btn !py-1 text-xs"

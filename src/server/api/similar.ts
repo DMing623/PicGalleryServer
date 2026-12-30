@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 import fs from "node:fs/promises";
 import { resolveAlbum } from "../albums";
-import { E, intParam } from "../http";
+import { boolParam, E, intParam } from "../http";
 import { parseUpload } from "../media/upload";
 import { getVisible, visibleMediaByIds } from "../media/service";
 import { can } from "../auth";
 import { hit } from "../rate";
 import { clientIp, route } from "../router";
 import { rebuildSimilarIndex, findDuplicates, rankSimilar, rankUploaded } from "../similar";
+import { compareAlbums, readReport, saveReport } from "../similar/compare";
 
 /**
  * 找相似(感知哈希,见 server/similar 与 project.md §6.19)。与文件详情同样的可见范围:能看到这张图就能找它的相似图,
@@ -61,6 +62,40 @@ route("GET", "/similar/duplicates", "user", async (ctx) => {
     .filter((g) => g.length > 1)
     .map((items) => ({ keep: items[0].id, items }));
   return { groups, compared: r.compared, truncated: r.truncated };
+});
+
+/** 结果超过这个大小(字节)改为写文件,接口只回摘要与下载地址 */
+const INLINE_MAX = 256 * 1024;
+/** 同一时间只跑一个对比(指纹比对 + 像素复核是 CPU 密集型) */
+let comparing = false;
+
+/** 两个相册之间对比:只能对比当前身份可见的相册 */
+route("GET", "/similar/compare", "user", async (ctx) => {
+  hit(`compare:${ctx.user!.id}`, 10, "对比过于频繁,请稍后再试");
+  const a = ctx.q.get("a")?.trim();
+  const b = ctx.q.get("b")?.trim();
+  if (!a || !b) throw E.badRequest("需要参数 a 与 b(相册代码,或 _unsorted 表示未归类)");
+  if (comparing) throw E.tooMany("另一个对比正在进行,请稍后再试", 15);
+  comparing = true;
+  try {
+    const result = await compareAlbums(ctx.user!, { a, b, minSimilarity: intParam(ctx.q.get("min"), 90, 70, 100), recursive: boolParam(ctx.q.get("recursive")) });
+    const json = JSON.stringify(result);
+    if (!boolParam(ctx.q.get("file")) && Buffer.byteLength(json) <= INLINE_MAX) return result;
+    const file = await saveReport(ctx.user!.id, json);
+    const { groups, redundantIds, ...head } = result;
+    void groups;
+    // ID 清单很短时直接带上,删除场景不必下载整个文件
+    return { ...head, ...(redundantIds.length <= 2000 ? { redundantIds } : {}), file };
+  } finally {
+    comparing = false;
+  }
+});
+
+route("GET", "/similar/reports/:id", "user", async (ctx) => {
+  const body = await readReport(ctx.user!.id, ctx.params.id);
+  return new Response(body, {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="compare-${ctx.params.id}.json"` },
+  });
 });
 
 route("POST", "/similar/rebuild", "status", async () => rebuildSimilarIndex());

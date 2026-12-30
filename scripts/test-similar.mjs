@@ -85,4 +85,40 @@ s.ok([404, 403].includes(g.status), `游客访问未公开图片的相似搜索�
 const nf = await admin.get(`/media/zzzzzzzzzzzz/similar`);
 s.eq(nf.status, 404, "不存在的 id → 404");
 
+s.section("相册间对比");
+const mk = async (name, visibility) => (await admin.post("/albums", { name: `${name}-${Date.now()}`, visibility })).data.code;
+const loose = await mk("cmp-loose", "public");
+const series = await mk("cmp-series", "public");
+const secret = await mk("cmp-secret", "private");
+const art = await sharp(scene(41, 1200, 900)).png().toBuffer();
+// 「差分」:同一张图上改一小块(约 4% 面积),指纹几乎一致,但不能当重复删掉
+const diff = await sharp(art).composite([{ input: Buffer.from('<svg width="240" height="180" xmlns="http://www.w3.org/2000/svg"><rect width="240" height="180" rx="40" fill="#101010"/><circle cx="120" cy="90" r="60" fill="#fafafa"/></svg>'), left: 480, top: 360 }]).jpeg({ quality: 92 }).toBuffer();
+const put = async (album, name, data) => (await admin.upload({ album }, [{ name, data, filename: `${Date.now()}-${name}` }])).data?.results?.[0]?.id;
+const low = await put(loose, "low.jpg", await sharp(art).resize(600, 450).jpeg({ quality: 70 }).toBuffer());
+const variant = await put(loose, "variant.jpg", diff);
+const other = await put(loose, "other.jpg", await jpg(scene(77)));
+const orig = await put(series, "orig.png", art);
+const hidden = await put(secret, "hidden.jpg", await sharp(art).resize(500, 375).jpeg().toBuffer());
+await waitProcessed(admin, [low, variant, other, orig, hidden]);
+const cmp = await admin.get(`/similar/compare?a=${loose}&b=${series}`);
+s.eq(cmp.status, 200, "GET /similar/compare → 200");
+s.ok(cmp.data.redundantIds.includes(low), "低分辨率版本列入可删除", JSON.stringify(cmp.data.summary));
+s.ok(!cmp.data.redundantIds.includes(variant), "差分图不列入可删除", JSON.stringify(cmp.data.groups?.[0]?.pairs));
+s.ok(!cmp.data.redundantIds.includes(other) && !cmp.data.redundantIds.includes(orig), "无关图 / B 中原图不列入");
+const rev = await admin.get(`/similar/compare?a=${series}&b=${loose}`);
+s.ok(!rev.data.redundantIds.includes(orig), "反向对比:高清原图不会被建议删除");
+const filed = await admin.get(`/similar/compare?a=${loose}&b=${series}&file=1`);
+s.ok(!!filed.data.file?.url && !filed.data.groups, "file=1 只回摘要与下载地址");
+const dl = await admin.get(filed.data.file.url.replace("/api/v1", ""));
+s.eq(dl.status, 200, "下载对比报告 → 200");
+s.eq((await admin.get(`/similar/compare?a=${loose}&b=${loose}`)).status, 400, "同一相册 → 400");
+s.ok([401, 403].includes((await anon.get(`/similar/compare?a=${loose}&b=${series}`)).status), "游客不可用");
+const vname = `cmpv${Date.now() % 1e8}`;
+await admin.post("/users", { username: vname, password: "Cmp-viewer-12345", role: "viewer" });
+const viewer = new Client(BASE, { user: vname, password: "Cmp-viewer-12345" });
+const vr = await viewer.get(`/similar/compare?a=${loose}&b=${secret}`);
+const canPrivate = (await viewer.get("/auth/me")).data?.perms?.includes("browse.private");
+s.eq(vr.status, canPrivate ? 200 : 404, "不可见相册按不存在处理");
+s.eq((await viewer.get(filed.data.file.url.replace("/api/v1", ""))).status, 404, "他人的报告读不到");
+
 process.exit(s.summary() ? 0 : 1);

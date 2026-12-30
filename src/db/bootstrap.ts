@@ -211,9 +211,23 @@ CREATE TABLE IF NOT EXISTS "pgs_sessions" (
   "ip" text DEFAULT '' NOT NULL,
   "created_at" timestamp with time zone DEFAULT now() NOT NULL,
   "last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
-  "expires_at" timestamp with time zone NOT NULL
+  "expires_at" timestamp with time zone NOT NULL,
+  "device_id" text
 );
 CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" USING btree ("user_id");
+CREATE TABLE IF NOT EXISTS "pgs_devices" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "token_hash" text NOT NULL,
+  "name" text DEFAULT '' NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "first_ip" text DEFAULT '' NOT NULL,
+  "last_ip" text DEFAULT '' NOT NULL,
+  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+  "last_seen_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "pgs_devices_user_token_uq" ON "pgs_devices" USING btree ("user_id","token_hash");
+ALTER TABLE "pgs_sessions" ADD COLUMN IF NOT EXISTS "device_id" text;
 -- 老库升级:补齐新增字段(幂等)
 ALTER TABLE "pgs_download_keys" ADD COLUMN IF NOT EXISTS "rotated_at" timestamp with time zone;
 ALTER TABLE "pgs_banners" ADD COLUMN IF NOT EXISTS "dedupe_key" text;
@@ -335,9 +349,22 @@ CREATE TABLE IF NOT EXISTS "pgs_sessions" (
   "ip" text DEFAULT '' NOT NULL,
   "created_at" text NOT NULL,
   "last_seen_at" text NOT NULL,
-  "expires_at" text NOT NULL
+  "expires_at" text NOT NULL,
+  "device_id" text
 );
 CREATE INDEX IF NOT EXISTS "pgs_sessions_user_idx" ON "pgs_sessions" ("user_id");
+CREATE TABLE IF NOT EXISTS "pgs_devices" (
+  "id" text PRIMARY KEY NOT NULL,
+  "user_id" text NOT NULL,
+  "token_hash" text NOT NULL,
+  "name" text DEFAULT '' NOT NULL,
+  "ua" text DEFAULT '' NOT NULL,
+  "first_ip" text DEFAULT '' NOT NULL,
+  "last_ip" text DEFAULT '' NOT NULL,
+  "created_at" text NOT NULL,
+  "last_seen_at" text NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "pgs_devices_user_token_uq" ON "pgs_devices" ("user_id","token_hash");
 CREATE TABLE IF NOT EXISTS "pgs_blocklist" (
   "id" text PRIMARY KEY NOT NULL,
   "media_id" text,
@@ -497,6 +524,7 @@ CREATE INDEX IF NOT EXISTS "pgs_shares_expires_idx" ON "pgs_shares" ("expires_at
 
 /** 老库升级:SQLite 不支持 ADD COLUMN IF NOT EXISTS,先查表结构再补列 */
 const LITE_UPGRADE: Array<{ table: string; column: string; ddl: string }> = [
+  { table: "pgs_sessions", column: "device_id", ddl: 'ALTER TABLE "pgs_sessions" ADD COLUMN "device_id" text' },
   { table: "pgs_shares", column: "password_hash", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "password_hash" text' },
   { table: "pgs_shares", column: "only_kind", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "only_kind" text' },
   { table: "pgs_shares", column: "allow_download", ddl: 'ALTER TABLE "pgs_shares" ADD COLUMN "allow_download" integer DEFAULT 0 NOT NULL' },

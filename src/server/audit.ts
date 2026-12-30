@@ -47,6 +47,7 @@ export const AUDITED: Record<string, AuditSpec> = {
   "PATCH /users/:id": { action: "users.update", target: byParam("id") },
   "DELETE /users/:id": { action: "users.delete", target: byParam("id") },
   "POST /auth/logout-all": { action: "auth.logout_all" },
+  "DELETE /auth/devices/:id": { action: "auth.device_remove", target: byParam("id") },
   "POST /albums/mount": { action: "album.mount", peek: true, target: (_c, b) => (typeof b.path === "string" ? b.path.slice(0, 300) : null) },
   "POST /albums/mount-webdav": { action: "album.mount" },
   "DELETE /albums/:code": { action: "album.delete", target: byParam("code") },

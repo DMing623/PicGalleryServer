@@ -353,4 +353,24 @@ export const sessions = pgTable("pgs_sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /** 发起登录的设备(pgs_devices.id);升级前的会话为空,首次访问时静默绑定 */
+  deviceId: text("device_id"),
 });
+/** 受信任设备:浏览器持有随机令牌(HttpOnly Cookie),这里只存 SHA-256;与 IP 无关(§6.20) */
+export const devices = pgTable(
+  "pgs_devices",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    /** 用户自定义名称 */
+    name: text("name").notNull().default(""),
+    ua: text("ua").notNull().default(""),
+    firstIp: text("first_ip").notNull().default(""),
+    lastIp: text("last_ip").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("pgs_devices_user_token_uq").on(t.userId, t.tokenHash)],
+);
+

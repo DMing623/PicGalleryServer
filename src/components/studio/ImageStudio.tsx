@@ -46,6 +46,11 @@ const EMPTY = {
 };
 type Draft = typeof EMPTY;
 
+/** 拖拽内容是否包含文件(拖动页面内文字 / 链接时不响应) */
+function hasFiles(dt: DataTransfer | null): boolean {
+  return !!dt && Array.from(dt.types).includes("Files");
+}
+
 export default function ImageStudio({ active = true }: { active?: boolean }) {
   const { me, loading, can } = useApp();
   const dialog = useDialog();
@@ -74,6 +79,8 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const lastJson = useRef("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [dropNote, setDropNote] = useState("");
   const tasksRef = useRef<HTMLElement>(null);
 
   // 表单草稿存本地,刷新页面不丢
@@ -241,8 +248,17 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     void api("/imagegen/config", { method: "PUT", json: { model: m, activeId: profileId } }).catch(() => undefined);
   }
 
-  const upload = (list: FileList | null) => {
-    const files = Array.from(list ?? []).slice(0, LIMITS.refsPerRequest - d.fixedRefs.length);
+  const upload = (list: FileList | File[] | null) => {
+    const all = Array.from(list ?? []);
+    if (!all.length) return;
+    // 部分安卓文件管理器拖出的文件没有 MIME,按扩展名兜底
+    const images = all.filter((f) => (f.type ? f.type.startsWith("image/") : /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|tiff?)$/i.test(f.name)));
+    const room = LIMITS.refsPerRequest - d.fixedRefs.length;
+    const files = images.slice(0, Math.max(0, room));
+    const skipped: string[] = [];
+    if (all.length > images.length) skipped.push(`${all.length - images.length} 个非图片文件已忽略`);
+    if (images.length > files.length) skipped.push(`参考图最多 ${LIMITS.refsPerRequest} 张,超出的 ${images.length - files.length} 张未添加`);
+    setDropNote(skipped.join(";"));
     if (!files.length) return;
     void guard("upload", async () => {
       const form = new FormData();
@@ -251,6 +267,32 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
       setD((p) => ({ ...p, fixedRefs: [...p.fixedRefs, ...r.refs].slice(0, LIMITS.refsPerRequest) }));
     });
   };
+
+  const onRefDrop = (e: React.DragEvent) => {
+    if (!hasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    setDragOver(false);
+    if (busy) return void setDropNote("正在处理上一个操作,请稍后再拖入");
+    upload(Array.from(e.dataTransfer.files));
+  };
+
+  // 本页打开时:拖到目标区域之外松手,浏览器默认会直接打开该文件(离开页面),这里拦掉
+  useEffect(() => {
+    if (!active) return;
+    const block = (e: DragEvent) => {
+      if (!hasFiles(e.dataTransfer)) return;
+      // 目标区域自己处理过的(defaultPrevented)不改光标;其余显示「禁止放置」
+      if (e.type === "dragover" && !e.defaultPrevented && e.dataTransfer) e.dataTransfer.dropEffect = "none";
+      e.preventDefault();
+      if (e.type === "drop") setDragOver(false);
+    };
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, [active]);
 
   const size = d.useCustom ? d.custom.trim().replace(/[×*X]/g, "x") : computeSize(d.ratio, d.res);
   const model = d.model || cfg?.model || "";
@@ -441,6 +483,14 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             </div>
           </Field>
 
+          <div
+            className="rounded-xl transition-colors"
+            style={{ outline: dragOver ? "2px dashed var(--accent)" : "2px dashed transparent", outlineOffset: 4, background: dragOver ? "color-mix(in srgb, var(--accent) 12%, transparent)" : undefined }}
+            onDragEnter={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); setDragOver(true); } }}
+            onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDragOver(true); } }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
+            onDrop={onRefDrop}
+          >
           <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见:未使用 6 小时、已用于任务 3 天后自动清理,删除任务时立即清除`}>
             <div className="flex flex-wrap gap-1.5">
               {d.fixedRefs.map((r) => (
@@ -455,7 +505,9 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
               <button type="button" className="btn" disabled={d.fixedRefs.length >= LIMITS.refsPerRequest} onClick={() => setPicker(true)}>从相册选择</button>
               <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
             </div>
+            <p className="muted text-[11px]" aria-live="polite">{dragOver ? "松开即可添加为参考图" : dropNote || "也可以从文件夹窗口把图片直接拖到这里"}</p>
           </Field>
+          </div>
 
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold">批量任务<span className="muted ml-2 font-normal">多批次并发生成,不写入历史</span></div>

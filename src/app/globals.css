@@ -572,6 +572,11 @@ html[data-disc="ok"] #pgs-disclaimer { display: none; }
 .set-subtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .set-subtab { transition: none; } }
 
+/* ===== 长文本换行:通知横幅 / 弹窗 / 提示条 / 卡片里的长文件名、URL(无空格)一律自动换行,不撑破容器。
+   用 anywhere(而非 break-word)是因为它同时降低 min-content,flex / grid 子项才会真正收缩;单行省略(.truncate)不受影响 ===== */
+[role="dialog"], [role="alertdialog"], .glass-strong, .panel, .set-card, .set-pagehead { overflow-wrap: anywhere; }
+[role="dialog"] table, .panel table, .set-card table, .glass-strong .btn, .panel .btn, .set-card .btn { overflow-wrap: normal; }
+
 /* =====================================================================
    省电模式(html[data-perf="lite"])与后台暂停(html[data-hidden])
    由 lib/perf-tier.ts 的内联脚本在首屏前设置:低配手机 / 慢网络 / 小窗 / 启动实测卡顿自动开启,

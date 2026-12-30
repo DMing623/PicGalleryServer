@@ -23,6 +23,7 @@
 | 会话 Cookie | 登录时响应的 `set-cookie: pgs_session=…` | 浏览器用;`POST /auth/logout` 清除 |
 | HTTP Basic | `-u 用户名:密码` | 适合脚本;失败计入登录限流 |
 
+- **新设备告警**:`POST /auth/login` 会下发长期 Cookie `pgs_device`;脚本反复登录请**保存并回传它**,否则每次都算新设备并产生告警横幅(`pgs` CLI 已自动处理,存于 `~/.config/pgs/devices.json`)。新的 Basic 客户端程序首次调用也会告警。
 - 登录失败限流:IP 10 次 / 用户名 20 次 / 10 分钟(429)。
 - `POST /auth/logout-all` 使该账户**所有设备**的令牌立即失效(改密码同理)。
 
@@ -154,6 +155,8 @@ profile add|use|rm <名> | profile list
 backup [--out 清单.json]
 ```
 
+`compare <相册A> <相册B> [--min 90] [-r] [--out 文件]`:对比两个相册,列出 A 中可清理的图片 ID(见 §18.1)。
+
 ### 1.3 CLI 常用配方
 
 ```bash
@@ -181,8 +184,11 @@ node cli/pgs.mjs key file <id> --ttl 24h
 | `POST /auth/logout` | public | — | 清 Cookie(令牌本身仍有效,如需作废用 logout-all) |
 | `POST /auth/logout-all` | user | — | 令牌版本 +1,该账户全部令牌立即失效 |
 | `GET /auth/me` | public | — | `{user|null, perms[], site, features:{thumbConcurrency,uploadChunkMb}, unread}` |
-| `GET /auth/sessions` | user | — | 我的登录设备 `{sessions:[{id,ua,ip,createdAt,lastSeenAt,current}]}` |
-| `DELETE /auth/sessions/:id` | user | — | 单独踢掉某台设备(该会话令牌立即失效,缓存 ≤15s);不存在 404 |
+| `GET /auth/sessions` | user | — | 登录会话 `{sessions:[{id,ua,ip,createdAt,lastSeenAt,current}]}` |
+| `DELETE /auth/sessions/:id` | user | — | 单独踢掉某个会话(令牌立即失效,缓存 ≤15s);不存在 404 |
+| `GET /auth/devices` | user | — | 受信任设备 `{devices:[{id,name,ua,firstIp,lastIp,createdAt,lastSeenAt,current,sessions,removable}]}` |
+| `PATCH /auth/devices/:id` | user | body `{name}` | 设备命名;不存在 404 |
+| `DELETE /auth/devices/:id` | user | — | 下线该设备并取消信任;`removable=false` 的 → 403 |
 | `POST /auth/password` | user | body `{oldPassword,newPassword}` | 改自己的密码(旧密码计入登录限流);env 管理员不可改 |
 | `GET /site` | public | — | 公开站点配置(站点名/主题/启动页/图标/时区/guestBrowse) |
 | `GET /branding/icon` | public | — | 站点图标(带版本,可长缓存) |
@@ -529,6 +535,7 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | `POST /banners/:id/ack` | user | — | 确认后永久消失(按账户记录);不存在 404 |
 | `POST /banners/ack-all` | user | body `{kind?, before?}` | 全部确认(仅自己的) |
 
+> 「新设备登录」安全告警只返回给比该设备更早受信任的会话(Basic / 新设备看不到,也不能确认)。
 > 横幅存 `pgs_banners`;只有确认才消失。已确认记录 30 天后清理。`GET /banners?limit=&cursor=` 返回 `{items,total,nextCursor}`;`POST /banners/ack-all` 可带 `{kind?, before?}` 批量确认。
 
 ### 12.6 打包下载直链 `GET /s/[token]/[[...name]]`
@@ -671,6 +678,39 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 - `POST /similar/by-upload`(user,multipart 一张图,≤40MB,不落库)→ `{items:[…, similarity]}`。
 - `GET /similar/duplicates?album=`(user)→ `{groups:[{keep, items[]}], compared, truncated}`;每组 `keep` 为建议保留项(分辨率最高、体积最大);最多比较 5000 张,缺指纹的就地补算(每次 ≤300)。
 - `POST /similar/rebuild`(status)丢弃内存索引并重试此前无法计算的图片。
+
+### 18.1 两个相册对比 `GET /similar/compare`(user)
+
+场景:先把图随手存进散图相册 A,后来为画师单独建了系列相册 B,想删掉 A 里重复的 / 低分辨率的版本。
+
+| 参数 | 说明 |
+|---|---|
+| `a` `b` | 相册代码(`_unsorted` = 未归类,需 `browse.private`)。**a 是准备清理的一侧**。只能用当前账户可见的相册,否则 404 |
+| `min` | 指纹相似度下限 70~100,默认 90 |
+| `recursive` | `1` = 包含子相册(默认否);两侧重叠的图片只算一次 |
+| `file` | `1` = 强制写文件;结果超过 256KB 时自动写文件 |
+
+返回:
+```json
+{"a":{"code","name"},"b":{"code","name"},"compared":{"a":120,"b":40},"unindexed":{"a":0,"b":0},"truncated":false,
+ "summary":{"groups":3,"pairs":4,"redundant":2,"review":1,"keep":0},
+ "redundantIds":["a侧可删除的图片ID"],
+ "groups":[{"a":[{"id","filename","albumCode","width","height","size","thumbUrl","verdict":"redundant|review|keep"}],
+            "b":[{"id","filename","width","height","size","thumbUrl"}],
+            "pairs":[{"a","b","similarity":97,"identical":false,"match":"same|variant|unverified","aspectDiffers":false,"quality":"a_lower|equal|a_higher"}]}]}
+```
+写文件时返回摘要 + `file:{id,url,bytes,expiresAt}`(`redundantIds` ≤2000 个时仍内联),用 `GET /similar/reports/:id` 下载(仅生成者,24 小时有效)。
+
+- `redundant`:内容经像素复核一致,且 B 的版本分辨率更高(或同分辨率且体积不小于 A)。
+- `review`:疑似差分 / 改色 / 裁剪,**请看图确认**;`keep`:A 的版本更好。
+- `unindexed>0`:指纹尚未建完(单次最多补 600 张),再调用一次即可。限流 10 次/分钟,且全站同一时间只跑一个(429 时稍后重试)。
+
+```bash
+pgs compare <散图相册A> <系列相册B> --out report.json
+curl -H "authorization: Bearer $T" "$BASE/similar/compare?a=A&b=B"
+# 确认后删除(需 media.delete;默认进黑名单,不删源文件)
+curl -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"action":"delete","ids":["…"]}' "$BASE/media/batch"
+```
 
 ---
 
