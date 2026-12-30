@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../AppProvider";
 import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AboutTab from "./AboutTab";
@@ -96,6 +96,18 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const sub = cur ? (cur.secs.find((x) => x.id === subSel[cur.id])?.id ?? cur.secs[0].id) : "";
   const curSec = cur?.secs.find((x) => x.id === sub);
   const [visited, setVisited] = useState<Record<string, boolean>>({});
+  const subBar = useRef<HTMLDivElement>(null);
+
+  // 窄屏下小节较多时,把当前小节横向滚进可见区(只滚动这一条,不带动页面)
+  useEffect(() => {
+    const bar = subBar.current;
+    const el = bar?.querySelector<HTMLElement>('[data-on="1"]');
+    if (!pageActive || !bar || !el) return;
+    const b = bar.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.left < b.left) bar.scrollLeft -= b.left - r.left + 3;
+    else if (r.right > b.right) bar.scrollLeft += r.right - b.right + 3;
+  }, [pageActive, active, sub]);
 
   // 地址栏 #分类 或 #分类/小节:刷新 / 分享链接后停留在同一分区(兼容旧版单级标签);页面重新显示时也同步一次
   useEffect(() => {
@@ -197,7 +209,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
 
         {/* 分类内的小节切换(站点管理 / 相册管理 这类合并页) */}
         {cur && cur.secs.length > 1 && (
-          <div className="set-sub" role="tablist" aria-label={`${cur.label}小节`}>
+          <div ref={subBar} className="set-sub" role="tablist" aria-label={`${cur.label}小节`}>
             {cur.secs.map((x) => (
               <button key={x.id} role="tab" aria-selected={sub === x.id} className="set-subtab" data-on={sub === x.id ? "1" : "0"} onClick={() => pick(cur.id, x.id)}>
                 {x.label}
