@@ -67,6 +67,8 @@ interface Ix {
   errors: number;
   afterId: string;
   lastOrphanSweep: number;
+  /** 本轮从头扫描开始后又收到过唤醒:轮末不能长睡眠(新图 id 可能落在游标之前) */
+  pending: boolean;
 }
 
 interface State {
@@ -87,7 +89,7 @@ const S: State = (g.__pgsSimilar ??= {
   gen: 0,
   rank: new Map(),
   counts: { at: 0, images: 0, hashed: 0 },
-  ix: { timer: null, expectedAt: 0, delay: 0, batch: 8, errors: 0, afterId: "", lastOrphanSweep: 0 },
+  ix: { timer: null, expectedAt: 0, delay: 0, batch: 8, errors: 0, afterId: "", lastOrphanSweep: 0, pending: false },
 });
 
 /* ---------- 环境感知 ---------- */
@@ -454,6 +456,7 @@ function schedule(ms: number) {
 
 /** 有新图片 / 重新处理后唤醒索引器(若它正在长睡眠) */
 export function wake(): void {
+  S.ix.pending = true;
   if (S.ix.timer && S.ix.delay > 4000) schedule(3000);
 }
 
@@ -472,6 +475,7 @@ async function tick(): Promise<void> {
     if (lateness > 250) batch = ix.batch = Math.max(4, batch >> 1);
     else ix.batch = Math.min(48, batch + 4);
     if (p === "elevated" || busy) batch = Math.min(batch, 4);
+    if (!ix.afterId) ix.pending = false; // 从头开始的一轮:此前的唤醒都会被这轮覆盖
     const rows = await db
       .select({ id: media.id })
       .from(media)
@@ -481,7 +485,7 @@ async function tick(): Promise<void> {
       .limit(batch);
     if (!rows.length) {
       ix.afterId = ""; // 扫完一轮:下一轮从头(会重试之前因缩略图缺失而跳过的)
-      next = 300_000;
+      next = ix.pending ? 3000 : 300_000;
       await sweepOrphans();
       await counts(true);
       return;

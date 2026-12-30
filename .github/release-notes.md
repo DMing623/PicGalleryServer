@@ -16,6 +16,7 @@
 ### 功能
 - 导入后台任务、批量打包、以图搜图与查重、批次通知合并与通知偏好
 - 在线分享支持访问口令、只分享某类文件、是否允许下载原图
+- 修复部分新上传图片要等约 5 分钟才能被「找相似」匹配到的问题
 - 分享页下载按钮不再遮挡缩放控件;相册备注按 Markdown 渲染
 - CLI 新增 `archive upload/url`、`media wait`、`upload --wait`、`profile`、`backup`,并补齐 share / pack / jobs / batch / mount 等命令
 
