@@ -58,7 +58,9 @@ s.eq((await anon.get(`/share/${locked.token}`, h)).status, 200, "解锁后可访
 s.eq((await anon.get(`/share/${locked.token}/m/${idA}/file?key=wrong-key`, h)).status, 403, "错误下载密钥 403");
 const file = await anon.get(`/share/${locked.token}/m/${idA}/file?key=${locked.downloadKey}`, h);
 s.ok(file.status === 200 && file.headers.get("content-type") === "image/jpeg", "原图下载", `${file.status} ${file.headers.get("content-type")}`);
-s.eq((await anon.get(`/share/${sh.token}/m/${idA}/file?key=${locked.downloadKey}`)).status, 403, "密钥不能跨分享使用");
+s.eq((await anon.get(`/share/${sh.token}/m/${idA}/file?key=${locked.downloadKey}`)).status, 404, "未开启下载的分享不提供原文件");
+const other = await share({ kind: "album", target: A, allowDownload: true });
+s.eq((await anon.get(`/share/${other.token}/m/${idA}/file?key=${locked.downloadKey}`)).status, 403, "密钥不能跨分享使用");
 const videoOnly = await share({ kind: "album", target: A, only: "video" });
 s.eq((await anon.get(`/share/${videoOnly.token}/media`)).data.items.length, 0, "only=video 过滤图片");
 s.eq((await anon.get(`/share/${videoOnly.token}/m/${idA}`)).status, 404, "only=video 下图片 404");
