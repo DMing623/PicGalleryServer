@@ -35,7 +35,7 @@
 | 改队列 / 准入预算 / 内存相关逻辑 | `docs/file.md` §1.9–§1.11、§3.4、§14、§16(并重跑 `scripts/bench/*` 验证) |
 | 改 HD(高清预览)流程 | `docs/file.md` §4(`docs/api.md` §7 有接口参数) |
 | 改 CLI 命令或参数 | `cli/pgs.mjs` + `docs/api.md` §1 + §11 的命令清单 |
-| 版本号变更(仅 release) | 只改 `VERSION` 一个文件(+ 提交后 GitHub Actions 自动构建并推送镜像);其余文件均用占位,不再同步 |
+| 版本号变更(仅 release) | 改 `VERSION` 并覆盖写 `.github/release-notes.md`(推送 main 后:CI + Test 通过 → 构建镜像 → 自动发 Release);其余文件均用占位,不再同步 |
 
 **自动化核对命令**(在仓库根目录执行,CI 同样强制执行;`check-docs.mjs` 会解析本文件 §3 / §8 / §10,**不要改这三节的标题层级**):
 
@@ -131,11 +131,12 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ drizzle.config.json                drizzle-kit 配置(仅开发期 push/export)
 ├─ eslint.config.mjs  tsconfig.json  postcss.config.mjs
 ├─ .github/workflows/
-│    ci.yml                           check-config + check-docs + test-unit + typecheck + lint + build(Node 22)
-│    test.yml                         PostgreSQL 15 服务容器 + SQLite 全链路(scripts/test-matrix.mjs,Node 24)
+│    ci.yml                           check-config + check-docs + test-unit + typecheck + lint + build(Node 22);push main / PR / 手动,并供 docker-publish.yml 调用(workflow_call)
+│    test.yml                         PostgreSQL 15 服务容器 + SQLite 全链路(scripts/test-matrix.mjs,Node 24);触发方式同 ci.yml,并供 docker-publish.yml 调用
 │    perf.yml                         手动/每周性能与内存回归基准(scripts/bench/* --quick --assert)
-│    docker-publish.yml               多架构镜像构建推送 GHCR;仅在 main 上 `VERSION` 文件变化(或手动 workflow_dispatch)时运行,标签 latest / x.y.z / x.y
+│    docker-publish.yml               仅在 main 上 `VERSION` 文件变化(或手动 workflow_dispatch)时运行:版本与发布说明预检 → CI 与 Test 都通过 → 多架构镜像推送 GHCR(latest / x.y.z / x.y)→ GitHub Release(源码 zip,仅 main)
 │    cleanup-image-versions.yml       清理旧镜像版本(调用 scripts/cleanup-image-versions.py)
+├─ .github/release-notes.md          当前版本的 Release 说明(首行「## vx.y.z — 标题」须与 VERSION 一致,否则发布预检失败;每次发版整体覆盖,不累积历史)
 ├─ public/                            robots.txt(Disallow: /)、sw.js(Service Worker,仅缓存静态外壳,绝不缓存 /api/ 与 /f/)、offline.html
 ├─ cli/pgs.mjs                        命令行管理工具(零依赖,util.parseArgs,调用 REST API)
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):

@@ -183,6 +183,8 @@ npm start                # 端口由 .env 中的 PORT 决定,默认 3000
 
 工作流文件:[`.github/workflows/docker-publish.yml`](./.github/workflows/docker-publish.yml)
 
+构建前必须通过 CI 与 Test 两个工作流;镜像推送成功后自动创建对应版本的 [Release](https://github.com/DMing623/PicGalleryServer/releases),附源代码 zip 与本次主要改动。
+
 | 项目 | 说明 |
 |---|---|
 | 触发条件 | **只有**向 `main` 推送且根目录 `VERSION` 文件发生变化(即发布新版本)时构建;普通代码推送不会构建;也可手动触发(`workflow_dispatch`,非 main 分支只产出 `test-<短哈希>` 标签,不覆盖 `latest`) |

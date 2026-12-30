@@ -8,6 +8,10 @@ name: 构建并发布 Docker 镜像
 #   - 普通代码 / 文档推送、分支推送、打标签都【不会】构建
 #   - workflow_dispatch 手动触发:在 main 上等同于重新发布当前 VERSION;在其它分支只产出 test-<短哈希> 标签
 #
+# 门禁与发布(顺序固定,任一步失败则后续全部跳过):
+#   preflight(VERSION 合法 + 发布说明匹配) → CI(ci.yml)与 Test(test.yml)都通过 → 构建推送镜像
+#   → 发布 GitHub Release(源码 zip + .github/release-notes.md,仅 main)/ 清理旧镜像
+#
 # 版本号唯一来源:仓库根目录 VERSION 文件(单行 x.y.z);package.json / compose / 文档都不写死版本号
 #
 # 标签策略(main):
@@ -32,8 +36,31 @@ permissions:
   packages: write  # 推送镜像到 GHCR
 
 jobs:
+  preflight:
+    name: 校验版本号与发布说明
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION 与 .github/release-notes.md 必须匹配
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION 内容 '$V' 不是 x.y.z"; exit 1; }
+          head -n 1 .github/release-notes.md | grep -qF "## v$V " \
+            || { echo "::error::.github/release-notes.md 首行必须是「## v$V — 标题」,请先写本次版本的主要改动"; exit 1; }
+
+  ci:
+    name: CI 门禁
+    needs: preflight
+    uses: ./.github/workflows/ci.yml
+
+  test:
+    name: Test 门禁
+    needs: preflight
+    uses: ./.github/workflows/test.yml
+
   build-and-push:
     name: 构建并推送镜像
+    needs: [ci, test]
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -109,6 +136,32 @@ jobs:
           else
             echo "⚠️ 镜像暂不可匿名拉取。若仓库为私有,请在仓库 Packages 页面手动将容器包设为 Public,"
             echo "   或在服务器执行 docker login ghcr.io 后再拉取。"
+          fi
+
+  release:
+    name: 发布 Release(源码 zip)
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # 创建标签与 Release
+    steps:
+      - uses: actions/checkout@v4
+      - name: 打包源代码并创建 / 更新 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)"
+          ZIP="PicGalleryServer-v$V-source.zip"
+          git archive --format=zip --prefix="PicGalleryServer-v$V/" -o "$ZIP" HEAD
+          TITLE="$(head -n 1 .github/release-notes.md | sed 's/^## *//')"
+          if gh release view "v$V" > /dev/null 2>&1; then
+            # 手动重新发布同一版本:覆盖说明与附件,保持与重新推送的镜像一致
+            gh release edit "v$V" --title "$TITLE" --notes-file .github/release-notes.md
+            gh release upload "v$V" "$ZIP" --clobber
+          else
+            gh release create "v$V" "$ZIP" --target "$GITHUB_SHA" --title "$TITLE" \
+              --notes-file .github/release-notes.md --latest
           fi
 
   cleanup-old-versions:
