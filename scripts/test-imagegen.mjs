@@ -10,6 +10,8 @@ import path from "node:path";
 import sharp from "sharp";
 import { Client, createSuite, sleep, waitFor } from "./lib/harness.mjs";
 
+import { randomBytes } from "node:crypto";
+
 const s = createSuite("imagegen");
 const BASE = process.env.BASE || "http://127.0.0.1:3000";
 const admin = new Client(BASE, { user: "admin", password: process.env.ADMIN_PASSWORD || "admin123456" });
@@ -91,6 +93,32 @@ try {
   s.eq(t.status, "done", "图生图完成");
   s.eq(calls.at(-1).url, "/v1/images/edits", "走 edits 接口");
   s.eq((calls.at(-1).body.match(/name="image\[\]"/g) || []).length, 2, "多参考图以 image[] 提交");
+
+  s.section("参考图大小上限与随记录保留");
+  {
+    s.eq((await admin.get("/imagegen/config")).data?.refMaxMB, 4, "参考图上限默认 4MB");
+    s.eq((await admin.put("/imagegen/config", { refMaxMB: 99 })).status, 400, "超出范围的上限被拒绝");
+    s.eq((await admin.put("/imagegen/config", { refMaxMB: 0.5 })).data?.refMaxMB, 0.5, "可手动设置上限");
+    const big = await sharp(randomBytes(1200 * 900 * 3), { raw: { width: 1200, height: 900, channels: 3 } }).png().toBuffer();
+    const f = new FormData();
+    f.append("file", new Blob([big]), "big.png");
+    f.append("file", new Blob([await png(11)]), "small.png");
+    const refs = (await admin.req("POST", "/imagegen/refs", { form: f })).data?.refs ?? [];
+    s.ok(refs[0]?.hd === true && refs[1]?.hd === false, "超限的转高清预览,未超限的保留原分辨率", JSON.stringify(refs));
+    const rid = refs[0].ref.slice(2);
+    const full = await admin.get(`/imagegen/refs/${rid}?full=1`);
+    s.ok(full.buf.length <= 512 * 1024, "实际发送的参考图不超过上限", String(full.buf.length));
+    const thumb = await admin.get(`/imagegen/refs/${rid}`);
+    s.ok((await sharp(thumb.buf).metadata()).width <= 480, "默认返回缩略图");
+    await admin.put("/imagegen/config", { refMaxMB: 4 });
+    const first = await finished((await create({ prompt: "keep", fixedRefs: [refs[0]] })).data.id);
+    for (let i = 0; i < 5; i++) await finished((await create({ prompt: `fill ${i}` })).data.id);
+    s.eq((await admin.get(`/imagegen/refs/${rid}`)).status, 200, "记录还在时参考图保留");
+    await finished((await create({ prompt: "evict" })).data.id);
+    s.ok(!(await tasks()).some((x) => x.id === first.id), "超出历史条数的记录被淘汰");
+    await waitFor(async () => (await admin.get(`/imagegen/refs/${rid}`)).status === 404, { what: "参考图清除", interval: 100, timeout: 5000 });
+    s.eq((await admin.get(`/imagegen/refs/${rid}?full=1`)).status, 404, "淘汰记录的参考图与缩略图一起清除");
+  }
 
   s.section("相册抽图批量");
   const src = (await admin.post("/albums", { name: "ig-src" })).data.code;

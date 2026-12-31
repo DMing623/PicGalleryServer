@@ -436,10 +436,10 @@
 - `client.ts`:无参考图 `POST {base}/images/generations`(JSON);有参考图 `POST {base}/images/edits`(multipart,多图字段 `image[]`);结果支持 `b64_json` 与 `url`(跨源 url 走 SSRF 防护的 `downloadToTmp`);**不跟随重定向**。
 - `tasks.ts`:
   - 按账户隔离;任务列表落盘 `DATA_DIR/imagegen/tasks.json`,重启恢复、未完成标"已中断"可重试;全局同时请求 ≤8、单任务并发 1~8、批次 ≤200;
-  - 参考图:相册图取 `hdBaseForRef`(**无水印**,长边 ≤2048,不用原文件);上传图原样压缩;`sweepRefs` 被引用 3 天、未引用 6 小时、删任务时立即清;
+  - 参考图:相册图取 `hdBaseForRef`(**无水印**,长边 ≤2048,不用原文件);上传图经 `fit.ts#fitRef` 存为 `<id>.img` + `<id>.thumb.webp`(旧版 `<id>.png` 仍可读);发送前按当前账户 `refMaxMB` 与「64MB ÷ 张数」再校验一次(相册图同样适用);`sweepRefs` 只按「是否被任务记录引用」判断:被引用的一律保留,记录删除 / 淘汰时立即清,从未引用的 6 小时后清;`createTask` 用 `state.pins` 防止创建途中被清;
   - `n` = 每次请求出几张,`perRound` = 每次带几张参考图;相册抽图洗牌发牌;仅 429 自动退避;`targetCount` 累计张数+在途达到即停(末批 n 自动收缩);`fallbackIds` 主配置 401/402/403 或额度类错误时本次运行内顺序切换;实际使用的"配置·模型"记 `item.via`;
   - 结果 `ingestOne` 入库(默认未归类),文件名 `模型名_YYYYMMDDHHmmss_6位随机.扩展名`;
-  - 历史:普通任务保留 1+5 条;批量任务只在内存、最多 5 条;`DELETE /imagegen/tasks/:id?files=1` 可同时删本地文件(需 `media.purge`)。
+  - 历史**按账户分别计数**:普通任务保留 1+5 条;批量任务只在内存、最多 5 条(`prune` 淘汰时连带清参考图);`DELETE /imagegen/tasks/:id?files=1` 可同时删本地文件(需 `media.purge`)。
 
 ### 7.2 `src/server/prompts/*`
 

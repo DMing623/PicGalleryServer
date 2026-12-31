@@ -44,7 +44,13 @@ export interface ProfileDto {
   keyHint: string;
 }
 
+/** 参考图大小上限(MB,按账户设置):超过则转为高清预览 */
+export const REF_MB = { min: 0.5, max: 30, default: 4 } as const;
+/** 单次请求里全部参考图的合计上限(MB),张数多时按张数均分,避免内存与请求体失控 */
+export const REF_TOTAL_MB = 64;
+
 export interface ImageGenConfigDto {
+  refMaxMB: number;
   /** 当前选中配置的地址 / Key 状态(兼容旧版字段) */
   baseUrl: string;
   model: string;
@@ -68,6 +74,8 @@ export interface ModelGroup {
 export const HISTORY_KEEP = 5;
 
 export interface RefInfo {
+  /** 上传时已转为高清预览(仅用于界面提示) */
+  hd?: boolean;
   /** "m:<媒体 id>" 或 "u:<上传 id>" */
   ref: string;
   name: string;

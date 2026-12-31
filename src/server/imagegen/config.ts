@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import type { ImageGenConfigDto } from "@/lib/imagegen";
+import { REF_MB, type ImageGenConfigDto } from "@/lib/imagegen";
 import { openSecret, sealSecret } from "../archive/jobs";
 import type { AuthUser } from "../auth";
 import { E } from "../http";
@@ -25,6 +25,7 @@ interface Stored {
   activeId?: string;
   model?: string;
   timeoutSec?: number;
+  refMaxMB?: number;
   /** 旧版单配置字段:首次读取时迁移为名为「默认」的配置 */
   baseUrl?: string;
   apiKey?: string;
@@ -101,11 +102,11 @@ async function persist(user: AuthUser, next: Stored): Promise<void> {
 
 const full = (p: StoredProfile): ProfileFull => ({ id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: openSecret(p.apiKey) ?? "", models: p.models ?? [] });
 
-export async function listProfiles(user: AuthUser): Promise<{ profiles: ProfileFull[]; activeId: string; model: string; timeoutSec: number }> {
+export async function listProfiles(user: AuthUser): Promise<{ profiles: ProfileFull[]; activeId: string; model: string; timeoutSec: number; refMaxMB: number }> {
   const s = await stored(user);
   const profiles = (s.profiles ?? []).map(full);
   const activeId = profiles.find((p) => p.id === s.activeId)?.id ?? profiles[0]?.id ?? "";
-  return { profiles, activeId, model: s.model ?? "", timeoutSec: s.timeoutSec ?? 600 };
+  return { profiles, activeId, model: s.model ?? "", timeoutSec: s.timeoutSec ?? 600, refMaxMB: s.refMaxMB ?? REF_MB.default };
 }
 
 /** 取某个配置(缺省 = 当前选中的配置)的请求参数;配置不存在时 baseUrl 为空串 */
@@ -127,6 +128,7 @@ export async function publicConfig(user: AuthUser): Promise<ImageGenConfigDto> {
     baseUrl: act?.baseUrl ?? "",
     model: l.model,
     timeoutSec: l.timeoutSec,
+    refMaxMB: l.refMaxMB,
     hasKey: !!act?.apiKey,
     keyHint: hint(act?.apiKey ?? ""),
     activeId: l.activeId,
@@ -195,6 +197,11 @@ export async function saveConfig(user: AuthUser, patch: Record<string, unknown>)
   const next = await stored(user);
   if (typeof patch.activeId === "string" && (next.profiles ?? []).some((p) => p.id === patch.activeId)) next.activeId = patch.activeId;
   if (typeof patch.model === "string") next.model = patch.model.trim().slice(0, 200);
+  if (patch.refMaxMB !== undefined) {
+    const mb = Number(patch.refMaxMB);
+    if (!Number.isFinite(mb) || mb < REF_MB.min || mb > REF_MB.max) throw E.badRequest(`参考图大小上限应在 ${REF_MB.min}–${REF_MB.max} MB 之间`);
+    next.refMaxMB = Math.round(mb * 10) / 10;
+  }
   if (patch.timeoutSec !== undefined) next.timeoutSec = Math.min(1800, Math.max(30, Math.floor(Number(patch.timeoutSec)) || 600));
   await persist(user, next);
   return publicConfig(user);

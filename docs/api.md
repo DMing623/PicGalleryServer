@@ -616,13 +616,13 @@ body `{paths:[…] | path, album?, dir?, storage?, recursive?(默认 true), conc
 | 方法与路径 | 权限 | 参数 | 说明 |
 |---|---|---|---|
 | `GET /imagegen/config` | imagegen | — | 当前配置(多 profiles + activeId),**只返回 `hasKey`/`keyHint`,不返回 Key 明文** |
-| `PUT /imagegen/config` | imagegen | body `{baseUrl?, apiKey?, model?, models?…}` | 换 origin 且未重填 Key 时清空旧 Key |
+| `PUT /imagegen/config` | imagegen | body `{baseUrl?, apiKey?, model?, models?…, refMaxMB?}` | 换 origin 且未重填 Key 时清空旧 Key;`refMaxMB` 为参考图大小上限(0.5–30,默认 4) |
 | `POST /imagegen/profiles` | imagegen | body = 单个 profile(含 `id` 则更新) | 多配置(≤20) |
 | `DELETE /imagegen/profiles/:id` | imagegen | — | 删配置 |
 | `POST /imagegen/models` | imagegen | body `{profileId?, baseUrl?, apiKey?}` | 拉模型列表;可用未保存的连接测试;上游错误 → 400 `upstream_error` |
 | `POST /imagegen/models/all` | imagegen | — | 每个配置一组,单组失败不影响其它 |
-| `POST /imagegen/refs` | imagegen | multipart `file` | 上传参考图 → `{ref:"u:<24hex>"}` |
-| `GET /imagegen/refs/:id` | imagegen | — | 读取参考图(仅本人) |
+| `POST /imagegen/refs` | imagegen | multipart `file` | 上传参考图 → `{refs:[{ref:"u:<24hex>",name,hd}]}`;超过 `refMaxMB`(或长边 >4096)转高清预览,`hd=true`;跟随任务记录保留,未使用的 6 小时后清理 |
+| `GET /imagegen/refs/:id` | imagegen | — | 缩略图;`?full=1` 取实际发送的那一份(仅本人) |
 | `GET /imagegen/tasks` | imagegen | — | 任务列表(按账户隔离;批次任务只在内存) |
 | `POST /imagegen/tasks` | imagegen **+ upload** | 见下 | 创建任务,立即返回 |
 | `POST /imagegen/tasks/:id/cancel` | imagegen | — | 取消(在途请求中止) |

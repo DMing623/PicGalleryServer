@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
+import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, REF_MB, REF_TOTAL_MB, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
 import { api } from "@/lib/api";
 import AlbumField, { type AlbumFieldItem } from "../AlbumField";
 import { PromptPicker, SaveToLibrary } from "../prompts/dialogs";
@@ -248,6 +248,26 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
     void api("/imagegen/config", { method: "PUT", json: { model: m, activeId: profileId } }).catch(() => undefined);
   }
 
+  /** 参考图大小上限:失焦 / 回车时保存(按账户存服务端);非法值还原为当前设置 */
+  const saveRefLimit = async (input: HTMLInputElement) => {
+    if (!cfg) return;
+    const mb = Math.round(Number(input.value) * 10) / 10;
+    if (!input.value.trim() || !(mb >= REF_MB.min && mb <= REF_MB.max)) {
+      input.value = String(cfg.refMaxMB);
+      setDropNote(`参考图大小上限应在 ${REF_MB.min}–${REF_MB.max} MB 之间`);
+      return;
+    }
+    if (mb === cfg.refMaxMB) return;
+    try {
+      const c = await api<ImageGenConfigDto>("/imagegen/config", { method: "PUT", json: { refMaxMB: mb } });
+      setCfg((p) => (p ? { ...p, refMaxMB: c.refMaxMB } : c));
+      setDropNote(`已保存:超过 ${c.refMaxMB} MB 的参考图会转为高清预览`);
+    } catch (e) {
+      input.value = String(cfg.refMaxMB);
+      setDropNote((e as Error).message);
+    }
+  };
+
   const upload = (list: FileList | File[] | null) => {
     const all = Array.from(list ?? []);
     if (!all.length) return;
@@ -265,6 +285,8 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
       for (const f of files) form.append("file", f, f.name);
       const r = await api<{ refs: RefInfo[] }>("/imagegen/refs", { method: "POST", body: form });
       setD((p) => ({ ...p, fixedRefs: [...p.fixedRefs, ...r.refs].slice(0, LIMITS.refsPerRequest) }));
+      const hd = r.refs.filter((x) => x.hd).length;
+      if (hd) setDropNote([...skipped, `${hd} 张超过上限或尺寸过大,已转为高清预览`].join(";"));
     });
   };
 
@@ -491,20 +513,40 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
             onDrop={onRefDrop}
           >
-          <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见:未使用 6 小时、已用于任务 3 天后自动清理,删除任务时立即清除`}>
+          <Field label="参考图(图生图)" hint={`最多 ${LIMITS.refsPerRequest} 张。相册图片使用高清预览(无水印,不会发送原图);本地上传的仅你自己可见:跟随生图记录保留,记录被删除或超出历史条数时一起清除;上传后未使用的 6 小时后清理`}>
             <div className="flex flex-wrap gap-1.5">
               {d.fixedRefs.map((r) => (
                 <span key={r.ref} className="relative h-16 w-16 overflow-hidden rounded-xl" title={r.name}>
                   <Thumb src={refThumb(r.ref)} alt={r.name} />
+                  {r.hd && <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-black/60 px-1 text-[10px] text-white">预览</span>}
                   <button type="button" className="absolute right-0.5 top-0.5 h-5 w-5 rounded-full bg-black/60 text-[11px] text-white" aria-label={`移除 ${r.name}`} onClick={() => set({ fixedRefs: d.fixedRefs.filter((x) => x.ref !== r.ref) })}>✕</button>
                 </span>
               ))}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button type="button" className="btn" disabled={!!busy || d.fixedRefs.length >= LIMITS.refsPerRequest} onClick={() => fileRef.current?.click()}>{busy === "upload" ? "上传中…" : "本地上传"}</button>
               <button type="button" className="btn" disabled={d.fixedRefs.length >= LIMITS.refsPerRequest} onClick={() => setPicker(true)}>从相册选择</button>
               <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
             </div>
+            {cfg && (
+              <label className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" title={`超过上限的上传图会转为高清预览(长边 ≤2048)。相册图片与调小上限前上传的图,发送时同样按上限压缩;单次请求全部参考图合计最多 ${REF_TOTAL_MB} MB`}>
+                <span>大小上限</span>
+                <input
+                  key={cfg.refMaxMB}
+                  type="number"
+                  inputMode="decimal"
+                  className="field compact-field !w-20"
+                  min={REF_MB.min}
+                  max={REF_MB.max}
+                  step={0.5}
+                  defaultValue={cfg.refMaxMB}
+                  aria-label="参考图大小上限(MB)"
+                  onBlur={(e) => void saveRefLimit(e.currentTarget)}
+                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                />
+                <span className="muted">MB,超过则用高清预览</span>
+              </label>
+            )}
             <p className="muted text-[11px]" aria-live="polite">{dragOver ? "松开即可添加为参考图" : dropNote || "也可以从文件夹窗口把图片直接拖到这里"}</p>
           </Field>
           </div>
