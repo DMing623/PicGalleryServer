@@ -223,7 +223,8 @@ export default function PermissionsTab() {
               像做问卷一样分配权限:点开一个功能,勾选圆圈表示该称号拥有它。称号从游客到管理员由低到高排列,用户的称号在「用户与权限」里指定。仅管理员可见本页。
             </p>
           </div>
-          <div className="flex gap-2">
+          {/* 窄屏:按钮组独占一行并自动换行、均分宽度,避免撑出卡片;sm 起恢复右侧单行 */}
+          <div className="flex w-full min-w-0 flex-wrap gap-2 *:flex-auto sm:w-auto sm:*:flex-none">
             <button className="btn !py-1 text-xs" onClick={() => setOpen(allOpen ? new Set() : new Set(PERM_DEFS.map((d) => d.id)))}>{allOpen ? "全部收起" : "全部展开"}</button>
             <button className="btn !py-1 text-xs" disabled={busy || (!saved.customized && !dirtyIds.length)} onClick={reset}>恢复默认</button>
             <button className="btn !py-1 text-xs" aria-pressed={onlyDiff} onClick={() => setOnlyDiff((v) => !v)}>{onlyDiff ? "显示全部" : "只看与默认不同"}</button>
@@ -265,7 +266,7 @@ export default function PermissionsTab() {
       ))}
 
       <div className="set-savebar">
-        <span className="min-w-0 flex-1 truncate text-sm" role="status">
+        <span className="min-w-0 flex-1 text-sm sm:truncate" role="status">
           {err ? <span className="text-red-600">{err}</span> : dirtyIds.length ? `有 ${dirtyIds.length} 项未保存的修改` : msg || "没有未保存的修改"}
         </span>
         <span className="flex shrink-0 gap-2">

@@ -4,7 +4,7 @@ import { E, boolParam, readJson } from "../http";
 import { listModels, UpstreamError } from "../imagegen/client";
 import type { ModelGroup } from "@/lib/imagegen";
 import { deleteProfile, getConfig, listProfiles, normalizeBaseUrl, publicConfig, saveConfig, saveProfile } from "../imagegen/config";
-import { cancelTask, createTask, deleteTask, listTasks, retryTask, storeUpload, uploadPath } from "../imagegen/tasks";
+import { cancelTask, createTask, deleteTask, listTasks, readUpload, retryTask, storeUpload } from "../imagegen/tasks";
 import { parseUpload } from "../media/upload";
 import { route } from "../router";
 
@@ -62,10 +62,12 @@ route("POST", "/imagegen/models/all", "imagegen", async (ctx) => {
 route("POST", "/imagegen/refs", "imagegen", async (ctx) => {
   const { files } = await parseUpload(ctx.req, 30 * 1024 * 1024);
   try {
-    const refs: Array<{ ref: string; name: string }> = [];
+    const maxBytes = (await listProfiles(ctx.user!)).refMaxMB * 1024 * 1024;
+    const refs: Array<{ ref: string; name: string; hd: boolean }> = [];
     for (const f of files.slice(0, 16)) {
       if (f.truncated) throw E.payloadTooLarge("单张参考图不能超过 30MB");
-      refs.push({ ref: `u:${await storeUpload(f.tmp, ctx.user!)}`, name: f.name });
+      const { id, hd } = await storeUpload(f.tmp, ctx.user!, maxBytes);
+      refs.push({ ref: `u:${id}`, name: f.name, hd });
     }
     if (!refs.length) throw E.badRequest("没有收到图片");
     return { refs };
@@ -75,9 +77,10 @@ route("POST", "/imagegen/refs", "imagegen", async (ctx) => {
 });
 
 route("GET", "/imagegen/refs/:id", "imagegen", async (ctx) => {
-  const data = await fs.readFile(uploadPath(ctx.params.id, ctx.user!)).catch(() => null);
-  if (!data) throw E.notFound("参考图已过期");
-  return new Response(new Uint8Array(data), { headers: { "content-type": "image/png", "cache-control": "private, max-age=3600" } });
+  // 默认回缩略图(界面宫格用,省流量);?full=1 取实际会发送的那一份
+  const f = await readUpload(ctx.params.id, ctx.user!, !boolParam(ctx.q.get("full")));
+  if (!f) throw E.notFound("参考图已过期");
+  return new Response(new Uint8Array(f.data), { headers: { "content-type": f.mime, "cache-control": "private, max-age=3600" } });
 });
 
 route("GET", "/imagegen/tasks", "imagegen", async (ctx) => ({ tasks: await listTasks(ctx.user!) }));

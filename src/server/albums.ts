@@ -665,16 +665,24 @@ export async function updateAlbum(code: string, patch: Record<string, unknown>, 
     if (nextParentId !== (a.parentId ?? null)) set.sortOrder = 0;
   }
   await db.update(albums).set(set).where(eq(albums.id, a.id));
+  let cascadeSkipped = 0;
   // 可见性变更时,同步子孙(便于“整树公开/私有”);用 cascade=true 触发
   if (patch.visibility !== undefined && patch.cascade === true) {
-    // 没有 album.mount 权限时,级联不触及挂载相册(否则能把宿主机目录内容一并公开)
-    const ids = descendants(t, a.id).filter((id) => opts.canMount !== false || t.byId.get(id)?.kind !== "mounted");
+    // 没有 album.mount 权限时,级联不触及挂载边界内的相册(含 WebDAV,其 kind 为 managed),
+    // 否则能借父相册把宿主机目录 / 云盘内容一并公开。未显式传 canMount 时按无权限处理。
+    const all = descendants(t, a.id);
+    const ids = all.filter((id) => {
+      const d = t.byId.get(id);
+      return opts.canMount === true || !d || !isMountBoundary(d);
+    });
+    cascadeSkipped = all.length - ids.length;
     if (ids.length) await db.update(albums).set({ visibility: set.visibility! }).where(inArray(albums.id, ids));
   }
   invalidateAlbums();
   // 显式给了序号:走统一的「插入到第 n 位」逻辑(超出同级总数自动取最后一位)
   const wantOrder = Number(patch.sortOrder);
   if (patch.sortOrder !== undefined && Number.isInteger(wantOrder) && wantOrder >= 1) await setAlbumOrder(code, wantOrder);
+  return { cascadeSkipped };
 }
 
 /**
@@ -1604,6 +1612,14 @@ export function davParentOf(t: Tree, a: AlbumRow): AlbumRow | null {
   const p = a.parentId ? t.byId.get(a.parentId) : undefined;
   const po = p ? parseDavRoot(p.rootPath) : null;
   return p && me && po && po.mountId === me.mountId && isDavAlbum(p) ? p : null;
+}
+
+/**
+ * 是否处于「挂载服务器目录」安全边界内(改只读 / 可见性 / 层级 / 级联需要 album.mount)。
+ * 不能只看 kind:WebDAV 相册落库为 kind=managed / storage=webdav。
+ */
+export function isMountBoundary(a: Pick<AlbumRow, "kind" | "storage">): boolean {
+  return a.kind === "mounted" || a.storage === "ext" || a.storage === "webdav";
 }
 
 /** 该相册是否是 WebDAV 相册(storage=webdav 且 rootPath 为 dav://…) */

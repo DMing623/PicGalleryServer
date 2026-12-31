@@ -6,7 +6,7 @@ import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
 import { media } from "@/db/schema";
-import { HISTORY_KEEP, LIMITS, type RefInfo, type TaskDto, type TaskItemDto, type TaskParams } from "@/lib/imagegen";
+import { HISTORY_KEEP, LIMITS, REF_TOTAL_MB, type RefInfo, type TaskDto, type TaskItemDto, type TaskParams } from "@/lib/imagegen";
 import { deleteMediaByIds, resolveAlbum, scopeIds } from "../albums";
 import { can, loadUser, type AuthUser } from "../auth";
 import { config, dirs } from "../config";
@@ -16,6 +16,7 @@ import { hdBaseForRef, loadVisibleImage } from "../hd/service";
 import { ingestOne, resolveTarget } from "../media/ingest";
 import { materialize } from "../storage";
 import { generate, UpstreamError, type RefFile } from "./client";
+import { fitRef } from "./fit";
 import { getConfig, getProfile, listProfiles } from "./config";
 
 /**
@@ -24,14 +25,14 @@ import { getConfig, getProfile, listProfiles } from "./config";
  */
 
 const GLOBAL_CONCURRENCY = 8;
-/** 历史:最近一次任务 + 之前的 HISTORY_KEEP 条;超出自动删除。批量任务只留内存、不入历史 */
+/** 历史(按账户分别计数):最近一次任务 + 之前的 HISTORY_KEEP 条;超出自动删除。批量任务只留内存、不入历史 */
 const KEEP_HISTORY = HISTORY_KEEP + 1;
 const KEEP_BATCH = 5;
-/** 已被任务引用的上传参考图:3 天后删除(给「重试」留时间);未被任何任务引用的(只上传没提交):6 小时后删除 */
-const REF_USED_TTL_MS = 3 * 24 * 3600_000;
+/** 上传参考图跟随任务记录保留;只上传、没被任何任务引用的 6 小时后删除 */
 const REF_ORPHAN_TTL_MS = 6 * 3600_000;
 /** 每个账户同时保留的上传参考图上限,防止占满存储 */
-const REF_MAX_PER_USER = 120;
+const REF_MAX_PER_USER = 200;
+const REF_THUMB_EDGE = 480;
 
 const root = () => path.join(config.dataDir, "imagegen");
 const refsDir = () => path.join(root(), "refs");
@@ -48,6 +49,8 @@ interface State {
   active: number;
   waiters: Array<() => void>;
   saving: Promise<void>;
+  /** 正在创建中的任务所引用的参考图(尚未进任务列表),清理时跳过 */
+  pins?: Set<string[]>;
 }
 
 const holder = globalThis as typeof globalThis & { __pgsImagegen?: State };
@@ -74,19 +77,29 @@ function load(): Promise<TaskDto[]> {
   })());
 }
 
-/** 列表按创建时间倒序:已结束的普通任务只保留 KEEP_HISTORY 条、批量任务只保留 KEEP_BATCH 条,更旧的自动删除 */
+const refKey = (ownerId: string, id: string) => `${ownerDir(ownerId)}/${id}`;
+const refKeys = (t: TaskDto) => t.items.flatMap((i) => i.refs).filter((r) => r.startsWith("u:")).map((r) => refKey(t.ownerId ?? "", r.slice(2)));
+
+/**
+ * 列表按创建时间倒序:每个账户已结束的普通任务只保留 KEEP_HISTORY 条、批量任务只保留 KEEP_BATCH 条,更旧的自动删除,
+ * 随记录淘汰的上传参考图(及其缩略图)立即清理。
+ */
 function prune(list: TaskDto[]): void {
-  let history = 0;
-  let batch = 0;
+  const counts = new Map<string, number>();
+  const gone = new Set<string>();
   for (let i = 0; i < list.length; i++) {
     const t = list[i];
     if (t.status === "running") continue;
-    const over = t.params.batch ? ++batch > KEEP_BATCH : ++history > KEEP_HISTORY;
-    if (over) {
+    const k = `${t.ownerId ?? ""}|${t.params.batch ? "b" : "h"}`;
+    const n = (counts.get(k) ?? 0) + 1;
+    counts.set(k, n);
+    if (n > (t.params.batch ? KEEP_BATCH : KEEP_HISTORY)) {
+      for (const r of refKeys(t)) gone.add(r);
       list.splice(i, 1);
       i--;
     }
   }
+  if (gone.size) void sweepRefs(gone).catch(() => undefined);
 }
 
 function save(): void {
@@ -109,39 +122,29 @@ export async function listTasks(user: AuthUser): Promise<TaskDto[]> {
 
 const UPLOAD_ID = /^[a-f0-9]{24}$/;
 
-export function uploadPath(id: string, user: AuthUser): string {
+function uploadFile(id: string, user: AuthUser, suffix: string): string {
   if (!UPLOAD_ID.test(id)) throw E.badRequest("参考图标识无效");
-  return path.join(userRefsDir(user.id), `${id}.png`);
+  return path.join(userRefsDir(user.id), `${id}${suffix}`);
 }
 
-/** 统一转成接口友好的 PNG/JPEG,长边 ≤2048 */
-async function encodeRef(input: string | Buffer): Promise<{ data: Buffer; mime: string; ext: string }> {
-  const img = sharp(input, { limitInputPixels: 120_000_000 }).rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true });
-  const meta = await sharp(input, { limitInputPixels: 120_000_000 }).metadata();
-  return meta.hasAlpha
-    ? { data: await img.png().toBuffer(), mime: "image/png", ext: "png" }
-    : { data: await img.jpeg({ quality: 92 }).toBuffer(), mime: "image/jpeg", ext: "jpg" };
+const sniffMime = (b: Buffer) => (b[0] === 0xff ? "image/jpeg" : b[0] === 0x89 ? "image/png" : "image/webp");
+
+/** 读取当前账户的一张上传参考图;thumb=true 优先返回缩略图。`.png` 是旧版本的存储名 */
+export async function readUpload(id: string, user: AuthUser, thumb = false): Promise<{ data: Buffer; mime: string } | null> {
+  for (const suffix of [...(thumb ? [".thumb.webp"] : []), ".img", ".png"]) {
+    const data = await fs.readFile(uploadFile(id, user, suffix)).catch(() => null);
+    if (data) return { data, mime: sniffMime(data) };
+  }
+  return null;
 }
 
 /**
- * 清理上传参考图(按账户目录):被任务引用的 3 天后删,没被引用的 6 小时后删;`only` 指定时只处理这些
- * 「账户目录/文件名」并且未被其它任务引用的立即删除(任务被删除时调用)。
- * 触发:启动后首次读取任务、每小时定时、每次上传、删除任务。
+ * 清理上传参考图(按账户目录):仍被任务记录引用的一律保留;没被引用的 6 小时后删。
+ * `only` 指定时只处理这些「账户目录/参考图 id」且立即删除未被引用的(任务记录被删除 / 淘汰时调用)。
+ * 触发:启动后首次读取任务、每小时定时、每次上传、删除 / 淘汰任务。
  */
 async function sweepRefs(only?: Set<string>): Promise<void> {
-  const list = await load();
-  const used = new Set<string>();
-  const live = new Set<string>();
-  for (const t of list) {
-    for (const i of t.items) {
-      for (const r of i.refs) {
-        if (!r.startsWith("u:")) continue;
-        const k = `${ownerDir(t.ownerId ?? "")}/${r.slice(2)}.png`;
-        used.add(k);
-        if (t.status === "running") live.add(k);
-      }
-    }
-  }
+  const used = new Set((await load()).flatMap(refKeys));
   const dirsList = await fs.readdir(refsDir(), { withFileTypes: true }).catch(() => []);
   for (const d of dirsList) {
     const full = path.join(refsDir(), d.name);
@@ -152,15 +155,13 @@ async function sweepRefs(only?: Set<string>): Promise<void> {
       continue;
     }
     for (const f of await fs.readdir(full).catch(() => [] as string[])) {
-      const key = `${d.name}/${f}`;
-      if (only && !only.has(key)) continue;
-      if (live.has(key)) continue;
-      const st = await fs.stat(path.join(full, f)).catch(() => null);
-      if (!st) continue;
-      const age = Date.now() - st.mtimeMs;
-      const isUsed = used.has(key);
-      const expired = only ? !isUsed : age > (isUsed ? REF_USED_TTL_MS : REF_ORPHAN_TTL_MS);
-      if (expired) await fs.rm(path.join(full, f), { force: true });
+      const key = `${d.name}/${f.split(".")[0]}`;
+      if ((only && !only.has(key)) || used.has(key) || [...(state.pins ?? [])].some((p) => p.includes(key))) continue;
+      if (!only) {
+        const st = await fs.stat(path.join(full, f)).catch(() => null);
+        if (!st || Date.now() - st.mtimeMs <= REF_ORPHAN_TTL_MS) continue;
+      }
+      await fs.rm(path.join(full, f), { force: true });
     }
     // 空目录才会回收,且至少闲置 10 分钟:否则会把「刚 mkdir、尚未写入」的上传目录删掉,导致参考图上传失败
     const dst = await fs.stat(full).catch(() => null);
@@ -176,46 +177,49 @@ function startRefSweeper(): void {
   setTimeout(() => void sweepRefs().catch(() => undefined), 30_000).unref?.();
 }
 
-export async function storeUpload(tmp: string, user: AuthUser): Promise<string> {
+export async function storeUpload(tmp: string, user: AuthUser, maxBytes: number): Promise<{ id: string; hd: boolean }> {
   const dir = userRefsDir(user.id);
   await sweepRefs().catch(() => undefined);
   await fs.mkdir(dir, { recursive: true }); // 必须在清理之后创建,且写入前再确保一次
-  if ((await fs.readdir(dir).catch(() => [] as string[])).length >= REF_MAX_PER_USER) throw E.badRequest(`上传的参考图已达上限(${REF_MAX_PER_USER} 张),请先删除旧任务或等待自动清理`);
+  const count = (await fs.readdir(dir).catch(() => [] as string[])).filter((f) => !f.endsWith(".thumb.webp")).length;
+  if (count >= REF_MAX_PER_USER) throw E.badRequest(`上传的参考图已达上限(${REF_MAX_PER_USER} 张),请先删除旧任务或等待自动清理`);
   const id = randomBytes(12).toString("hex");
   try {
+    const fitted = await fitRef(tmp, (await fs.stat(tmp)).size, maxBytes);
+    const thumb = await sharp(fitted.data).resize({ width: REF_THUMB_EDGE, height: REF_THUMB_EDGE, fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
     await fs.mkdir(dir, { recursive: true });
-    await sharp(tmp, { limitInputPixels: 120_000_000 })
-      .rotate()
-      .resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true })
-      .png()
-      .toFile(uploadPath(id, user));
+    await fs.writeFile(uploadFile(id, user, ".img"), fitted.data);
+    await fs.writeFile(uploadFile(id, user, ".thumb.webp"), thumb);
+    return { id, hd: fitted.hd };
   } catch {
     throw E.badRequest("无法识别的图片文件(支持 JPG / PNG / WebP / GIF / TIFF / AVIF)");
   }
-  return id;
 }
 
 /**
  * 读取一张参考图。相册图片:每次都按「当前账户」重新校验可见性(管理员事后收回 browse.private 立即生效),
  * 内容取服务端高清预览基图(无水印;原图字节不会送出),取不到时退回已生成的预览图。
  */
-async function readRef(ref: string, index: number, user: AuthUser): Promise<RefFile> {
+async function readRef(ref: string, index: number, user: AuthUser, maxBytes: number): Promise<RefFile> {
   const [kind, id] = [ref.slice(0, 1), ref.slice(2)];
+  const file = (e: { data: Buffer; mime: string }): RefFile => ({ name: `ref${index}.${e.mime === "image/jpeg" ? "jpg" : e.mime.slice(6)}`, mime: e.mime, data: e.data });
   if (kind === "u") {
-    const e = await encodeRef(uploadPath(id, user)).catch(() => {
-      throw new UpstreamError("上传的参考图已过期,请重新上传");
-    });
-    return { name: `ref${index}.${e.ext}`, mime: e.mime, data: e.data };
+    const u = await readUpload(id, user);
+    if (!u) throw new UpstreamError("上传的参考图已过期,请重新上传");
+    // 上传时已按当时的上限处理过;上限之后被调小(或旧版本存下的大 PNG)时发送前再压一次
+    return file(u.data.length <= maxBytes ? u : await fitRef(u.data, u.data.length, maxBytes));
   }
   const live = await loadUser(user.id);
   if (!live) throw new UpstreamError("账户已被禁用或删除");
   const row = await loadVisibleImage(id, live);
   if (!row) throw new UpstreamError("参考图已被删除,或其所在相册对当前账户已不可见");
   const base = await hdBaseForRef(row).catch(() => null);
-  const e = await (base ? encodeRef(base) : encodeRef(derivedPath(row.id, "preview"))).catch(() => {
+  try {
+    const src = base ?? (await fs.readFile(derivedPath(row.id, "preview")));
+    return file(await fitRef(src, src.length, maxBytes));
+  } catch {
     throw new UpstreamError("参考图的预览尚未生成,请稍后重试");
-  });
-  return { name: `ref${index}.${e.ext}`, mime: e.mime, data: e.data };
+  }
 }
 
 /** 抽图相册里的全部图片(用户可见范围内) */
@@ -305,71 +309,78 @@ export async function createTask(body: Record<string, unknown>, user: AuthUser):
     return { ref: String(x.ref), name: String(x.name ?? "").slice(0, 200) };
   });
 
-  for (const r of fixedRefs) {
-    if (r.ref.startsWith("m:")) {
-      if (!(await loadVisibleImage(r.ref.slice(2), user))) throw E.badRequest("参考图不存在,或其所在相册对你不可见");
-    } else if (!(await fs.stat(uploadPath(r.ref.slice(2), user)).catch(() => null))) throw E.badRequest("上传的参考图已过期,请重新上传");
+  const pin = fixedRefs.filter((r) => r.ref.startsWith("u:")).map((r) => refKey(user.id, r.ref.slice(2)));
+  const pins = (state.pins ??= new Set());
+  pins.add(pin);
+  try {
+    for (const r of fixedRefs) {
+      if (r.ref.startsWith("m:")) {
+        if (!(await loadVisibleImage(r.ref.slice(2), user))) throw E.badRequest("参考图不存在,或其所在相册对你不可见");
+      } else if (!(await readUpload(r.ref.slice(2), user, true))) throw E.badRequest("上传的参考图已过期,请重新上传");
+    }
+
+    const poolAlbum = String(body.poolAlbum ?? "");
+    const poolRecursive = body.poolRecursive === true;
+    const perRound = int(body.perRound, 1, LIMITS.refsPerRequest, 1);
+    const rounds = int(body.rounds, 1, LIMITS.rounds, 1);
+    const targetAlbum = String(body.targetAlbum ?? "");
+    // 提前校验目标相册(不存在 / 只读时直接报错,而不是生成完才丢图)
+    await resolveTarget({ album: targetAlbum || null }, user);
+    if (targetAlbum) await resolveAlbum(targetAlbum, user); // 目标相册必须对自己可见
+    else if (!can(user, "browse.private")) throw E.badRequest("你无权查看「未归类」,请选择一个保存相册");
+
+    let drawn: RefInfo[][] = [];
+    if (poolAlbum) {
+      const pool = await poolOf(poolAlbum, poolRecursive, user);
+      if (!pool.length) throw E.badRequest("抽图相册里没有可用的图片");
+      drawn = drawRounds(pool, rounds, perRound);
+    }
+
+    const params: TaskParams = {
+      prompt,
+      model,
+      size,
+      quality: word(body.quality),
+      background: word(body.background),
+      outputFormat: word(body.outputFormat),
+      n: int(body.n, 1, LIMITS.n, 1),
+      extra,
+      rounds,
+      concurrency: int(body.concurrency, 1, LIMITS.concurrency, 2),
+      fixedRefs,
+      poolAlbum,
+      poolRecursive,
+      perRound,
+      targetAlbum,
+      saveNote: body.saveNote !== false,
+      profileId,
+      fallbackIds,
+      batch: body.batch === true,
+      targetCount: int(body.targetCount, 0, LIMITS.target, 0),
+    };
+    const task: TaskDto = {
+      id: randomBytes(12).toString("hex"),
+      createdAt: new Date().toISOString(),
+      status: "running",
+      ownerId: user.id,
+      ownerName: user.username,
+      params,
+      items: Array.from({ length: rounds }, (_, index) => ({
+        index,
+        status: "queued" as const,
+        refs: [...fixedRefs, ...(drawn[index] ?? [])].slice(0, LIMITS.refsPerRequest).map((r) => r.ref),
+        results: [],
+      })),
+    };
+    const list = await load();
+    list.unshift(task);
+    prune(list);
+    save();
+    void run(task, user);
+    return task;
+  } finally {
+    pins.delete(pin);
   }
-
-  const poolAlbum = String(body.poolAlbum ?? "");
-  const poolRecursive = body.poolRecursive === true;
-  const perRound = int(body.perRound, 1, LIMITS.refsPerRequest, 1);
-  const rounds = int(body.rounds, 1, LIMITS.rounds, 1);
-  const targetAlbum = String(body.targetAlbum ?? "");
-  // 提前校验目标相册(不存在 / 只读时直接报错,而不是生成完才丢图)
-  await resolveTarget({ album: targetAlbum || null }, user);
-  if (targetAlbum) await resolveAlbum(targetAlbum, user); // 目标相册必须对自己可见
-  else if (!can(user, "browse.private")) throw E.badRequest("你无权查看「未归类」,请选择一个保存相册");
-
-  let drawn: RefInfo[][] = [];
-  if (poolAlbum) {
-    const pool = await poolOf(poolAlbum, poolRecursive, user);
-    if (!pool.length) throw E.badRequest("抽图相册里没有可用的图片");
-    drawn = drawRounds(pool, rounds, perRound);
-  }
-
-  const params: TaskParams = {
-    prompt,
-    model,
-    size,
-    quality: word(body.quality),
-    background: word(body.background),
-    outputFormat: word(body.outputFormat),
-    n: int(body.n, 1, LIMITS.n, 1),
-    extra,
-    rounds,
-    concurrency: int(body.concurrency, 1, LIMITS.concurrency, 2),
-    fixedRefs,
-    poolAlbum,
-    poolRecursive,
-    perRound,
-    targetAlbum,
-    saveNote: body.saveNote !== false,
-    profileId,
-    fallbackIds,
-    batch: body.batch === true,
-    targetCount: int(body.targetCount, 0, LIMITS.target, 0),
-  };
-  const task: TaskDto = {
-    id: randomBytes(12).toString("hex"),
-    createdAt: new Date().toISOString(),
-    status: "running",
-    ownerId: user.id,
-    ownerName: user.username,
-    params,
-    items: Array.from({ length: rounds }, (_, index) => ({
-      index,
-      status: "queued" as const,
-      refs: [...fixedRefs, ...(drawn[index] ?? [])].slice(0, LIMITS.refsPerRequest).map((r) => r.ref),
-      results: [],
-    })),
-  };
-  const list = await load();
-  list.unshift(task);
-  prune(list);
-  save();
-  void run(task, user);
-  return task;
 }
 
 async function acquire() {
@@ -473,7 +484,8 @@ async function runItem(task: TaskDto, item: TaskItemDto, user: AuthUser, signal:
   try {
     const p = task.params;
     const refs: RefFile[] = [];
-    for (const [i, ref] of item.refs.entries()) refs.push(await readRef(ref, i, user));
+    const mb = Math.min((await listProfiles(user)).refMaxMB, REF_TOTAL_MB / Math.max(1, item.refs.length));
+    for (const [i, ref] of item.refs.entries()) refs.push(await readRef(ref, i, user, mb * 1024 * 1024));
     const base = await getConfig(user);
     const chain = [p.profileId ?? "", ...(p.fallbackIds ?? [])];
     let images: Buffer[] | null = null;
@@ -580,7 +592,7 @@ export async function deleteTask(id: string, user: AuthUser, opts: { purgeFiles?
   list.splice(list.indexOf(t), 1);
   save();
   // 任务没了:它独占的上传参考图立即删除
-  const mine = new Set(t.items.flatMap((i) => i.refs).filter((r) => r.startsWith("u:")).map((r) => `${ownerDir(t.ownerId ?? "")}/${r.slice(2)}.png`));
+  const mine = new Set(refKeys(t));
   if (mine.size) await sweepRefs(mine).catch(() => undefined);
   return { files };
 }

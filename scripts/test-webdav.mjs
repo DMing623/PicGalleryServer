@@ -261,6 +261,28 @@ try {
     await admin.del(`/albums/${code2}?media=move`).catch(() => undefined);
   }
 
+  s.section("级联可见性不越过挂载边界");
+  {
+    const name = "casc_" + Date.now().toString(36);
+    const u = await admin.post("/users", { username: name, password: "password-" + name, role: "curator" });
+    s.eq(u.status, 201, "创建 curator 账户");
+    const curator = await admin.login(name, "password-" + name);
+    const top = (await admin.post("/albums", { name: "级联父相册", visibility: "private" })).data.code;
+    s.eq((await admin.patch(`/albums/${mountedCode}`, { parent: top, visibility: "private" })).status, 200, "管理员把 WebDAV 挂载移到受管相册下");
+    s.eq((await curator.patch(`/albums/${mountedCode}`, { visibility: "public" })).status, 403, "curator 不能直接改 WebDAV 相册可见性");
+    let p = await curator.patch(`/albums/${top}`, { visibility: "public", cascade: true });
+    s.eq(p.status, 200, "curator 可以级联修改普通父相册");
+    s.ok((p.data?.cascadeSkipped ?? 0) >= 1, "响应给出被跳过的挂载相册数", String(p.data?.cascadeSkipped));
+    const vis = async (c) => (await admin.get(`/albums/${c}`)).data.visibility;
+    s.eq(await vis(mountedCode), "private", "WebDAV 挂载未被级联公开");
+    s.eq(await vis(childCode), "private", "WebDAV 子相册未被级联公开");
+    p = await admin.patch(`/albums/${top}`, { visibility: "public", cascade: true });
+    s.eq(await vis(mountedCode), "public", "有 album.mount 时级联包含 WebDAV 相册");
+    await admin.patch(`/albums/${mountedCode}`, { parent: null, visibility: "private" });
+    await admin.del(`/albums/${top}?media=move`);
+    await admin.del(`/users/${u.data.id}`);
+  }
+
   s.section("删除相册");
   r = await admin.del(`/albums/${childCode}?media=move`);
   s.ok([200, 204].includes(r.status), "删除子相册", String(r.status));

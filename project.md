@@ -94,7 +94,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 |---|---|---|---|
 | `__pgsQueue2` | `server/queue.ts` | 单点准入调度器 `Scheduler`(`admission.ts`:类别分池 + 软内存预算 + 老化 + HD 队列)、探测中集合、重试计数与退避定时器 `retryTimers`、`dirty` 集合、统计与已注册 `limiter` | 重启后 `ensureReady()` 先清 `tmp/`、识别崩溃中断记录(`processing_started_ms`),再把其余 `status='pending'`(最多 20000 条)重新入队;多实例会重复处理 |
 | `__pgsLock` / `__pgsAls` | `server/instance-lock.ts`、`server/log.ts` | 单实例锁心跳与冲突信息;请求级 requestId 上下文 | 重启后重新抢锁(45 秒无心跳视为过期) |
-| `__pgsImagegen` | `server/imagegen/tasks.ts` | 生图任务列表(落盘 `DATA_DIR/imagegen/tasks.json`)、各任务的 AbortController、全局并发计数 | 重启后历史任务从文件恢复,未完成的标记「已中断」可手动重试;多实例会互相覆盖记录 |
+| `__pgsImagegen` | `server/imagegen/tasks.ts` | 生图任务列表(落盘 `DATA_DIR/imagegen/tasks.json`)、各任务的 AbortController、全局并发计数、创建中任务钉住的参考图 `pins` | 重启后历史任务从文件恢复,未完成的标记「已中断」可手动重试;多实例会互相覆盖记录 |
 | `__pgsMetrics` | `server/metrics.ts` | 1 秒采样器:最近 10 分钟峰值 RSS/anon 滑动窗口、事件循环延迟直方图、动态内存压力状态(`pressure.ts`) | 重启即清零 |
 | `__pgsHd` | `server/hd/cache.ts` | HD 基图与游客水印成品缓存索引(含 LRU 时间)、失效代数 `gen`、统计 | 首次访问时重扫缓存目录重建;多实例会各自淘汰、容量记账不一致 |
 | `__pgsVideoCache` | `server/media/faststart.ts` | 视频 Fast Start 派生缓存索引(`cache/video/`)、失效代数 `gen`、已知原生 Fast Start 集合 `native`、需 moov 规范化的集合 `patched`(含修补后 moov 缓冲,总量 ≤64MB,LRU 丢弃后按需重建)、在途任务 `inflight`、重试状态表 `tasks`、统计 | 首次访问时重扫目录重建;多实例会各自淘汰或重复封装 |
@@ -144,7 +144,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 ├─ scripts/                           测试、一致性校验与基准套件(详见 scripts/TESTING.md 与 scripts/bench/README.md):
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs  unit/secret.test.mjs
-│    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs
+│    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs  unit/ref-fit.test.mjs
 │    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
 │    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限、静默刷新尾部对账)  unit/perf-boot.test.mjs(网络慢判定规则与内联脚本一致)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
 │    test-similar.mjs(找相似端到端:上传合成图与变体 → 索引 → 排名 / 分页 / 可见性 / 错误码)
@@ -224,7 +224,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ imagegen/                   生图工作台服务端(§6.17):
    │   │   ├─ config.ts               接口地址规范化与配置读写(pgs_settings key="imagegen",API Key 加密保存)
    │   │   ├─ client.ts               OpenAI 兼容客户端(node:http/https):models / images/generations / images/edits
-   │   │   └─ tasks.ts                任务队列、并发、参考图处理与相册抽图、结果入库、任务落盘
+   │   │   ├─ tasks.ts                任务队列、并发、参考图存储 / 清理与相册抽图、结果入库、任务落盘
+   │   │   └─ fit.ts                  参考图按大小上限整形(超限转高清预览、去元数据),纯函数
    │   ├─ api/imagegen.ts             /imagegen/*(§8.16)
    │   ├─ prompts/                    Prompt 记录服务端(§6.18):store.ts(按账户读写 .md)、transfer.ts(ZIP 导出 / 导入)
    │   ├─ api/prompts.ts              /prompts*(§8.17)
@@ -477,7 +478,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
 | `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
 | `media.purge` | 物理删除源文件(含黑名单彻底删除) | admin | ✗ |
-| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册与 WebDAV 相册(`storage=webdav`)不能改 `readonly`/可见性/层级/级联(需 `album.mount`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
+| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册与 WebDAV 相册(`storage=webdav`)不能改 `readonly`/可见性/层级/级联(需 `album.mount`);从父相册 `cascade` 时同样跳过这些子相册(判定统一用 `albums.ts#isMountBoundary`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
 | `album.mount` | 挂载目录、目录浏览、扫描、服务器路径导入、详情里看存储路径/哈希、移除挂载相册 | admin | ✗ |
 | `notice.publish` | 发布/编辑/删除站点通知 | manager | ✗ |
 | `status` | 系统状态、安全事件 | manager | ✗ |
@@ -540,7 +541,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 
 **pgs_download_keys**:`id` `key_hash`(SHA-256,唯一) `hint`(前 2 位 + `*`) `label` `expires_at`(null=永不) `created_by` `created_at` `last_used_at` `use_count` `media_id`(**非空 = 单文件临时密钥**,只对该媒体 id 有效;空 = 管理员全局密钥) `plain_key`(仅单文件密钥保存明文,供管理员在详情页随时查看链接;全局密钥永远为空、只存哈希)。
 
-**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有四个 key:`"imagegen"`(生图接口 `{profiles[{id,name,baseUrl,apiKey(AES-GCM 密文),models[]}], activeId, model, timeoutSec}`;旧版单配置字段首次读取时自动迁移为名为「默认」的配置)、`"permissions"`(权限矩阵覆盖项,见 §4.5)、`"webdav"`(WebDAV 挂载连接列表,凭据 AES-GCM 加密,见 `storage/webdav.ts`)与 `"site"`,其中 `site` 内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
+**pgs_settings**:`key`(PK) `value`(jsonb) `updated_at`。有四个 key:`"imagegen"`(生图接口 `{profiles[{id,name,baseUrl,apiKey(AES-GCM 密文),models[]}], activeId, model, timeoutSec, refMaxMB}`;旧版单配置字段首次读取时自动迁移为名为「默认」的配置)、`"permissions"`(权限矩阵覆盖项,见 §4.5)、`"webdav"`(WebDAV 挂载连接列表,凭据 AES-GCM 加密,见 `storage/webdav.ts`)与 `"site"`,其中 `site` 内容为 `SiteSettings`(见 `server/settings.ts`):`siteName, theme{preset,mode,accent,background}, splash{enabled,mode,url,durationMs,title,subtitle}, iconVersion, iconMime, guestBrowse, timezone, gate{enabled,games[],level,passHours,sequence[],epoch}`(`gate.sequence` 是机密,**绝不进入 `publicSite()` / `/gate/info`**)。
 
 **pgs_notices**(站点通知):`id`(PK) `title` `body`(Markdown 原文) `pinned` `created_by` `created_by_name`(用户名快照) `created_at` `updated_at`;索引 `created_at`。发布需要 `notice.publish`(admin / manager)。
 
@@ -979,13 +980,13 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 | 接口 | 说明 |
 |---|---|
 | GET `/imagegen/config` | 当前配置(不含 Key 明文) |
-| PUT `/imagegen/config` | 保存 `{activeId?, model?, timeoutSec?}`;兼容旧字段 `baseUrl/apiKey/clearKey`(作用于当前配置) |
+| PUT `/imagegen/config` | 保存 `{activeId?, model?, timeoutSec?, refMaxMB?}`(`refMaxMB` = 参考图大小上限,0.5–30,默认 4,超出范围 400);兼容旧字段 `baseUrl/apiKey/clearKey`(作用于当前配置) |
 | POST `/imagegen/profiles` | 新增 / 更新配置 `{id?, name?, baseUrl, apiKey?, clearKey?, models?(数组或逗号分隔串), activate?}`,返回完整配置 |
 | DELETE `/imagegen/profiles/:id` | 删除配置 |
 | POST `/imagegen/models/all` | 统一模型列表:返回 `{groups:[{profileId,name,models,source:manual\|remote,error?}]}`;手填了模型名的配置直接列出,没填的并行请求各自的 `/models` |
 | POST `/imagegen/models` | 拉取某配置(`profileId`,缺省=当前)的模型列表;可带未保存的 `{baseUrl, apiKey}` 测试 |
-| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB;每账户最多保留 120 张) |
-| GET `/imagegen/refs/:id` | 预览已上传的参考图 |
+| POST `/imagegen/refs` | 上传参考图(multipart,单张 ≤30MB;每账户最多保留 200 张),返回 `{refs:[{ref,name,hd}]}`,`hd=true` 表示超过 `refMaxMB` 或长边 >4096,已转高清预览 |
+| GET `/imagegen/refs/:id` | 已上传参考图的缩略图(长边 ≤480);`?full=1` 取实际发送的那一份 |
 | GET `/imagegen/tasks` | 任务列表与进度 |
 | POST `/imagegen/tasks` | 创建任务 `{prompt, model, size, quality, background, outputFormat, n, extra, rounds, concurrency, fixedRefs[], poolAlbum, poolRecursive, perRound, targetAlbum, saveNote, profileId?, fallbackIds[], batch, targetCount}` |
 | POST `/imagegen/tasks/:id/cancel` | 取消进行中的任务 |
@@ -1103,6 +1104,7 @@ curl $A -X POST $B/blocklist/<bid>/restore        # 解除黑名单并重生成�
 
 | 常量 | 值 | 位置 | 影响 |
 |---|---|---|---|
+| 生图参考图 | 默认上限 4MB(账户可调 0.5–30);单次请求合计 ≤64MB;原分辨率长边 ≤4096、高清预览长边 ≤2048;未使用的上传 6h 清理;历史每账户 1+5 条、批量 5 条 | `lib/imagegen.ts`、`server/imagegen/fit.ts`、`tasks.ts` |
 | `sequentialRead` | true(派生图) | `media/derive.ts` | 流式读取降低常规格式峰值 |
 | 找相似(`server/similar`) | 内存索引预算 = 内存上限 3%(8~96MB),每图 24B;粗筛阈值 64 位前缀距离 ≤22,候选 ≤400,结果 ≤200;流式扫描每页 4000、预算 2.5s(压力 high 1.2s);排名缓存 90s、≤40 条;接口 60 次/分钟;索引器批量 4~48(AIMD)、启动延迟 30s、空闲 5 分钟轮询 | `server/similar/index.ts`、`lib/phash.ts` | 无环境变量:全部按内存上限 / 图片数 / 压力状态自动分档 |
 | 相册对比(`similar/compare.ts`) | 每侧 ≤10000 张;就地补指纹 ≤600 / 次;像素复核 ≤4000 对(分块差 >22 或均差 >10 视为差分);结果 >256KB 写 `DATA_DIR/reports/`(24h);限流 10 次/分钟 |
