@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {
   albumDetail, albumStatus, browseDirs, createManaged, detectMountRoots, deleteAlbum, listAlbums, mountDir, scanAlbum, scanStates, loadTree,
-  resolveAlbum, setAlbumOrder, unsortedCount, isDavAlbum, davParentOf, updateAlbum, visibleIds, mountWebdav,
+  resolveAlbum, setAlbumOrder, unsortedCount, isDavAlbum, isMountBoundary, davParentOf, updateAlbum, visibleIds, mountWebdav,
 } from "../albums";
 import { migrateDerivedToRemote } from "../storage/derived-remote";
 import { derivedPath } from "../media/derive";
@@ -107,13 +107,14 @@ route("PATCH", "/albums/:code", "album.manage", async (ctx) => {
   const mayMount = can(ctx.user, "album.mount");
   // 挂载相册的 只读 / 可见性 / 层级 / 级联 属于「挂载服务器目录」的安全边界:没有 album.mount 不能改
   // WebDAV 挂载落库为 kind=managed/storage=webdav,同样属于挂载边界(否则 curator 可关只读/改公开/写入用户云盘)
-  if ((album.kind === "mounted" || isDavAlbum(album)) && !mayMount) {
+  if (isMountBoundary(album) && !mayMount) {
     for (const k of ["readonly", "visibility", "parent", "cascade"]) {
       if (patch[k] !== undefined) throw E.forbidden(`修改挂载相册的 ${k} 需要「挂载服务器目录」权限`);
     }
   }
-  await updateAlbum(ctx.params.code, patch, { canMount: mayMount });
-  return albumDetail(ctx.params.code, ctx.user);
+  const { cascadeSkipped } = await updateAlbum(ctx.params.code, patch, { canMount: mayMount });
+  const detail = await albumDetail(ctx.params.code, ctx.user);
+  return cascadeSkipped ? { ...detail, cascadeSkipped } : detail;
 });
 
 /** 设置文件夹序号:body { order },同级里序号 ≥ order 的其它文件夹自动 +1 */

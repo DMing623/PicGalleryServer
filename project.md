@@ -477,7 +477,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | `media.edit` | 备注、重命名、移动、批量移动、重处理、视频缓存留存 | editor | ✗ |
 | `media.delete` | 删除文件(只排除进黑名单)、黑名单恢复/清理、清理疑似损坏文件 | curator | ✗ |
 | `media.purge` | 物理删除源文件(含黑名单彻底删除) | admin | ✗ |
-| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册与 WebDAV 相册(`storage=webdav`)不能改 `readonly`/可见性/层级/级联(需 `album.mount`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
+| `album.manage` | 创建/改/删受管相册、改可见性;**对挂载相册与 WebDAV 相册(`storage=webdav`)不能改 `readonly`/可见性/层级/级联(需 `album.mount`);从父相册 `cascade` 时同样跳过这些子相册(判定统一用 `albums.ts#isMountBoundary`)**;删除相册时 `media=delete` / `purge=1` 另需 `media.purge` | curator | ✗ |
 | `album.mount` | 挂载目录、目录浏览、扫描、服务器路径导入、详情里看存储路径/哈希、移除挂载相册 | admin | ✗ |
 | `notice.publish` | 发布/编辑/删除站点通知 | manager | ✗ |
 | `status` | 系统状态、安全事件 | manager | ✗ |

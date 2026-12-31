@@ -663,7 +663,10 @@ async function main() {
           // --order N:设置同级序号(该文件夹取 N,同级序号 ≥ N 的其它文件夹自动 +1)
           if (flags.order !== undefined) await call("POST", `/albums/${encodeURIComponent(a1)}/order`, { order: Number(flags.order) });
           if (!Object.keys(patch).length && flags.order !== undefined) return out(await call("GET", `/albums/${encodeURIComponent(a1)}`));
-          return out(await call("PATCH", `/albums/${encodeURIComponent(a1)}`, patch));
+          const res = await call("PATCH", `/albums/${encodeURIComponent(a1)}`, patch);
+          // 提示走 stderr,不污染 --json 的标准输出
+          if (res?.cascadeSkipped) console.error(`提示:级联跳过了 ${res.cascadeSkipped} 个挂载 / WebDAV 相册(需要「挂载服务器目录」权限)`);
+          return out(res);
         }
         case "rm": {
           // C4:--purge 会物理删除源文件(挂载相册仅当 --delete-media --purge 同时给出;WebDAV 子相册会删云端目录),必须 --yes 确认

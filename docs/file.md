@@ -187,6 +187,7 @@
 - `createManaged`:先 `mkdir` 后 `insert`,insert 失败回滚目录;`cleanName` 过滤控制字符(NUL 曾触发 PG 22021 并留孤儿目录)。
 - `mountDir` / `mountWebdav`:把服务器绝对路径或 WebDAV 目录登记为相册;子目录扫描时自动建嵌套子相册;`assertMountAllowed(abs)`(先 `realpath`,受 `ALLOWED_MOUNT_ROOTS` 约束,留空时允许数据目录 + `/photos /mnt /media /srv /home /volume1`)。
 - `updateAlbum(code, patch, {canMount})`:`cascade:true` 时可见性级联到子孙;改 `parent` 会真正搬移受管相册的服务器目录(`relocateManagedAlbum`,同步子树内全部 `local` 媒体与黑名单记录的 `storage_key`);挂载相册只改层级链接,不动服务器目录。
+  - 级联与 `PATCH` 路由共用 `isMountBoundary(a)`(`kind=mounted` 或 `storage=ext|webdav`)。**不要只按 `kind` 判断挂载**:WebDAV 相册是 `kind=managed`。`canMount` 不传按无权限处理;返回 `{cascadeSkipped}`。
 - `deleteAlbum(code, {media:"move"|"delete", purge, user})`:受管相册 `media=move` 把文件搬到父相册目录(根级进 `_inbox`)并更新 `storage_key`;挂载相册删除只解除登记(子文件夹相册会被写成一条 `kind='folder'` 黑名单);WebDAV 只删登记。
   - 删除前经 `lockScansForDelete` 等待自身 / 父子 / 路径重叠相册的扫描结束(≤60s,超时 409)并占住扫描锁:挂载后首次扫描在后台运行,直接删除会漏掉未入库的文件,使 `purge` 报成功但源文件仍在。
 - `deleteMediaByIds(ids, purge, {user, block})`:

@@ -114,7 +114,7 @@ node cli/pgs.mjs status
 | `album info <code>` / `album status <code>` | — | 详情 / 扫描状态 |
 | `album create <名称>` | `--parent <code>`, `--public`, `--storage local\|webdav\|ext` | 默认私有 |
 | `album mount <绝对路径>` | `--name`, `--parent`, `--public`, `--no-recursive`, `--no-readonly` | 挂载服务器目录(**需 `album.mount`**;默认递归、只读) |
-| `album set <code>` | `--name`, `--public`, `--private`, `--cascade`, `--parent <code>\|root`, `--readonly`, `--no-readonly`, `--pin`, `--unpin`, `--order N` | `--cascade` 可见性级联到子孙;`--order` 调同级序号 |
+| `album set <code>` | `--name`, `--public`, `--private`, `--cascade`, `--parent <code>\|root`, `--readonly`, `--no-readonly`, `--pin`, `--unpin`, `--order N` | `--cascade` 可见性级联到子孙(无 `album.mount` 时跳过挂载 / WebDAV 子相册并在 stderr 提示);`--order` 调同级序号 |
 | `album rm <code>` | `--delete-media`, `--purge` | 默认把文件移到上级;`--delete-media` 连删、`--purge` 物理删(**需 `media.purge`**) |
 | `album scan <code>` | `--wait` | 重扫挂载目录 |
 | `upload <文件/目录…>` | `--album <code>` \| `--dir <绝对路径>`, `--storage`, `-c <并发>`, `--duplicate skip\|keep`, `--keep-name`, `--note`, `--chunk-mb N`, `-r/--recursive`, `--dry-run` | 目录默认只取第一层,`-r` 递归;大于分片阈值自动分片;先按 SHA-256 查重 |
@@ -231,7 +231,7 @@ node cli/pgs.mjs key file <id> --ttl 24h
 | `GET /fs/roots` | album.mount | — | 可挂载根 + 挂载卷(含 fstype/剩余空间) |
 | `GET /albums/:code` | public | — | 相册详情(含 `siblings/coverId/effectivePublic/rootPath?`) |
 | `GET /albums/:code/status` | public | — | 扫描状态 |
-| `PATCH /albums/:code` | album.manage | body `{name?, description?, visibility?, cascade?, readonly?, parent?(null=root), pinned?, coverId?, sortOrder?}` | 挂载相册的 `readonly/visibility/parent/cascade` 另需 `album.mount` |
+| `PATCH /albums/:code` | album.manage | body `{name?, description?, visibility?, cascade?, readonly?, parent?(null=root), pinned?, coverId?, sortOrder?}` | 挂载 / WebDAV 相册的 `readonly/visibility/parent/cascade` 另需 `album.mount`;对普通父相册 `cascade` 时,无 `album.mount` 会跳过子树里的挂载 / WebDAV 相册,响应附带 `cascadeSkipped`(跳过个数,为 0 时不返回) |
 | `POST /albums/:code/order` | album.manage | body `{order}` | 同级序号 ≥ order 的自动 +1 |
 | `DELETE /albums/:code` | album.manage | `?media=move\|delete`(默认 move), `?purge=1` | `purge` 或受管相册 `media=delete` 需 `media.purge`;挂载相册移除需 `album.mount`;相关扫描进行中会先等待其结束,超过 60 秒返回 409 |
 | `POST /albums/:code/scan` | album.mount | `?recursive=1`(默认), `?wait=1` | `wait` 同步返回结果,否则后台启动并返回 `{started,state}`;扫描冲突 409 |
