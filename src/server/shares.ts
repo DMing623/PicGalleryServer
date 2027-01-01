@@ -6,6 +6,7 @@ import { media, shares } from "@/db/schema";
 import { albumDtos, breadcrumbs, descendants, loadTree, resolveAlbum, type AlbumRow } from "./albums";
 import { hashPassword, issueStreamToken, signToken, verifyPassword, verifyToken, type AuthUser } from "./auth";
 import { config } from "./config";
+import { iconTag } from "./default-icon";
 import { E } from "./http";
 import { baseUrl, getVisible } from "./media/service";
 import { randomId } from "./media/types";
@@ -280,7 +281,7 @@ function currentAlbum(s: OpenShare, code: string | null): AlbumRow {
 
 export async function shareInfo(s: OpenShare, code: string | null) {
   const site = await getSite();
-  const base = { siteName: site.siteName, iconUrl: `/api/v1/branding/icon?v=${site.iconVersion}`, expiresAt: s.row.expiresAt, kind: s.row.kind as "album" | "media", allowDownload: s.row.allowDownload, only: s.row.only };
+  const base = { siteName: site.siteName, iconUrl: `/api/v1/branding/icon?v=${iconTag(site.iconVersion)}`, expiresAt: s.row.expiresAt, kind: s.row.kind as "album" | "media", allowDownload: s.row.allowDownload, only: s.row.only };
   const token = s.row.token;
   if (s.row.kind === "media") {
     const r = await shareMedia(s, s.row.mediaId ?? "");

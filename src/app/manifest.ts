@@ -2,6 +2,7 @@
 import type { MetadataRoute } from "next";
 import { manifestThemeColor } from "@/lib/theme";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
+import { iconTag } from "@/server/default-icon";
 import { ensureReady } from "@/server/ready";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
   } catch {
     /* 数据库不可用时使用默认值 */
   }
-  const v = s.iconVersion;
+  const v = iconTag(s.iconVersion);
   return {
     id: "/",
     name: s.siteName,

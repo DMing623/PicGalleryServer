@@ -9,6 +9,7 @@ import { PwaRegister } from "@/components/Pwa";
 import Splash from "@/components/Splash";
 import { PERF_BOOT_SCRIPT } from "@/lib/perf-boot";
 import { themeBarColors, themeCss } from "@/lib/theme";
+import { iconTag } from "@/server/default-icon";
 import { DEFAULT_SITE, getSite } from "@/server/settings";
 import { ensureReady } from "@/server/ready";
 import { pageAccess } from "@/server/page-access";
@@ -27,13 +28,14 @@ async function site() {
 
 export async function generateMetadata(): Promise<Metadata> {
   const s = await site();
-  const icon = `/api/v1/branding/icon?v=${s.iconVersion}`;
+  const v = iconTag(s.iconVersion);
+  const icon = `/api/v1/branding/icon?v=${v}`;
   return {
     title: s.siteName,
     description: "自托管图片与视频相册服务",
     applicationName: s.siteName,
     manifest: "/manifest.webmanifest",
-    icons: { icon, shortcut: icon, apple: `/pwa-icon/180.png?v=${s.iconVersion}` },
+    icons: { icon, shortcut: icon, apple: `/pwa-icon/180.png?v=${v}` },
     appleWebApp: { capable: true, title: s.siteName, statusBarStyle: "black-translucent" },
     formatDetection: { telephone: false },
   };
