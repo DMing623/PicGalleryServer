@@ -520,7 +520,7 @@
 
 ### 9.3 `admin.ts` / `blocklist.ts` / `permissions.ts` / `notices.ts` / `jobs.ts`
 
-- `api/admin.ts`:密钥(建/列/删/按值吊销/校验/单文件密钥)、用户(列表/建/改/删,含**垂直越权校验** `assertAdminTarget`:非 admin 只能操作**严格低于**自己称号的账户,且不能改自己角色/禁用自己/删自己;env 管理员角色与密码不可改)、健康检查、系统状态、队列、损坏文件与清理。
+- `api/admin.ts`:密钥(建/列/删/按值吊销/校验/单文件密钥)、用户(列表/建/改/删,含**垂直越权校验** `assertAdminTarget`:非 admin 只能操作**严格低于**自己称号的账户,且不能改自己角色/禁用自己/删自己;env 管理员角色与密码不可改)、健康检查、系统状态、版本更新检测(`server/update-check.ts` 查 GHCR `latest` OCI 标签并回落 `main/VERSION`)、队列、损坏文件与清理。
 - `api/blocklist.ts`:列表/恢复/彻底删除/清理失效记录。
 - `api/permissions.ts`:读/整张保存/恢复默认(仅 `perms`,固定 admin);保存/恢复都写安全日志。
 - `api/notices.ts`:读(public)/未读/已读/发布/编辑/删除。

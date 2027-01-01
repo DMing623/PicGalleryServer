@@ -87,6 +87,7 @@ const OPTIONS = {
   batch: { type: "string" },
   to: { type: "string" },
   media: { type: "string" },
+  force: { type: "boolean" },
   version: { type: "boolean", short: "v" },
   help: { type: "boolean", short: "h" },
 };
@@ -406,6 +407,7 @@ const HELP = `PicGalleryServer CLI ${VERSION}
   logout [--all]                               删除本地保存的令牌;--all 同时让该账户所有设备的令牌失效
   status                                       系统状态(队列/空间/工具)
   status queue [--watch]                       队列状态(可 2 秒刷新)
+  update-check [--force]                       检测 GitHub main 最新镜像版本(需 settings 权限)
   album list [--tree] [--parent 代码]          相册列表 / 树
   album info <code> | album status <code>      相册详情 / 状态
   album create <名称> [--parent 代码] [--public] [--storage local]
@@ -587,6 +589,8 @@ async function main() {
         }
       }
       return out(await call("GET", "/status"));
+    case "update-check":
+      return out(await call("GET", `/system/update${qs({ force: flags.force ? 1 : "" })}`));
     case "upload":
       return upload(pos.slice(1));
     case "import":

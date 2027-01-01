@@ -110,6 +110,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 | 模块级 `comparing` | `api/similar.ts` | 同一时间只允许一个相册对比 | 多实例各自限一个 |
 | `__pgsJobs` | `server/archive/jobs.ts` | 任务实时进度 `live`(每 2 秒节流落库)、中止句柄 `aborts`、串行泳道 `lanes`(extract / pack / fetch 各一条) | 重启后进度以数据库为准;`maintenance.ts#recoverJobs` 把 queued/running 的解压(压缩包仍在)与打包重新入队;多实例会重复执行 |
 | `__pgsScan` / `__pgsScanLocks` | `server/albums.ts` | 扫描状态、同目录并发扫描锁 | 状态丢失;多实例可同时扫同一目录 |
+| `__pgsUpdateCheck` | `server/update-check.ts` | GHCR `main` 镜像与 GitHub 版本检测缓存(30 分钟 TTL / 15 秒强制刷新冷却 / 在途合并) | 重启清零 |
 | `__pgsReady` | `server/ready.ts` | 初始化 Promise | — |
 | `__pgsDb` / `__pgsPool` / `__pgsSqlite` | `db/index.ts`、`db/bootstrap.ts` | drizzle 实例、pg 连接池、SQLite 句柄 | — |
 | 模块级 Map/Set | `albums.ts`(树缓存、统计缓存、`moveLocks`)、`blocklist.ts`(外部键缓存)、`auth.ts`(Basic/用户缓存、登录失败计数)、`media/ingest.ts`(`withHashLock`)、`media/derive.ts`(`localHints`、`heicGate`、`heicHdGate`、`videoGate`)、`hd/service.ts`(`inflight`、`gate`)、`hd/watermark.ts`(`layerCache`) | 见各节 | 全部随进程丢失 |
@@ -145,7 +146,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 │    fetch-samples.mjs  lib/harness.mjs  test-e2e.mjs  test-archive.mjs  test-cli.mjs  test-hd.mjs  test-media.mjs  test-matrix.mjs
 │    test-unit.mjs  unit/admission.test.mjs  unit/cgroup.test.mjs  unit/estimate.test.mjs  unit/headers.test.mjs  unit/ip-guard.test.mjs  unit/sniff.test.mjs  unit/markdown.test.mjs  unit/webp.test.mjs  unit/webpmeta.test.mjs  unit/anim.test.mjs  unit/mp4.test.mjs  unit/moovpatch.test.mjs  unit/playback-plan.test.mjs  unit/tzday.test.mjs  unit/gate.test.mjs  unit/async-cache.test.mjs  unit/album-totals.test.mjs  unit/secret.test.mjs
 │    test-imagegen.mjs(生图端到端,自带 mock 接口)  unit/imagegen.test.mjs  unit/ref-fit.test.mjs
-│    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)
+│    unit/prompts.test.mjs(Prompt 记录:md / XML 往返、分支树筛选、导入合并)  unit/update-check.test.mjs(semver 解析与比较)
 │    unit/gallery-window.test.mjs(图库数据窗口:淘汰头/尾页后版面逐像素一致、视口保护、页账目、5000 张连续浏览上限、静默刷新尾部对账)  unit/perf-boot.test.mjs(网络慢判定规则与内联脚本一致)  unit/phash.test.mjs(pHash:分块前缀兼容、变体距离、块数选择)
 │    test-similar.mjs(找相似端到端:上传合成图与变体 → 索引 → 排名 / 分页 / 可见性 / 错误码)
 │    webdav-instabox.sh(在 InstaBox 上用 hacdias/webdav 部署测试 WebDAV 并发布公网地址)  webdav-samples.mjs(生成示例图片)  test-webdav.mjs(WebDAV 挂载端到端,自带最小 WebDAV 服务)  test-webdav-live.mjs(真机 WebDAV 冒烟:http/https、视频 Range、容量拆分、拉黑)
@@ -199,6 +200,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ markdown.ts                 零依赖 Markdown 渲染(先整体 HTML 转义再替换,链接协议白名单;生成的 <a>/<img> 用占位符保护,避免 URL 中的 _ * 被强调规则改写)
    │   ├─ prompts.ts                  Prompt 记录纯逻辑(前后端共用):上限、标签清洗、筛选与分支树、.md / XML 格式、导入合并计划 `planImport`
    │   ├─ perms.ts                    称号 `Actor/Role`、功能 `Perm` 的静态定义:`ACTOR_DEFS`(称号简介)、`PERM_DEFS`(功能简介/详情/默认最低称号/是否允许游客/是否仅管理员)、`GROUP_DEFS`、`lockReason`、`defaultMatrix`;服务端与「权限管理」页共用
+   │   ├─ semver.ts                   轻量语义化版本号解析与比较(`parseSemver`/`compareSemver`)
    │   └─ meta-labels.ts              元数据字段中文标签表(决定 UI 显示哪些字段)
    ├─ server/                         **全部服务端逻辑**(详见 §6)
    │   ├─ config.ts                   环境变量解析入口,导出 config、dirs 与 ensureWritableFontCache()(含 config.media.*、config.hd.*)
@@ -213,6 +215,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ auth.ts                     `can()/permsOf()`(按权限矩阵判定)、密码哈希、令牌(会话/播放/HD 共用 signToken)、请求鉴权、env 管理员同步、登录限流
    │   ├─ permissions.ts              权限矩阵运行时:内存常驻(`__pgsPerms`)+ 读写 `pgs_settings.permissions`;`permsFor/actorCan/currentMatrix/normalizeMatrix/savePermissions/resetPermissions/loadPermissions`
    │   ├─ settings.ts                 站点设置(单 JSON,key="site")读写与校验、publicSite()、isValidTimezone()
+   │   ├─ update-check.ts             检测 GitHub `main` 最新镜像(`ghcr.io/dming623/picgalleryserver:latest` OCI 标签,回落 `main/VERSION`)并比较版本
    │   ├─ default-icon.ts             内置默认站点图标(纯矢量 SVG 字符串 `DEFAULT_ICON`)
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
    │   ├─ album-totals.ts             按可见范围迭代汇总相册子树的媒体数和体积
@@ -387,7 +390,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
            ├─ GateTab.tsx             入口设置:开关、小游戏勾选、难度 1~4、通行证时长、星座暗号序列编辑器(预览会触发各星座动画)、撤销所有游客通行证
            ├─ ShareTab.tsx            分享:打包进度(被观察时轮询)、文件夹明细、明文直链可反复复制、有效期修改、过期清除记录
            └─ SystemTab.tsx           系统状态面板(3 秒轮询,上一次未返回不再发新请求;慢统计项显示「统计中…」)+ 时区 + 疑似损坏文件 + 重处理按钮
-           ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
+           ├─ AboutTab.tsx            设置 →「关于」:项目 GitHub 链接(可点击跳转)、版本号、main 镜像最新版本检测提醒(`GET /system/update` + 升级命令复制)、高清预览水印开关 + 自定义水印内容(留空 = 默认域名 + GitHub 地址);走 PUT /settings 的 `watermark` 补丁
        (另)prompts/                PromptLibrary.tsx(记录页,顶部「返回设置」)、shared.tsx(数据加载 / 筛选栏 / 分支树 / 复制 / 标签输入)、
                                    dialogs.tsx(编辑器、生图页导入弹窗与「保存到记录」)、handoff.ts(记录页 → 工作台的单次交接)
            (另)OtherTab.tsx           设置 →「其他」(需 imagegen):生图工作台与 Prompt 记录入口;工作台组件在 components/studio/:
@@ -840,6 +843,7 @@ thumb → 32×32 灰度 → DCT → **每 64 个系数一块、各块按本块�
 | GET `/health/ready` | public | readiness:数据库连通 + `DATA_DIR` 可写 + 磁盘剩余 + 启动配置安全检查(`config`);不满足返回 503。环境变量拼写错误 / 越界钳制不影响就绪,但会出现在 `data.configWarnings`(同样打印在启动日志 `[config]`) |
 | GET `/status` | status | 版本、运行时长、计数、队列(含类别池 `byClass`、各闸门 `gates`、预算准入 `admission` 与压力状态 `pressure`)、`hd` 与 `videoCache` 缓存统计、`playback`(Range 自检:`streamRequests/mediaElementRequests/missingRange/lastMissingAt/rangeVerdict`)、工具可用性、`memory` (`{rss,heapUsed,heapTotal,external,arrayBuffers,maxRss,peak10m,cgroup}`)、`sharp` (`{cache,counters,concurrency}`)、`eventLoop` (`{p99Ms,maxMs}`)、磁盘、关键配置与预算推导(结果缓存 5 秒;同一时刻只允许一个在算)。`storage` 里的慢项(derived/cache 目录体积、WebDAV 按连接聚合与服务器配额)由 `admin.ts#slow()` **后台刷新、请求最多等 800ms**,未就绪时 `derivedBytes/cacheBytes` 为 `null`、`webdav.quotaPending=true`,前端显示「统计中…」(v1.6.20 修复 3 秒轮询导致遍历堆积、反代 524);没有 WebDAV 连接时完全不触碰 WebDAV 逻辑 |
 | GET `/status/queue` | status | `{concurrency,running,waiting,probing,done,failed,rejected,retrying,byClass,gates,admission,pressure}` |
+| GET `/system/update` | settings | 检测 GitHub `main` 最新镜像(`ghcr.io/dming623/picgalleryserver:latest`)版本,`?force=1` 绕过 30 分钟缓存(15 秒冷却),返回 `{currentVersion,latestVersion,hasUpdate,source,imageTag,imageDigest,imageCreatedAt,revision,releaseUrl,checkedAt,error}` |
 | GET `/status/corrupt` | status | 疑似损坏文件(已排除 `[LIMIT]`/`[INTERRUPTED]`):`{count, items[≤20], autoPurgeHours, purgeInSec}` |
 | POST `/status/corrupt/purge` | media.delete | 清理疑似损坏文件,body `{ids?}`(空 = 全部损坏项);仅 local 且调用者具备 `media.purge` 时连源文件删除,WebDAV / 挂载目录 / 无 `media.purge` 只删登记并加入删除黑名单(绝不删远端) |
 

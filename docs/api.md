@@ -110,6 +110,7 @@ node cli/pgs.mjs status
 | `logout` | `--all` | 删本地令牌;`--all` 同时让该账户所有设备失效 |
 | `status` | — | 队列/空间/工具 |
 | `status queue` | `--watch` | 队列状态,`--watch` 每 2 秒刷新 |
+| `update-check` | `--force` | 检测 GitHub `main` 最新镜像版本(`?force=1`,需 `settings` 权限) |
 | `album list` | `--tree`, `--parent <code>` | 平铺或树 |
 | `album info <code>` / `album status <code>` | — | 详情 / 扫描状态 |
 | `album create <名称>` | `--parent <code>`, `--public`, `--storage local\|webdav\|ext` | 默认私有 |
@@ -722,6 +723,7 @@ curl -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"act
 | `GET /health/ready` | public | — | `{checks:{db,dataDir,disk}, configWarnings, ok}`;配置致命错误时 503 |
 | `GET /status` | status | — | 系统页聚合(5s 缓存 + 单飞):进程内存、队列、存储、处理中/失败数等 |
 | `GET /status/queue` | status | — | 队列/压力/准入实时视图 |
+| `GET /system/update` | settings | `?force=1` | 检测 GitHub `main` 最新镜像版本(30 分钟缓存 / 15 秒冷却) |
 | `GET /status/corrupt` | status | `?limit=20`(≤200) | 疑似损坏文件摘要 |
 | `POST /status/corrupt/purge` | media.delete | body `{ids?: string[]}` | 不带 ids = 清理全部;有 `media.purge` 才连源文件删(否则只删登记 + 黑名单) |
 | `GET /security/events` | status | `?limit=100`(≤300) | HD 防盗链/批量抓取事件 |
