@@ -185,7 +185,7 @@ function useAlbumViewMode(): [ViewMode, (m: ViewMode) => void] {
 function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode) => void }) {
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="相册显示方式">
-      <button className={`dbtn ${mode === "grid" ? "on" : ""}`} onClick={() => onChange("grid")} title="卡片" aria-label="卡片显示" aria-pressed={mode === "grid"}>▦</button>
+      <button className={`dbtn ${mode === "grid" ? "on" : ""}`} onClick={() => onChange("grid")} title="卡片" aria-label="卡片显示" aria-pressed={mode === "grid"}><Icon name="grid" /></button>
       <button className={`dbtn ${mode === "list" ? "on" : ""}`} onClick={() => onChange("list")} title="列表" aria-label="列表显示" aria-pressed={mode === "list"}><Icon name="list" /></button>
     </div>
   );

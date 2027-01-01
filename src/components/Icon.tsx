@@ -53,6 +53,7 @@ export type UiIconName =
   | "database"
   | "hourglass"
   | "list"
+  | "grid"
   | "chevronRight"
   | "chevronLeft";
 
@@ -104,6 +105,7 @@ const PATHS: Record<UiIconName, string[]> = {
   shrink: ["M9 4v5H4", "M20 9h-5V4", "M15 20v-5h5", "M4 15h5v5"],
   database: ["M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z", "M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6", "M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"],
   hourglass: ["M6 3h12", "M6 21h12", "M8 3v3c0 2 4 4 4 6s-4 4-4 6v3", "M16 3v3c0 2-4 4-4 6s4 4 4 6v3"],
+  grid: ["M4 4h7v7H4z", "M13 4h7v7h-7z", "M4 13h7v7H4z", "M13 13h7v7h-7z"],
   list: ["M4 6h16", "M4 12h16", "M4 18h16"],
   chevronRight: ["M9 5l7 7-7 7"],
   chevronLeft: ["M15 5l-7 7 7 7"],

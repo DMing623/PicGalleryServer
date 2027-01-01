@@ -107,9 +107,10 @@ function openSqlite(): SqliteHandle {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const raw = new mod.DatabaseSync(file);
   // WAL:读写并发更友好;busy_timeout 避免偶发 SQLITE_BUSY
+  // busy_timeout 必须最先设置:切换 WAL 需要独占锁,并发打开(如构建期多 worker)时否则直接报 database is locked
+  raw.exec("PRAGMA busy_timeout = 5000");
   raw.exec("PRAGMA journal_mode = WAL");
   raw.exec("PRAGMA synchronous = NORMAL");
-  raw.exec("PRAGMA busy_timeout = 5000");
   raw.exec("PRAGMA foreign_keys = ON");
   // 兼容函数:pg 的 now() / gen_random_uuid() 在 SQLite 里没有,
   // 而 drizzle 的 defaultNow() 会生成 now(),这里补上(返回 ISO-8601 UTC 文本)。
