@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { computeSize, HISTORY_KEEP, LIMITS, RATIOS, REF_MB, REF_TOTAL_MB, RESOLUTIONS, type ImageGenConfigDto, type ModelGroup, type ProfileDto, type RefInfo, type Resolution, type TaskDto } from "@/lib/imagegen";
@@ -465,7 +466,7 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
                   />
                 </div>
                 <button type="button" className="btn shrink-0 !px-3" title="新增配置" aria-label="新增配置" disabled={!!busy} onClick={addProfile}>＋</button>
-                <button type="button" className="btn btn-danger shrink-0 !px-3" title="删除当前配置" aria-label="删除当前配置" disabled={!!busy || !curProfile} onClick={removeProfile}>🗑</button>
+                <button type="button" className="btn btn-danger shrink-0 !px-3" title="删除当前配置" aria-label="删除当前配置" disabled={!!busy || !curProfile} onClick={removeProfile}><Icon name="trash" /></button>
               </div>
               <Field label="配置名称" hint="可不填,默认「配置N」">
                 <input className="field" placeholder="如 官方 / 中转站 A" maxLength={40} value={conn.name} onChange={(e) => setConn({ ...conn, name: e.target.value })} />
@@ -492,9 +493,9 @@ export default function ImageStudio({ active = true }: { active?: boolean }) {
           <Field label="提示词">
             <textarea className="field min-h-28 resize-y" placeholder="描述想生成的画面…" value={d.prompt} maxLength={LIMITS.prompt} onChange={(e) => { setLibrarySaved(""); set(e.target.value ? { prompt: e.target.value } : { prompt: "", promptId: "" }); }} />
             <div className="flex flex-wrap items-center gap-1.5">
-              <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={!d.prompt} title="清空提示词文本框" onClick={() => { setLibrarySaved(""); set({ prompt: "", promptId: "" }); }}>🗑 一键清空</button>
-              <button type="button" className="btn !px-2.5 !py-1 text-xs" onClick={() => setLibrary("pick")}>📥 从记录导入</button>
-              <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={!d.prompt.trim()} onClick={() => setLibrary("save")}>💾 保存到记录</button>
+              <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={!d.prompt} title="清空提示词文本框" onClick={() => { setLibrarySaved(""); set({ prompt: "", promptId: "" }); }}><Icon name="trash" /> 一键清空</button>
+              <button type="button" className="btn !px-2.5 !py-1 text-xs" onClick={() => setLibrary("pick")}><Icon name="inbox" /> 从记录导入</button>
+              <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={!d.prompt.trim()} onClick={() => setLibrary("save")}><Icon name="save" /> 保存到记录</button>
               {librarySaved && <span className="muted min-w-0 truncate text-xs" role="status">✓ 已保存「{librarySaved}」</span>}
             </div>
           </Field>

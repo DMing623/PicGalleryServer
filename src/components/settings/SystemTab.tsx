@@ -1,7 +1,8 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Icon } from "../Icon";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { clearVisibleInterval, deferWhileScrolling, visibleInterval } from "@/lib/perf";
 import { bytes } from "@/lib/format";
@@ -61,7 +62,7 @@ interface CorruptSummary {
   purgeInSec: number | null;
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="panel min-w-0 rounded-xl p-3">
       <div className="muted text-xs">{label}</div>
@@ -132,7 +133,7 @@ function CorruptCard({ data, onPurged }: { data: CorruptSummary; onPurged: () =>
           disabled={busy}
           onClick={purge}
         >
-          🗑
+          <Icon name="trash" />
         </button>
       )}
     </div>
@@ -233,7 +234,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
     <div className="min-w-0 space-y-4">
       {s?.clientIp && !s.clientIp.ok && (
         <div className="rounded-2xl p-3 text-sm" style={{ background: "color-mix(in srgb, #dc2626 14%, var(--surface))", color: "#b91c1c" }} role="alert">
-          ⚠️ 限流按浏览器指纹分桶:未收到可用的客户端 IP。请在反向代理里设置 X-Real-IP(多层反代再配 TRUST_PROXY),否则登录 / 搜索 / 高清预览限流粒度会很粗。
+          <Icon name="alert" size={12} /> 限流按浏览器指纹分桶:未收到可用的客户端 IP。请在反向代理里设置 X-Real-IP(多层反代再配 TRUST_PROXY),否则登录 / 搜索 / 高清预览限流粒度会很粗。
         </div>
       )}
       <section className="panel rounded-2xl p-4 text-sm">
@@ -269,7 +270,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
         <Stat label="待处理 / 失败" value={`${c.pending} / ${c.failed}`} />
         <Stat label="未归类" value={c.unsorted} />
         <Stat label="本地磁盘剩余" value={s.disk ? `${bytes(s.disk.freeBytes)} / ${bytes(s.disk.totalBytes)}` : "N/A"} />
-        {s.capacity && <Stat label="预计可用天数" value={`${{ green: "🟢", yellow: "🟡", red: "🔴" }[s.capacity.level]} ${s.capacity.daysLeft === null ? "—" : s.capacity.daysLeft > 3650 ? "超过 10 年" : `${s.capacity.daysLeft} 天`}`} />}
+        {s.capacity && <Stat label="预计可用天数" value={<><span aria-label={{ green: "充足", yellow: "偏紧", red: "告急" }[s.capacity.level]} title={{ green: "充足", yellow: "偏紧", red: "告急" }[s.capacity.level]}>{s.capacity.level !== "green" && <><Icon name="alert" size={16} />{" "}</>}</span>{s.capacity.daysLeft === null ? "—" : s.capacity.daysLeft > 3650 ? "超过 10 年" : `${s.capacity.daysLeft} 天`}{s.capacity.level !== "green" && <span className="muted ml-1.5 text-xs font-normal">{s.capacity.level === "red" ? "告急" : "偏紧"}</span>}</>} />}
         {s.similar && <Stat label="相似指纹" value={`${s.similar.indexed} / ${s.similar.total}`} />}
         {corrupt && (
           <CorruptCard
@@ -291,7 +292,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
           <h3 className="mb-3 font-semibold">存储</h3>
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
-              <div className="mb-1 font-medium">💾 本地存储</div>
+              <div className="mb-1 font-medium"><Icon name="drive" /> 本地存储</div>
               <ul className="space-y-1 text-xs">
                 <li>磁盘剩余:{s.storage.local.disk ? `${bytes(s.storage.local.disk.freeBytes)} / ${bytes(s.storage.local.disk.totalBytes)}` : "N/A"}</li>
                 <li>受管相册原文件:{s.storage.local.managedFiles} 个 · {bytes(s.storage.local.managedBytes)}</li>
@@ -301,7 +302,7 @@ export default function SystemTab({ active = true }: { active?: boolean }) {
               </ul>
             </div>
             <div className="rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
-              <div className="mb-1 font-medium">☁ WebDAV 容量</div>
+              <div className="mb-1 font-medium"><Icon name="cloud" /> WebDAV 容量</div>
               {s.storage.webdav.mounts.length === 0 ? (
                 <p className="muted text-xs">还没有挂载 WebDAV。</p>
               ) : (

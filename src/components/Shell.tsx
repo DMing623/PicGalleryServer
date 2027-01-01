@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { installScrollWatcher } from "@/lib/perf";
 import AlbumsView from "./AlbumsView";
 import { getSavedScrollY, navigateApp, replaceAppUrl, useApp, useAppLocation } from "./AppProvider";
+import { Icon } from "./Icon";
 import { KindMenu, SortMenu, type SortState } from "./DockMenus";
 import { FavPickerHost } from "./Favorites";
 import SimilarHost from "./SimilarHost";
@@ -43,36 +44,60 @@ const SearchForm = memo(function SearchForm({
   urlQuery: string;
 }) {
   const [text, setText] = useState(urlQuery);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setText(urlQuery);
   }, [urlQuery]);
 
-  function search(e: React.FormEvent) {
-    e.preventDefault();
+  function buildTarget(q: string) {
     const base = scope ? `/albums/${encodeURIComponent(scope)}` : "/";
     const p = new URLSearchParams();
-    if (text.trim()) p.set("q", text.trim());
+    if (q) p.set("q", q);
     if (kind) p.set("kind", kind);
     if (sort === "size") p.set("sort", "size");
     if (order === "asc") p.set("order", "asc");
     const s = p.toString();
-    navigateApp(s ? `${base}?${s}` : base);
+    return s ? `${base}?${s}` : base;
   }
+
+  function search(e: React.FormEvent) {
+    e.preventDefault();
+    navigateApp(buildTarget(text.trim()));
+  }
+
+  function clearSearch() {
+    setText("");
+    if (urlQuery) {
+      navigateApp(buildTarget(""));
+    } else {
+      inputRef.current?.focus();
+    }
+  }
+
+  const hasText = text.length > 0 || urlQuery.length > 0;
 
   return (
     <form noValidate onSubmit={search} className="flex min-w-0 flex-1 items-center gap-1.5">
-      <input
-        className="field compact-field min-w-0 flex-1"
-        type="text"
-        enterKeyHint="search"
-        placeholder={scope ? "本相册内搜索…" : "搜索 文件名/备注/相机/提示词"}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-      />
+      <div className="relative flex min-w-0 flex-1 items-center">
+        <input
+          ref={inputRef}
+          className={`field compact-field min-w-0 flex-1 ${hasText ? "!pr-7" : ""}`}
+          type="text"
+          enterKeyHint="search"
+          placeholder={scope ? "本相册内搜索…" : "搜索 文件名/备注/相机/提示词"}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        {hasText && (
+          <button type="button" className="search-clear" aria-label="清空搜索词" title="清空搜索词" onClick={clearSearch}>
+            <Icon name="x" size={12} strokeWidth={2.2} />
+          </button>
+        )}
+      </div>
       <ScopeChip scope={scope} homeHref={homeHref} />
-      <button type="submit" className="dbtn shrink-0" aria-label="搜索">
-        🔍
+      <button type="submit" className="dbtn shrink-0" aria-label="搜索" title="搜索">
+        <Icon name="search" size={15} />
       </button>
     </form>
   );
@@ -236,9 +261,9 @@ export default function Shell({ children }: { children: ReactNode }) {
   }
 
   const nav = [
-    { href: "/", label: "图库", icon: "🖼" },
-    { href: "/albums", label: "相册", icon: "📁" },
-    ...(canSettings ? [{ href: "/settings", label: "设置", icon: "⚙" }] : []),
+    { href: "/", label: "图库", icon: <Icon name="image" size={15} /> },
+    { href: "/albums", label: "相册", icon: <Icon name="folder" size={15} /> },
+    ...(canSettings ? [{ href: "/settings", label: "设置", icon: <Icon name="settings" size={15} /> }] : []),
   ];
   // 生图工作台 / Prompt 记录是从「设置 → 其他」进入的子页,底栏仍高亮「设置」
   const activeIndex = nav.findIndex((n) => (n.href === "/" ? pathname === "/" : pathname.startsWith(n.href) || (n.href === "/settings" && (isStudio || isPrompts))));
@@ -301,7 +326,7 @@ export default function Shell({ children }: { children: ReactNode }) {
           <span className="dtabs-pill" aria-hidden style={{ transform: `translateX(${Math.max(0, activeIndex) * 100}%)`, opacity: activeIndex < 0 ? 0 : 1 }} />
           {nav.map((n, i) => (
             <Link key={n.href} href={n.href} prefetch draggable={false} aria-current={i === activeIndex ? "page" : undefined} onClick={(e) => onNavClick(e, n.href)} className="dtab">
-              <span aria-hidden>{n.icon}</span>
+              <span className="inline-flex items-center" aria-hidden>{n.icon}</span>
               <span>{n.label}</span>
             </Link>
           ))}

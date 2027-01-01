@@ -513,14 +513,14 @@
 
 ### 9.2 `auth.ts` / `albums.ts` / `media.ts` / `hd.ts`
 
-- `api/auth.ts`:登录/登出/退出所有设备/`me`/改密码/`site`/品牌图标/站点设置读写。`me` 不回传 `tokenVersion`;`features.uploadChunkMb` 供 CLI/前端决定是否分片。
+- `api/auth.ts`:登录/登出/退出所有设备/`me`/改密码/`site`/品牌图标(默认图标定义在 `server/default-icon.ts`)/站点设置读写。`me` 不回传 `tokenVersion`;`features.uploadChunkMb` 供 CLI/前端决定是否分片。
 - `api/albums.ts`:列表(`?tree=1` 平铺转树)、创建、挂载目录、挂载 WebDAV、浏览 WebDAV、WebDAV 连接列表/改派生库存放、`/fs/browse`、`/fs/roots`、详情、状态、`PATCH`(挂载相册的 `readonly/visibility/parent/cascade` 另需 `album.mount`)、序号、删除(`media=move|delete`、`purge` 需 `media.purge`)、扫描(`wait=1` 同步、否则后台但把"立即失败"如实返回)。
 - `api/media.ts`:列表/详情/改/删/批量/截图/重处理/上传(普通、分片 init/chunk/status/complete/abort、直链 NDJSON 流)、`exists`、`import`、输出(thumb/preview/file/stream/stream.mp4)、兼容播放状态与暂停/继续、`media-timeline`、`media-days`。
 - `api/hd.ts`:`hd-token`、`hd`、安全事件、水印信息、原图三接口(`original-info/original-tile/original-file`,`original.view`)。
 
 ### 9.3 `admin.ts` / `blocklist.ts` / `permissions.ts` / `notices.ts` / `jobs.ts`
 
-- `api/admin.ts`:密钥(建/列/删/按值吊销/校验/单文件密钥)、用户(列表/建/改/删,含**垂直越权校验** `assertAdminTarget`:非 admin 只能操作**严格低于**自己称号的账户,且不能改自己角色/禁用自己/删自己;env 管理员角色与密码不可改)、健康检查、系统状态、队列、损坏文件与清理。
+- `api/admin.ts`:密钥(建/列/删/按值吊销/校验/单文件密钥)、用户(列表/建/改/删,含**垂直越权校验** `assertAdminTarget`:非 admin 只能操作**严格低于**自己称号的账户,且不能改自己角色/禁用自己/删自己;env 管理员角色与密码不可改)、健康检查、系统状态、版本更新检测(`server/update-check.ts` 查 GHCR `latest` OCI 标签并回落 `main/VERSION`)、队列、损坏文件与清理。
 - `api/blocklist.ts`:列表/恢复/彻底删除/清理失效记录。
 - `api/permissions.ts`:读/整张保存/恢复默认(仅 `perms`,固定 admin);保存/恢复都写安全日志。
 - `api/notices.ts`:读(public)/未读/已读/发布/编辑/删除。
@@ -563,6 +563,7 @@
 
 - 备注草稿保护(`Viewer.tsx`):`syncNote` 只在草稿未改动时跟随服务端;`noteDrafts` 保留未保存内容;提交中以 `savingNotes` 覆盖旧详情。**不要**在详情请求回调里直接 `setNote`。
 - 视图加载占位与预取(`lazy.tsx` / `Shell.tsx`):各性能档位行为一致(都预取、都预挂载,省电档只是更晚);占位 400ms 内不绘制。
+- 图标约定:界面图标统一用 `components/Icon.tsx`(`stroke=currentColor`,十二宫用 `gate/ZodiacGlyph.tsx`),**不要使用彩色 emoji**(含 `▶ ⚠ ☁ ⬇ ♥` 这类在移动端会变彩色的字符);`✓ ✕ ✎` 等纯文字符号可用。纯字符串场景(toast、confirm、`title`)不带图标。用户自己输入的内容(相册名、备注、通知)原样显示。
 - 长文本换行:弹层 / 卡片统一在 `globals.css` 用 `overflow-wrap:anywhere`。
 - 生图参考图拖放(`studio/ImageStudio.tsx`):目标区域接收文件;页面其余位置拦截默认打开行为。
 

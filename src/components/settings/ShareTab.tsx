@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { clearVisibleInterval, deferWhileScrolling, keepStable, visibleInterval } from "@/lib/perf";
@@ -44,9 +45,9 @@ function Share({ j, tz, onChanged }: { j: JobDto; tz: string; onChanged: () => v
   return (
     <div className="panel rounded-2xl p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 break-all font-medium">🗜️ {j.title}</span>
+        <span className="min-w-0 break-all font-medium"><Icon name="archive" /> {j.title}</span>
         <span className={`chip ${chipCls}`}>{chip}</span>
-        {j.params.hasPassword && <span className="chip">🔑 已加密</span>}
+        {j.params.hasPassword && <span className="chip"><Icon name="key" size={12} /> 已加密</span>}
         <span className="muted ml-auto text-xs">
           {j.owner.name} · {fmt(j.createdAt)}
         </span>
@@ -74,7 +75,7 @@ function Share({ j, tz, onChanged }: { j: JobDto; tz: string; onChanged: () => v
           <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto overscroll-contain rounded-xl p-2" style={{ background: "color-mix(in srgb, var(--surface) 60%, transparent)" }}>
             {d.folders.map((x) => (
               <li key={x.path} className="flex gap-2">
-                <span className="min-w-0 flex-1 break-all">📁 {x.path === "/" ? "(压缩包根目录)" : x.path}</span>
+                <span className="min-w-0 flex-1 break-all"><Icon name="folder" /> {x.path === "/" ? "(压缩包根目录)" : x.path}</span>
                 <span className="muted shrink-0">{x.files} 个 · {bytes(x.bytes)}</span>
               </li>
             ))}
@@ -203,7 +204,7 @@ export default function ShareTab({ active }: { active: boolean }) {
     <div className="space-y-3 py-3">
       <OnlineShareList active={active} />
       <div className="panel rounded-2xl p-3 text-sm">
-        <div className="font-medium">🗜️ 打包分享</div>
+        <div className="font-medium"><Icon name="archive" /> 打包分享</div>
         <p className="muted mt-1 text-xs">
           在相册页顶部的压缩包图标、或图库多选球里的压缩包图标发起打包。这里是只打包、不压缩的 ZIP(不浪费 CPU / 内存);完成后给出免登录直链,可随时复制,
           到期后服务器自动删除压缩包并保留清除记录。持有直链即可下载,请按需设置有效期与密码。

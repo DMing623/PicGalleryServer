@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -123,7 +124,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
       >
         <div className="shrink-0 px-5 pt-4">
           <div className="mb-1 flex items-center gap-2">
-            <h2 className="text-lg font-semibold">☁ 挂载 WebDAV</h2>
+            <h2 className="text-lg font-semibold"><Icon name="cloud" size={18} /> 挂载 WebDAV</h2>
             <button className="btn ml-auto !py-1 text-xs" onClick={onClose} aria-label="关闭">✕</button>
           </div>
           <p className="muted mb-2 text-xs">填写 WebDAV 地址与账号并验证连接后,点选要挂载的远端目录;目录内的图片/视频会就地建立索引(不复制),子目录自动生成嵌套子相册。</p>
@@ -162,7 +163,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
                     <button className="min-w-0 break-all text-left hover:underline" onClick={() => void browse(segs.slice(0, i + 1).join("/"))}>{s}</button>
                   </span>
                 ))}
-                {segs.length > 0 && <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={up}>⬆ 上一级</button>}
+                {segs.length > 0 && <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={up}><Icon name="arrowUp" size={12} /> 上一级</button>}
               </div>
               <div className="panel mt-2 max-h-56 overflow-y-auto rounded-2xl p-2">
                 {loadingDir ? (
@@ -170,7 +171,7 @@ export default function WebdavMountDialog({ albums, onClose, onDone }: { albums:
                 ) : dirs.length ? (
                   dirs.map((d) => (
                     <button key={d} className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm hover:bg-black/10" onClick={() => void browse(cwd ? `${cwd}/${d}` : d)}>
-                      <span>📁</span>
+                      <Icon name="folder" />
                       <span className="min-w-0 flex-1 break-all">{d}</span>
                       <span className="muted shrink-0 text-xs">选择并进入 ›</span>
                     </button>

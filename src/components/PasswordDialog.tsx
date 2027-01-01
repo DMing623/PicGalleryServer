@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -39,7 +40,7 @@ export default function PasswordDialog({
     >
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onCancel} />
       <div className="glass-strong fade-in relative w-full max-w-sm rounded-3xl p-5 shadow-2xl" role="dialog" aria-modal="true" aria-label={title}>
-        <h3 className="text-base font-semibold">🔑 {title}</h3>
+        <h3 className="text-base font-semibold"><Icon name="key" size={16} /> {title}</h3>
         {hint && <p className="muted mt-1 text-xs">{hint}</p>}
         <div className="mt-3 flex gap-2">
           <input ref={input} className="field flex-1" type={show ? "text" : "password"} value={pw} onChange={(e) => setPw(e.target.value)} placeholder="输入压缩包密码" autoComplete="off" maxLength={128} />

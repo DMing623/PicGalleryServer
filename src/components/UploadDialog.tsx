@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
 import { api, type ApiErr } from "@/lib/api";
@@ -721,7 +722,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               border: "1px solid color-mix(in srgb, var(--fg) 12%, transparent)",
             }}
           >
-            <span className="shrink-0 text-base">{bgNotice.ok ? "⏳" : "⚠️"}</span>
+            <span className="shrink-0 text-base"><Icon name={bgNotice.ok ? "hourglass" : "alert"} size={18} /></span>
             <div className="min-w-0 flex-1">
               <div className="font-medium">{bgNotice.title}</div>
               <div className="muted text-xs leading-snug">{bgNotice.sub}</div>
@@ -751,7 +752,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               border: "1px solid color-mix(in srgb, var(--fg) 12%, transparent)",
             }}
           >
-            <span className="shrink-0 text-base">{banner.fail ? "⚠️" : "✅"}</span>
+            <span className="shrink-0 text-base"><Icon name={banner.fail ? "alert" : "checkCircle"} size={18} /></span>
             <div className="min-w-0 flex-1">
               <div className="font-medium">
                 成功 {banner.ok} 个{banner.dup ? `,已存在 ${banner.dup} 个` : ""}
@@ -792,21 +793,21 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
             onClick={() => setMode("file")}
             disabled={locked}
           >
-            📁 本地文件
+            <Icon name="folder" /> 本地文件
           </button>
           <button
             className={`btn !py-1 text-xs ${mode === "url" ? "btn-primary" : ""}`}
             onClick={() => setMode("url")}
             disabled={locked}
           >
-            🔗 直链上传
+            <Icon name="link" /> 直链上传
           </button>
           <button
             className={`btn !py-1 text-xs ${mode === "archive" ? "btn-primary" : ""}`}
             onClick={() => setMode("archive")}
             disabled={locked}
           >
-            📦 压缩包
+            <Icon name="archive" /> 压缩包
           </button>
         </div>
 
@@ -829,7 +830,7 @@ export default function UploadDialog({ defaultAlbum, onClose }: { defaultAlbum: 
               <input className="field" type="number" min={1} max={10} value={conc} onChange={(e) => setConc(Number(e.target.value) || 1)} disabled={locked} />
             </label>
           </div>
-          <p className="muted mt-2 text-xs">📍 文件将保存到:{where}</p>
+          <p className="muted mt-2 text-xs"><Icon name="pin" /> 文件将保存到:{where}</p>
           {readOnlyTarget && (
             <p className="mt-2 rounded-xl p-2 text-xs" style={{ background: "rgba(220,38,38,.12)", color: "#b91c1c" }}>
               该挂载相册为只读,无法上传。如需写入,请让管理员在相册设置里关闭「只读」。

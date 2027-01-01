@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api } from "@/lib/api";
 import { useApp } from "../AppProvider";
 import { AlbumManager, BlocklistTab, KeysTab, UsersTab } from "./AdminTabs";
 import AboutTab from "./AboutTab";
@@ -96,7 +97,30 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const sub = cur ? (cur.secs.find((x) => x.id === subSel[cur.id])?.id ?? cur.secs[0].id) : "";
   const curSec = cur?.secs.find((x) => x.id === sub);
   const [visited, setVisited] = useState<Record<string, boolean>>({});
+  const [hasUpdate, setHasUpdate] = useState(false);
   const subBar = useRef<HTMLDivElement>(null);
+  const canSettingsPerm = can("settings");
+
+  // 具备站点设置权限的账户进入设置页时,静默读取 main 镜像版本状态,有新版本则在「关于」上温和提醒
+  useEffect(() => {
+    const onStatus = (e: Event) => {
+      const detail = (e as CustomEvent<{ hasUpdate?: boolean }>).detail;
+      if (detail && typeof detail.hasUpdate === "boolean") setHasUpdate(detail.hasUpdate);
+    };
+    window.addEventListener("pgs:update-status", onStatus);
+    if (!pageActive || !canSettingsPerm) return () => window.removeEventListener("pgs:update-status", onStatus);
+    let alive = true;
+    // 服务端已有 30 分钟缓存,这里不再做浏览器缓存:升级服务端后提醒点能立即消失
+    api<{ hasUpdate: boolean }>("/system/update")
+      .then((r) => {
+        if (alive) setHasUpdate(!!r.hasUpdate);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      window.removeEventListener("pgs:update-status", onStatus);
+    };
+  }, [pageActive, canSettingsPerm]);
 
   // 窄屏下小节较多时,把当前小节横向滚进可见区(只滚动这一条,不带动页面)
   useEffect(() => {
@@ -176,6 +200,9 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
                   <button key={t.id} type="button" className="set-nav-item" data-on={active === t.id ? "1" : "0"} aria-current={active === t.id ? "page" : undefined} onClick={() => pick(t.id)}>
                     <SetIcon name={t.icon} />
                     <span className="min-w-0 flex-1 truncate text-left">{t.label}</span>
+                    {t.id === "about" && hasUpdate && (
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--accent)" }} title="发现新版本" aria-label="发现新版本" />
+                    )}
                   </button>
                 ))}
               </div>
@@ -191,6 +218,9 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
             <button key={t.id} role="tab" aria-selected={active === t.id} className="set-tab" data-on={active === t.id ? "1" : "0"} onClick={() => pick(t.id)}>
               <SetIcon name={t.icon} size={15} />
               {t.label}
+              {t.id === "about" && hasUpdate && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: active === t.id ? "var(--accent-fg)" : "var(--accent)" }} title="发现新版本" />
+              )}
             </button>
           ))}
         </div>

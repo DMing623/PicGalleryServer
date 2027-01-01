@@ -44,7 +44,7 @@ export async function acquireInstanceLock(dataDir: string): Promise<void> {
     }
   };
   await beat();
-  if (S.conflict) console.warn(`[instance] ⚠️ ${S.conflict}。本项目只支持单实例运行;如确知风险可设 ALLOW_MULTI_INSTANCE=1。`);
+  if (S.conflict) console.warn(`[instance] ${S.conflict}。本项目只支持单实例运行;如确知风险可设 ALLOW_MULTI_INSTANCE=1。`);
   S.timer = setInterval(() => void beat(), BEAT_MS);
   S.timer.unref();
 }

@@ -26,6 +26,7 @@ import { runtimeSnapshot } from "../metrics";
 import { deletePromptsForUser } from "../prompts/store";
 import { readAudit } from "../audit";
 import { clientIpMode, route } from "../router";
+import { checkLatestVersion } from "../update-check";
 
 /** 下载密钥、用户账户、系统状态 */
 
@@ -182,6 +183,11 @@ route("DELETE", "/users/:id", "users", async (ctx) => {
  *  - /health/ready readiness:数据库连通 + DATA_DIR 可写 + 磁盘剩余空间
  */
 route("GET", "/health", "public", async () => ({ status: "ok", version: config.version }));
+
+route("GET", "/system/update", "settings", async (ctx) => {
+  const force = ctx.q.get("force") === "1" || ctx.q.get("force") === "true";
+  return checkLatestVersion(force);
+});
 
 route("GET", "/health/ready", "public", async (ctx) => {
   const checks: Record<string, { ok: boolean; detail?: string }> = {};

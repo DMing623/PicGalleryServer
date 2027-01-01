@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -232,7 +233,7 @@ export default function NoticeBell() {
           setDropOpen(false);
         }}
       >
-        <span aria-hidden>🔔</span>
+        <Icon name="bell" size={16} />
         {unread > 0 && <span className="bell-dot" aria-hidden />}
       </button>
 
@@ -272,7 +273,7 @@ export default function NoticeBell() {
               {/* 顶部:标题 + 一键已读 */}
               <div className="flex shrink-0 items-center gap-2 px-3 pt-3">
                 <h2 className="flex items-center gap-1.5 text-base font-semibold">
-                  <span aria-hidden>🔔</span> 通知
+                  <Icon name="bell" size={16} /> 通知
                 </h2>
                 {unread > 0 && <span className="chip">{unread} 条未读</span>}
                 <button className="btn ml-auto !py-1 text-xs" onClick={markAll} disabled={!items.some((n) => !n.read)}>
@@ -292,7 +293,7 @@ export default function NoticeBell() {
                         <span style={{ color: "var(--accent)" }}>● {unread} 条未读</span>
                         {latest && <span className="muted">
                             {" "}
-                            · {latest.pinned ? "📌 置顶" : "最新"}:{latest.title}
+                            · {latest.pinned ? "置顶" : "最新"}:{latest.title}
                           </span>}
                       </>
                     ) : (
@@ -320,7 +321,7 @@ export default function NoticeBell() {
                         setDropOpen(false);
                       }}
                     >
-                      🛡 安全隐私协议
+                      <Icon name="shield" /> 安全隐私协议
                       <span className="muted ml-auto text-[11px]">默认已读</span>
                     </button>
                     {pinnedItems.length > 0 && (
@@ -332,7 +333,7 @@ export default function NoticeBell() {
                           setExpanded(new Set());
                         }}
                       >
-                        <span className="min-w-0 flex-1 truncate">📌 置顶通知</span>
+                        <span className="min-w-0 flex-1 truncate"><Icon name="pin" /> 置顶通知</span>
                         <span className="muted ml-2 shrink-0 text-[11px]">
                           {pinnedItems.length} 条{pinnedItems.some((n) => !n.read) ? " · 未读" : ""}
                         </span>
@@ -393,7 +394,7 @@ export default function NoticeBell() {
                             <span className="min-w-0 flex-1 truncate text-left text-sm">
                               {n.pinned && (
                                 <span className="mr-1" title="置顶" aria-label="置顶">
-                                  📌
+                                  <Icon name="pin" />
                                 </span>
                               )}
                               {n.title}

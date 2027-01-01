@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useApp } from "../AppProvider";
@@ -114,7 +115,8 @@ export default function NoticeTab() {
           <h3 className="text-sm font-semibold">{editing ? "编辑通知" : "发布新通知"}</h3>
           <span className="muted text-xs">支持 Markdown;时间按站点时区({tz})显示</span>
           <button className="btn ml-auto !py-1 text-xs" onClick={() => setPreview((v) => !v)}>
-            {preview ? "✎ 继续编辑" : "👁 预览"}
+            <Icon name={preview ? "edit" : "eye"} />{" "}
+            {preview ? "继续编辑" : "预览"}
           </button>
         </div>
         <input

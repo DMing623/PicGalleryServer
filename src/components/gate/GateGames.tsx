@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { api } from "@/lib/api";
 import {
@@ -110,7 +111,7 @@ export default function GameFrame({ game, levelName, onPassed }: { game: GateGam
       {game.id === "fishing" && <GameFishing key={round} ch={ch} onFinish={finish} />}
       {phase === "verifying" && (
         <div className="gm-over">
-          <h4>✨ 达成目标</h4>
+          <h4><Icon name="sparkle" size={18} /> 达成目标</h4>
           <p>正在核对你的试炼记录…</p>
         </div>
       )}
@@ -369,9 +370,9 @@ function GameSnake({ ch, onFinish }: RunProps) {
         <span />
         <button aria-label="上" onClick={() => press(0)}>▲</button>
         <span />
-        <button aria-label="左" onClick={() => press(3)}>◀</button>
+        <button aria-label="左" onClick={() => press(3)}><Icon name="chevronLeft" size={18} /></button>
         <button aria-label="下" onClick={() => press(2)}>▼</button>
-        <button aria-label="右" onClick={() => press(1)}>▶</button>
+        <button aria-label="右" onClick={() => press(1)}><Icon name="chevronRight" size={18} /></button>
       </div>
       <p className="gm-hud" style={{ justifyContent: "center", marginTop: 8, opacity: 0.6 }}>方向键 / WASD 或在画面上滑动</p>
     </>
@@ -380,7 +381,6 @@ function GameSnake({ ch, onFinish }: RunProps) {
 
 /* ---------- 钓鱼 ---------- */
 
-const FISH_EMOJI = ["🐟", "🐠", "🐡"];
 const FISH_NAME = ["小鱼", "彩鱼", "大鱼"];
 
 function GameFishing({ ch, onFinish }: RunProps) {
@@ -391,7 +391,7 @@ function GameFishing({ ch, onFinish }: RunProps) {
   const prev = useRef(-1);
   const [idx, setIdx] = useState(0);
   const [pts, setPts] = useState(0);
-  const [toast, setToast] = useState<{ k: number; text: string; ok: boolean; emoji?: string } | null>(null);
+  const [toast, setToast] = useState<{ k: number; text: string; ok: boolean; fish?: boolean } | null>(null);
   const maxTicks = Math.floor((ch.sec * 1000) / FISH_TICK_MS);
   const [start, setStart] = useState(() => fishStartTick(-1));
   const spec = useMemo(() => fishSpec(ch.seed, idx, ch.level), [ch.seed, idx, ch.level]);
@@ -424,7 +424,7 @@ function GameFishing({ ch, onFinish }: RunProps) {
     prev.current = t;
     setStart(fishStartTick(t));
     const total = pts + (r.hit ? r.spec.pts : 0);
-    setToast({ k: Date.now(), text: r.hit ? `钓到${FISH_NAME[r.spec.kind]}! +${r.spec.pts}` : "鱼跑掉了…", ok: r.hit, emoji: r.hit ? FISH_EMOJI[r.spec.kind] : undefined });
+    setToast({ k: Date.now(), text: r.hit ? `钓到${FISH_NAME[r.spec.kind]}! +${r.spec.pts}` : "鱼跑掉了…", ok: r.hit, fish: r.hit });
     setPts(total);
     setIdx((i) => i + 1);
     if (total >= ch.goal) {
@@ -483,7 +483,7 @@ function GameFishing({ ch, onFinish }: RunProps) {
         {toast && (
           <>
             <div key={toast.k} className="fsh-msg" style={{ color: toast.ok ? "#9bf0d4" : "#ffb4bd" }}>{toast.text}</div>
-            {toast.emoji && <span className="fsh-jump" style={{ left: `calc(${(bobX / 320) * 100}% - 16px)`, top: 96 }}>{toast.emoji}</span>}
+            {toast.fish && <span className="fsh-jump" style={{ left: `calc(${(bobX / 320) * 100}% - 16px)`, top: 96, color: "#9bf0d4" }}><Icon name="fish" size={32} /></span>}
           </>
         )}
       </div>
@@ -498,7 +498,7 @@ function GameFishing({ ch, onFinish }: RunProps) {
         )}
       </div>
       <p className="gm-hud" style={{ justifyContent: "center", margin: "8px 0 0" }}>
-        {active ? <span>{FISH_EMOJI[spec.kind]} 上钩的是<b>{FISH_NAME[spec.kind]}</b>(+{spec.pts}),浮标进入绿区时收竿</span> : <span>&nbsp;</span>}
+        {active ? <span><Icon name="fish" size={16} /> 上钩的是<b>{FISH_NAME[spec.kind]}</b>(+{spec.pts}),浮标进入绿区时收竿</span> : <span>&nbsp;</span>}
       </p>
       <button className="gm-btn fsh-pull" onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pull(); }} onKeyDown={(e) => e.preventDefault()}>
         收竿!(空格键 / 点击)

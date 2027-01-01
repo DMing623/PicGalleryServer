@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -260,7 +261,7 @@ function MoveAlbumDialog({
             ) : (
               <span className="inline-block h-5 w-5 shrink-0" />
             )}
-            <span className="shrink-0 text-base">{isOpen && hasKids ? "📂" : "📁"}</span>
+            <Icon name={isOpen && hasKids ? "folderOpen" : "folder"} size={16} />
             <span className="min-w-0 flex-1 break-all text-left">{node.name}</span>
             {node.kind === "mounted" && <span className="chip shrink-0">目录</span>}
             {isSelf && <span className="chip shrink-0">当前相册</span>}
@@ -345,7 +346,7 @@ function MoveAlbumDialog({
               }}
               onClick={() => setSelected(null)}
             >
-              <span className="shrink-0 text-base">🏠</span>
+              <Icon name="home" size={16} />
               <span className="min-w-0 flex-1 text-left">顶层 (根目录)</span>
               {album.parent === null && <span className="chip shrink-0">当前所在</span>}
             </div>
@@ -444,7 +445,7 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
         n("albumsMoved") ? `改名沿用 ${n("albumsMoved")} 个相册` : "",
         n("albumsRemoved") ? `移除失效相册 ${n("albumsRemoved")} 个` : "",
       ].filter(Boolean);
-      favToast(parts.length ? `✅ 扫描完成:${parts.join(" · ")}${n("added") ? "\n缩略图正在后台生成,列表已自动刷新" : "\n列表已自动刷新"}` : "✅ 扫描完成:没有发现变化", parts.length ? 6000 : 3200);
+      favToast(parts.length ? `扫描完成:${parts.join(" · ")}${n("added") ? "\n缩略图正在后台生成,列表已自动刷新" : "\n列表已自动刷新"}` : "扫描完成:没有发现变化", parts.length ? 6000 : 3200);
       // 深层目录被截断必须明确提示,否则用户会以为文件"丢了"
       if (n("truncated")) await dlg.alert(`有 ${n("truncated")} 个子目录超过最大扫描深度(SCAN_MAX_DEPTH),其中的文件未被索引。`, "重新扫描");
     } catch (e) {
@@ -478,14 +479,14 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
             if (name && name !== album.name) void run(() => api(`/albums/${album.code}`, { method: "PATCH", json: { name } }));
           }}
         >
-          ✎ 重命名
+          <Icon name="edit" /> 重命名
         </button>
         <button
           className="btn !py-1 text-xs"
           disabled={busy}
           onClick={() => setMoveOpen(true)}
         >
-          📁 移动
+          <Icon name="folder" /> 移动
         </button>
         <button
           className="btn !py-1 text-xs"
@@ -505,7 +506,8 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
             void run(() => api(`/albums/${album.code}`, { method: "PATCH", json: { visibility: next, cascade } }));
           }}
         >
-          {album.visibility === "public" ? "🌐 公开 → 设为私有" : "🔒 私有 → 设为公开"}
+          <Icon name={album.visibility === "public" ? "globe" : "lock"} />{" "}
+              {album.visibility === "public" ? "公开 → 设为私有" : "私有 → 设为公开"}
         </button>
         {mount && album.kind === "mounted" && (
           <button
@@ -526,7 +528,8 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
               void run(() => api(`/albums/${album.code}`, { method: "PATCH", json: { readonly: next } }));
             }}
           >
-            {album.readonly ? "🔒 只读 → 允许写入" : "🔓 可写 → 设为只读"}
+            <Icon name={album.readonly ? "lock" : "unlock"} />{" "}
+                {album.readonly ? "只读 → 允许写入" : "可写 → 设为只读"}
           </button>
         )}
         {mount && album.kind === "mounted" && (
@@ -582,7 +585,7 @@ export default function AlbumActions({ album, onChanged, onDeleted }: { album: A
               }
             }}
           >
-            🗑 删除
+            <Icon name="trash" /> 删除
           </button>
         )}
       </div>

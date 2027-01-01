@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { ZodiacGlyph } from "./ZodiacGlyph";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { isLite } from "@/lib/perf-tier";
 import { SIGNS, type Sign } from "@/lib/zodiac";
@@ -416,7 +417,7 @@ const ZodiacScene = forwardRef<ZodiacSceneHandle, Props>(function ZodiacScene({ 
                 <circle key={k} cx={px} cy={py} r={k % 3 === 0 ? 3 : 2} fill="#fff" className="gate-twinkle" style={{ animationDelay: `${((i * 7 + k * 3) % 11) * -0.5}s` }} />
               ))}
             </svg>
-            <span className="gate-glyph">{sign.glyph}</span>
+            <span className="gate-glyph"><ZodiacGlyph id={sign.id} /></span>
           </div>
         );
       })}

@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, createContext, useContext } from "react";
 import { api, qs } from "@/lib/api";
 import { duration as fmtDuration } from "@/lib/format";
@@ -83,7 +84,7 @@ const ShareTile = memo(function ShareTile({ it, idx, ar, onOpen }: { it: Item; i
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={it.thumbUrl} alt={it.filename} loading="lazy" decoding="async" draggable={false} />
-      {it.kind === "video" && <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 py-px text-[10px] text-white">▶ {it.duration ? fmtDuration(it.duration) : ""}</span>}
+      {it.kind === "video" && <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 py-px text-[10px] text-white"><Icon name="play" size={9} filled /> {it.duration ? fmtDuration(it.duration) : ""}</span>}
     </div>
   );
 });
@@ -197,7 +198,7 @@ function DownloadButton({ token, id }: { token: string; id: string }) {
         if (key) window.location.assign(`/api/v1/share/${token}/m/${id}/file${qs({ key: key.trim() })}`);
       }}
     >
-      ⬇ 下载原图
+      <Icon name="download" /> 下载原图
     </button>
   );
 }
@@ -254,7 +255,7 @@ function Stage({ token, item, onSwipe }: { token: string; item: Item; onSwipe: (
       <img src={item.thumbUrl} alt="" className="absolute inset-0 h-full w-full object-contain opacity-30 blur-md" />
       {s?.status === "error" ? (
         <div className="relative flex flex-col items-center gap-3">
-          <span className="text-3xl">⚠️</span>
+          <Icon name="alert" size={30} />
           <p className="max-w-sm break-words text-sm">高清图加载失败:{s.error}</p>
           <button className="btn btn-primary !py-1 text-xs" onClick={hd.retry}>重试</button>
         </div>
@@ -314,7 +315,7 @@ function Gone() {
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
       <div className="panel fade-in max-w-sm rounded-3xl p-10 text-center">
-        <div className="text-5xl">⌛</div>
+        <div className="flex justify-center"><Icon name="hourglass" size={44} /></div>
         <h1 className="mt-3 text-lg font-semibold">链接已失效</h1>
         <p className="muted mt-2 text-sm leading-relaxed">这个分享链接不存在或已过期。请向分享者索取新的链接。</p>
       </div>
@@ -441,7 +442,7 @@ export default function ShareView({ token }: { token: string }) {
           }
         }}
       >
-        <b>🔒 该分享需要访问口令</b>
+        <b><Icon name="lock" /> 该分享需要访问口令</b>
         <input className="field" type="password" value={pw} maxLength={32} onChange={(e) => setPw(e.target.value)} placeholder="访问口令" autoFocus />
         {pwErr && <p className="text-xs text-red-600">{pwErr}</p>}
         <button className="btn btn-primary" disabled={!pw}>进入</button>
@@ -458,7 +459,7 @@ export default function ShareView({ token }: { token: string }) {
         <div className="truncate text-sm font-semibold">{info.title}</div>
         <div className="muted truncate text-[11px]">{info.siteName} · 只读分享</div>
       </div>
-      <span className="chip shrink-0">⏳ {remain}</span>
+      <span className="chip shrink-0"><Icon name="clock" size={12} /> {remain}</span>
     </header>
   );
 
@@ -505,7 +506,7 @@ export default function ShareView({ token }: { token: string }) {
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={c.coverUrl} alt="" loading="lazy" className="h-full w-full object-cover" onError={(e) => (e.currentTarget.style.display = "none")} />
                   ) : (
-                    <div className="grid h-full place-items-center text-3xl">📁</div>
+                    <div className="grid h-full place-items-center"><Icon name="folder" size={30} /></div>
                   )}
                 </div>
                 <div className="p-2">

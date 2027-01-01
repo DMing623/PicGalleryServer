@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { buildTree, cleanTags, tagCounts, type PromptDto, type PromptNode, type PromptSort } from "@/lib/prompts";
@@ -160,7 +161,7 @@ const Item = memo(function Item({ node, actions, more }: TreeProps & { node: Pro
       <div className={`panel cv-item rounded-2xl p-3 ${hit ? "" : "opacity-55"}`}>
         <button type="button" className="block w-full cursor-pointer text-left" aria-expanded={open} onClick={() => { setMounted(true); setOpen((v) => !v); }}>
           <span className="flex items-center gap-2">
-            <span className={`muted text-xs transition-transform duration-200 ${open ? "rotate-90" : ""}`} aria-hidden>▶</span>
+            <span className={`muted text-xs transition-transform duration-200 ${open ? "rotate-90" : ""}`} aria-hidden><Icon name="chevronRight" size={12} /></span>
             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.title}</span>
             <span className="muted shrink-0 text-[11px]">{new Date(p.createdAt).toLocaleDateString()}</span>
           </span>

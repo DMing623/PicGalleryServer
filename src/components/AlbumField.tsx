@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useMemo, useState } from "react";
 import { LazyAlbumPickerDialog as AlbumPickerDialog } from "./lazy";
 
@@ -70,7 +71,7 @@ export default function AlbumField({
         title={label}
       >
         <span className="shrink-0 text-base" aria-hidden>
-          {value ? "📁" : "🏠"}
+          <Icon name={value ? "folder" : "home"} />
         </span>
         <span className="min-w-0 flex-1 truncate">
           {head && <span className="muted">{head} / </span>}

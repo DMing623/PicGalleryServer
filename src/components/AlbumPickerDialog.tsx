@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -244,7 +245,7 @@ export default function AlbumPickerDialog({
             ) : (
               <span className="inline-block h-5 w-5 shrink-0" />
             )}
-            <span className="shrink-0 text-base">{isOpen && hasKids ? "📂" : "📁"}</span>
+            <Icon name={isOpen && hasKids ? "folderOpen" : "folder"} size={16} />
             <span className="min-w-0 flex-1 break-all text-left">{node.name}</span>
             {node.kind === "mounted" && <span className="chip shrink-0">目录</span>}
             {node.kind === "managed" && node.storage === "webdav" && <span className="chip shrink-0">WebDAV</span>}
@@ -318,7 +319,7 @@ export default function AlbumPickerDialog({
                   }}
                   onClick={() => setSelected(null)}
                 >
-                  <span className="shrink-0 text-base">🏠</span>
+                  <Icon name="home" size={16} />
                   <span className="min-w-0 flex-1 text-left">{rootLabel}</span>
                 </div>
                 <div className="my-1 border-t border-line/40" />

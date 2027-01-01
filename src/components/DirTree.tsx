@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
@@ -155,7 +156,7 @@ export default function DirTree({
               if (!open) toggle(p);
             }}
           >
-            <span className="shrink-0">{root ? (root.kind === "volume" ? "💽" : "📂") : "📁"}</span>
+            <Icon name={root ? (root.kind === "volume" ? "drive" : "folderOpen") : "folder"} />
             <span className="truncate">{label}</span>
           </button>
           {root?.fstype && <span className="chip shrink-0 text-[10px]">{root.fstype}</span>}

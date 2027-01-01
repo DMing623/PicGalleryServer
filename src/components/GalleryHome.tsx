@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { dayRangeIso } from "@/lib/tzday";
@@ -160,7 +161,7 @@ export default function GalleryHome({ active }: { active: boolean }) {
           {view.mode === "upload" && (
             <>
               <button className="btn btn-primary !py-1 text-xs" onClick={() => setPanel("timeline")} title="修改时间范围">
-                🕘 上传时间 · {rangeLabel(view.from, view.to)}
+                <Icon name="clock" /> 上传时间 · {rangeLabel(view.from, view.to)}
               </button>
               <button className="btn !py-1 text-xs" onClick={() => setView(DEFAULT_VIEW)} aria-label="查看全部时间">
                 ✕ 全部时间
@@ -170,7 +171,7 @@ export default function GalleryHome({ active }: { active: boolean }) {
           {view.mode === "album" && (
             <>
               <button className="btn btn-primary !py-1 text-xs" onClick={() => setPanel("album")} title="更换相册">
-                📁 {albumInfo?.path ?? view.code}
+                <Icon name="folder" /> {albumInfo?.path ?? view.code}
               </button>
               {albumInfo?.hasChildren && (
                 <button className={chip(view.recursive)} aria-pressed={view.recursive} onClick={() => setView({ ...view, recursive: !view.recursive })} title="是否同时展示子相册里的文件">
@@ -185,7 +186,7 @@ export default function GalleryHome({ active }: { active: boolean }) {
           {view.mode === "fav" && (
             <>
               <span className="shrink-0 px-1 text-xs" style={{ color: "#e5484d" }} aria-hidden>
-                ♥
+                <Icon name="heart" filled />
               </span>
               <button className={chip(view.folder === "all")} onClick={() => setView({ mode: "fav", folder: "all" })}>
                 全部{folders ? ` ${folders.total}` : ""}

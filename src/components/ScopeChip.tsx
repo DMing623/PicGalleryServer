@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { memo, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { LazyAlbumPickerDialog as AlbumPickerDialog } from "./lazy";
@@ -54,7 +55,7 @@ const ScopeChip = memo(function ScopeChip({ scope, homeHref }: { scope: string |
         aria-haspopup="dialog"
         aria-label={`${scope ? "当前相册" : "全局"}:${label},点击选择相册`}
       >
-        <span aria-hidden className="shrink-0">{scope ? "📁" : "🌐"}</span>
+        <Icon name={scope ? "folder" : "globe"} size={13} />
         <span className="scope-chip-text">{label}</span>
         <span aria-hidden className="shrink-0 opacity-70">▾</span>
       </button>

@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
@@ -54,7 +55,7 @@ export default function WebdavConnections({ reloadKey }: { reloadKey?: unknown }
 
   return (
     <section className="panel mt-4 rounded-2xl p-4">
-      <h3 className="mb-1 text-sm font-semibold">☁ WebDAV 连接</h3>
+      <h3 className="mb-1 text-sm font-semibold"><Icon name="cloud" /> WebDAV 连接</h3>
       <p className="muted mb-3 text-xs">缩略图 / 预览图可放本机,也可放在 WebDAV 服务器的某个文件夹(WebDAV 占大头、本机空间紧张时)。视频转码 / 高清预览缓存有容量上限,始终在本机。</p>
       <div className="space-y-3">
         {list.map((c) => {
