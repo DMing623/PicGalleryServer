@@ -192,7 +192,7 @@ node cli/pgs.mjs key file <id> --ttl 24h
 | `DELETE /auth/devices/:id` | user | — | 下线该设备并取消信任;`removable=false` 的 → 403 |
 | `POST /auth/password` | user | body `{oldPassword,newPassword}` | 改自己的密码(旧密码计入登录限流);env 管理员不可改 |
 | `GET /site` | public | — | 公开站点配置(站点名/主题/启动页/图标/时区/guestBrowse) |
-| `GET /branding/icon` | public | — | 站点图标(带版本,可长缓存) |
+| `GET /branding/icon` | public | — | 站点图标(带版本,可长缓存;内置默认图标为 SVG,支持 gzip) |
 | `POST /settings/icon` | settings | multipart `icon` | 上传图标(自动转 PNG,≤1MB) |
 | `DELETE /settings/icon` | settings | — | 恢复内置图标 |
 | `GET /settings` | settings | — | **完整**站点设置(含 `gate.sequence` 暗号,勿外泄) |

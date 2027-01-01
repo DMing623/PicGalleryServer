@@ -216,7 +216,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ permissions.ts              权限矩阵运行时:内存常驻(`__pgsPerms`)+ 读写 `pgs_settings.permissions`;`permsFor/actorCan/currentMatrix/normalizeMatrix/savePermissions/resetPermissions/loadPermissions`
    │   ├─ settings.ts                 站点设置(单 JSON,key="site")读写与校验、publicSite()、isValidTimezone()
    │   ├─ update-check.ts             检测 GitHub `main` 最新镜像(`ghcr.io/dming623/picgalleryserver:latest` OCI 标签,回落 `main/VERSION`)并比较版本
-   │   ├─ default-icon.ts             内置默认站点图标(纯矢量 SVG 字符串 `DEFAULT_ICON`)
+   │   ├─ default-icon.ts             内置默认站点图标(纯矢量 SVG 字符串 `DEFAULT_ICON`,纯色底)、默认图标修订号 `DEFAULT_ICON_REV` 与版本参数 `iconTag()`
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
    │   ├─ album-totals.ts             按可见范围迭代汇总相册子树的媒体数和体积
    │   ├─ async-cache.ts              可失效的单值异步缓存(合并在途请求、按完成时间计算 TTL)
@@ -598,7 +598,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
 → `docs/file.md` §1.4
 
 ### 6.5 `settings.ts`
-站点设置单行 JSON(`pgs_settings`),5s 缓存挂 `globalThis`;`patchSite()` 深合并后校验再落库。`publicSite()` 只暴露站点名 / 主题 / 启动页 / 图标 / 时区 / `guestBrowse`——**`gate.sequence` 与 `epoch` 永不出现在公开配置里**。`setIcon()` 写 `data/branding/icon` 并以 `?v=` 破缓存。
+站点设置单行 JSON(`pgs_settings`),5s 缓存挂 `globalThis`;`patchSite()` 深合并后校验再落库。`publicSite()` 只暴露站点名 / 主题 / 启动页 / 图标 / 时区 / `guestBrowse`——**`gate.sequence` 与 `epoch` 永不出现在公开配置里**。`setIcon()` 写 `data/branding/icon` 并以 `?v=` 破缓存(内置默认图标用 `DEFAULT_ICON_REV`,更换内置图标时必须递增)。
 → `docs/file.md` §1.5
 
 ### 6.6 `albums.ts`
@@ -1267,6 +1267,7 @@ node cli/pgs.mjs reprocess | regenerate-derived
 | 改相册页右侧「回到顶部」双箭头按钮 | `components/Shell.tsx#ScrollTopButton`、`app/globals.css`(`.scrolltop`) |
 | 改低配 / 省电档:判定条件、降级项、手动开关 | 判定:`lib/perf-boot.ts`(内联脚本)与 `lib/perf-tier.ts#startFrameProbe`;降级样式:`app/globals.css` 末尾「省电模式」;开关 UI:`components/PerfSwitch.tsx`;组件内分支:`Splash.tsx`(跳过 Canvas)、`Gallery.tsx`(`OVERSCAN_LITE`)、`Shell.tsx`(预挂载 / 预取);前端基准:`node scripts/bench/bench-ui.mjs`(见 `scripts/bench/README.md`) |
 | 新增大块按需加载组件 / 后台轮询 | `components/lazy.tsx`(`Lazy*` + `preloadIdle`);轮询用 `lib/perf.ts#visibleInterval` |
+| 换内置默认站点图标 | `server/default-icon.ts`(替换 `DEFAULT_ICON`、**递增 `DEFAULT_ICON_REV`**、同步 `DEFAULT_ICON_BG`)、`app/pwa-icon/[name]/route.ts`(maskable 缩放比例);实现要点见 `docs/file.md`「默认站点图标」 |
 | 改 PWA / 离线 / 刘海(状态栏)颜色 / PWA 应用名同步 | `public/sw.js`(`VERSION` 变更才会更新缓存)、`app/manifest.ts`(名称/短名/图标均取自站点设置;`next.config.ts` 对 `/manifest.webmanifest` 下发 no-cache)、`lib/site-sig.ts`(运行时清单链接签名)、`components/AppProvider.tsx`(保存站点名后实时同步 `document.title` / `apple-mobile-web-app-title` / 清单链接)、`app/layout.tsx`(`<meta id="pgs-tc-light|dark">`)、`lib/theme.ts#themeBarColors`(设置页 `AppearanceTab#applyTheme` 实时同步 meta)、`app/pwa-icon/[name]/route.ts`、`components/Pwa.tsx` |
 | 改 docker 环境变量传递 | `docker-compose.yml` 的 `app.environment`(白名单,见 §10.3)与 `scripts/check-config.mjs`;镜像内环境在 `Dockerfile` |
 

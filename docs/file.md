@@ -83,7 +83,7 @@
 - 站点设置存 `pgs_settings` 单行 JSON(`key="site"`),`getSite()` 5s 缓存挂在 `globalThis.__pgsSiteCache`(页面与路由 bundle 共享);`patchSite(patch)` 深合并后校验再落库。
 - 校验要点:主题预设白名单 + `#RRGGBB`;启动页 `mode:"url"` 必须 `https://`、`durationMs` 800~20000;`gate.level` 1~4、`passHours` 1~168、`games ⊆ GAME_IDS` 且非空、`sequence` 3~8 个 0~11、`epoch` 非负整数;`timezone` 必须是合法 IANA(`isValidTimezone`)。
 - `publicSite(s)` 只返回 `siteName/theme/splash/iconUrl/guestBrowse/timezone`——**`gate.sequence`(暗号)与 `epoch` 永不进入公开站点配置**。
-- `setIcon(version, mime)` 写 `data/branding/icon`;`iconUrl` 带 `?v=<iconVersion>` 破缓存。
+- `setIcon(version, mime)` 写 `data/branding/icon`;`iconUrl` 带 `?v=<iconTag(iconVersion)>` 破缓存:自定义图标为上传时间戳,内置图标(`iconVersion=0`)为 `DEFAULT_ICON_REV`。
 - `wmRuntime()` 是水印运行时快照(设置项 + env 默认值合并),HD 水印合成读它。
 
 ### 1.6 `src/server/permissions.ts`
@@ -514,6 +514,7 @@
 ### 9.2 `auth.ts` / `albums.ts` / `media.ts` / `hd.ts`
 
 - `api/auth.ts`:登录/登出/退出所有设备/`me`/改密码/`site`/品牌图标(默认图标定义在 `server/default-icon.ts`)/站点设置读写。`me` 不回传 `tokenVersion`;`features.uploadChunkMb` 供 CLI/前端决定是否分片。
+- **默认站点图标**(`server/default-icon.ts`):由原画 PNG 程序化生成(按背景 / 黑墨 / 紫墨做颜色解混 → 滤除纸纹与孤立噪点 → 分层二值描摹(vtracer) → 紫色斜带用沿轴向采样的 `linearGradient`),半调网点与喷点保留,纸质底改为纯色 `DEFAULT_ICON_BG`。约 290KB,`/branding/icon` 按 `Accept-Encoding` 自行 gzip(约 66KB,Next 不压缩路由处理器响应)。踩坑点:① 换图必须递增 `DEFAULT_ICON_REV`,否则浏览器缓存与 SW(`/pwa-icon/` 缓存优先)继续给旧图;② 根节点须保留 `width/height="256"`,viewBox 很大,缺省尺寸会让 sharp 按 `density` 渲染出超大位图;③ 内置图标的 maskable 缩放为 0.76(自定义图标仍 0.66),iOS 180px 图标用底色铺满透明圆角。
 - `api/albums.ts`:列表(`?tree=1` 平铺转树)、创建、挂载目录、挂载 WebDAV、浏览 WebDAV、WebDAV 连接列表/改派生库存放、`/fs/browse`、`/fs/roots`、详情、状态、`PATCH`(挂载相册的 `readonly/visibility/parent/cascade` 另需 `album.mount`)、序号、删除(`media=move|delete`、`purge` 需 `media.purge`)、扫描(`wait=1` 同步、否则后台但把"立即失败"如实返回)。
 - `api/media.ts`:列表/详情/改/删/批量/截图/重处理/上传(普通、分片 init/chunk/status/complete/abort、直链 NDJSON 流)、`exists`、`import`、输出(thumb/preview/file/stream/stream.mp4)、兼容播放状态与暂停/继续、`media-timeline`、`media-days`。
 - `api/hd.ts`:`hd-token`、`hd`、安全事件、水印信息、原图三接口(`original-info/original-tile/original-file`,`original.view`)。
