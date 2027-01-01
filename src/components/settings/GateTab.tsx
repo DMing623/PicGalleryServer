@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { ZodiacGlyph } from "../gate/ZodiacGlyph";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GAME_IDS, GAME_LABELS, LEVEL_NAMES, MAX_LEVEL, gameParams, type GameId } from "@/lib/gate-games";
@@ -180,7 +181,7 @@ export default function GateTab({ active = true }: { active?: boolean }) {
           {g.sequence.map((n, i) => (
             <span key={i} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs" style={{ background: `${SIGNS[n].color}28`, border: `1px solid ${SIGNS[n].color}88` }}>
               <i className="not-italic opacity-60">{i + 1}</i>
-              <span style={{ color: SIGNS[n].color }}>{SIGNS[n].glyph}</span>
+              <span style={{ color: SIGNS[n].color }}><ZodiacGlyph id={n} /></span>
               {SIGNS[n].name}
             </span>
           ))}
@@ -188,7 +189,7 @@ export default function GateTab({ active = true }: { active?: boolean }) {
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
           {SIGNS.map((s) => (
             <button key={s.id} className="btn !h-auto flex-col gap-0.5 !py-2" disabled={g.sequence.length >= SEQ_MAX} onClick={() => set({ sequence: [...g.sequence, s.id] })} title={s.name}>
-              <span className="text-xl leading-none" style={{ color: s.color }}>{s.glyph}</span>
+              <span className="text-xl leading-none" style={{ color: s.color }}><ZodiacGlyph id={s.id} /></span>
               <span className="text-xs">{s.name}</span>
             </button>
           ))}

@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { copyText } from "@/lib/jobs";
@@ -48,11 +49,6 @@ export default function AboutTab() {
       const r = await api<UpdateInfo>(force ? "/system/update?force=1" : "/system/update");
       setUpd(r);
       if (r.currentVersion) setVersion(r.currentVersion);
-      try {
-        sessionStorage.setItem("pgs-update-check", JSON.stringify({ at: Date.now(), data: r }));
-      } catch {
-        /* 忽略隐私模式 storage 异常 */
-      }
       window.dispatchEvent(new CustomEvent("pgs:update-status", { detail: r }));
     } catch (e) {
       setUpd((prev) => ({
@@ -193,7 +189,7 @@ export default function AboutTab() {
 
         {upd?.error && (
           <p className="muted pb-2 text-xs" role="status">
-            ⚠ {upd.error}(可点击右侧「项目地址」前往 GitHub 手动查看)
+            <Icon name="alert" size={12} /> {upd.error}(可点击右侧「项目地址」前往 GitHub 手动查看)
           </p>
         )}
 

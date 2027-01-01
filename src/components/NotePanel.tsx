@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { copyText } from "@/lib/jobs";
@@ -185,7 +186,7 @@ export function NoteModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-line/50 px-5 py-3">
-          <span aria-hidden>📝</span>
+          <Icon name="note" size={16} />
           <div className="min-w-0 flex-1">
             <h3 className="text-base font-semibold leading-tight">{editing ? "编辑备注" : "备注"}</h3>
             <p className="muted truncate text-[11px]" title={fileName}>
@@ -215,7 +216,7 @@ export function NoteModal({
           </div>
         )}
 
-        {editing && <p className="muted shrink-0 px-5 pb-1 text-[11px]">🌐 {NOTE_PUBLIC_HINT}</p>}
+        {editing && <p className="muted shrink-0 px-5 pb-1 text-[11px]"><Icon name="globe" size={12} /> {NOTE_PUBLIC_HINT}</p>}
 
         {error && (
           <p role="alert" className="shrink-0 px-5 pb-1 text-xs text-red-600">

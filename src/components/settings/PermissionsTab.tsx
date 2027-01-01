@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import {
@@ -68,7 +69,7 @@ function Option({
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-medium">{def.label}</span>
-            {def.risk && <span className="chip" style={{ color: "#c0392b" }}>⚠ 敏感</span>}
+            {def.risk && <span className="chip" style={{ color: "#c0392b" }}><Icon name="alert" size={11} /> 敏感</span>}
             {changed && <span className="chip" style={{ color: "var(--accent)" }}>已自定义</span>}
           </span>
           <span className="muted block text-xs">{def.summary}</span>
@@ -82,7 +83,7 @@ function Option({
       {open && (
         <div className="pb-4 pl-6 pr-1">
           <p className="text-sm leading-relaxed">{def.detail}</p>
-          {def.risk && <p className="mt-1 text-xs" style={{ color: "#c0392b" }}>⚠ {def.risk}</p>}
+          {def.risk && <p className="mt-1 text-xs" style={{ color: "#c0392b" }}><Icon name="alert" size={12} /> {def.risk}</p>}
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-3" role="group" aria-label={`${def.label}:拥有该功能的称号`}>
             {ACTORS.map((a) => {
               const locked = lockReason(def, a);
@@ -96,7 +97,7 @@ function Option({
                 >
                   <Circle checked={checked} locked={locked} label={ACTOR_DEFS[a].label} onClick={() => onToggleActor(a)} />
                   <span>{ACTOR_DEFS[a].label}</span>
-                  {locked && !checked && <span className="muted text-[10px]">🔒</span>}
+                  {locked && !checked && <span className="muted text-[10px]"><Icon name="lock" size={10} /></span>}
                 </label>
               );
             })}

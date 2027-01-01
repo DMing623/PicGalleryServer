@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import Link from "next/link";
 import { Fragment, memo, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "@/lib/api";
@@ -117,7 +118,7 @@ const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: bo
     <div className="tile panel cv-card group flex flex-col overflow-hidden rounded-2xl">
     <Link href={href} onClick={(e) => onAlbumLinkClick(e, href)} className="block min-w-0 flex-1">
       <div className="relative aspect-[4/3] w-full overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
-        {a.pinned && <span className="chip absolute right-2 top-2 z-10" style={{ background: "rgba(0,0,0,.5)", color: "#fff" }} title="已置顶">📌</span>}
+        {a.pinned && <span className="chip absolute right-2 top-2 z-10" style={{ background: "rgba(0,0,0,.5)", color: "#fff" }} title="已置顶"><Icon name="pin" size={13} /></span>}
         {a.coverId ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -129,7 +130,7 @@ const Card = memo(function Card({ a, showManage }: { a: AlbumDto; showManage: bo
             className="cover-zoom h-full w-full object-cover"
           />
         ) : (
-          <div className="flex h-full items-center justify-center text-4xl opacity-60">📁</div>
+          <div className="flex h-full items-center justify-center opacity-60"><Icon name="folder" size={36} /></div>
         )}
         {showManage && (
           <span className="absolute left-2 top-2 flex gap-1">
@@ -185,7 +186,7 @@ function ViewToggle({ mode, onChange }: { mode: ViewMode; onChange: (m: ViewMode
   return (
     <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="相册显示方式">
       <button className={`dbtn ${mode === "grid" ? "on" : ""}`} onClick={() => onChange("grid")} title="卡片" aria-label="卡片显示" aria-pressed={mode === "grid"}>▦</button>
-      <button className={`dbtn ${mode === "list" ? "on" : ""}`} onClick={() => onChange("list")} title="列表" aria-label="列表显示" aria-pressed={mode === "list"}>☰</button>
+      <button className={`dbtn ${mode === "list" ? "on" : ""}`} onClick={() => onChange("list")} title="列表" aria-label="列表显示" aria-pressed={mode === "list"}><Icon name="list" /></button>
     </div>
   );
 }
@@ -200,12 +201,12 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
           // eslint-disable-next-line @next/next/no-img-element
           <img src={`/api/v1/media/${a.coverId}/thumb`} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" />
         ) : (
-          <div className="flex h-full items-center justify-center text-xl opacity-60">📁</div>
+          <div className="flex h-full items-center justify-center opacity-60"><Icon name="folder" size={22} /></div>
         )}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          {a.pinned && <span className="shrink-0 text-xs" title="已置顶">📌</span>}
+          {a.pinned && <span className="shrink-0 text-xs" title="已置顶"><Icon name="pin" size={13} /></span>}
           <span className="min-w-0 truncate font-medium" title={a.name}>{a.name}</span>
           {showManage && <span className="chip shrink-0">{a.visibility === "public" ? "公开" : "私有"}</span>}
           {showManage && a.kind === "mounted" && <span className="chip shrink-0">目录</span>}
@@ -224,7 +225,7 @@ const Row = memo(function Row({ a, showManage }: { a: AlbumDto; showManage: bool
 
 const UnsortedRow = ({ count }: { count: number }) => (
   <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="panel cv-row flex items-center gap-3 overflow-hidden rounded-xl p-2">
-    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg text-xl opacity-80" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>📥</div>
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg opacity-80" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}><Icon name="inbox" size={22} /></div>
     <div className="min-w-0 flex-1">
       <div className="truncate font-medium">未归类</div>
       <div className="muted mt-0.5 text-xs">{count} 项</div>
@@ -358,7 +359,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
             {unsorted !== null && (
               <Link href="/albums/_unsorted" onClick={(e) => onAlbumLinkClick(e, "/albums/_unsorted")} className="tile panel cv-card group block overflow-hidden rounded-2xl">
                 <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden" style={{ background: "linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 25%, var(--bg)))" }}>
-                  <span className="text-4xl opacity-60">📥</span>
+                  <span className="opacity-60"><Icon name="inbox" size={36} /></span>
                 </div>
                 <div className="p-3">
                   <div className="truncate font-medium">未归类</div>
@@ -376,7 +377,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         )}
         {list && list.length === 0 && (
           <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-10 text-center">
-            <div className="text-4xl">📁</div>
+            <div className="flex justify-center opacity-60"><Icon name="folder" size={36} /></div>
             <p className="mt-2 font-medium">暂无可见相册</p>
             <p className="muted mt-1 text-sm">{me?.user ? "点击「新建相册」或到设置中挂载服务器目录" : "管理员尚未开放任何相册"}</p>
           </div>
@@ -402,7 +403,7 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
         <div ref={headRef} className="panel mx-2 mb-3 overflow-hidden rounded-2xl p-3">
           <Crumbs crumbs={crumbs} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="min-w-0 break-all text-xl font-semibold">📥 未归类</h1>
+            <h1 className="min-w-0 break-all text-xl font-semibold"><Icon name="inbox" size={20} /> 未归类</h1>
             <span className="chip shrink-0">收件箱</span>
             <span className="muted shrink-0 text-sm">{countText}</span>
           </div>
@@ -437,14 +438,14 @@ export default function AlbumsView({ code, active = true }: { code?: string; act
               )}
               {canShare && (
                 <button className="btn !py-1 text-xs" title="打包该相册(只打包不压缩,可设密码与有效期)" aria-label="打包相册" onClick={() => setPackOpen(true)}>
-                  🗜️ 压缩包
+                  <Icon name="archive" /> 压缩包
                 </button>
               )}
               <AlbumActions album={detail} onChanged={load} onDeleted={() => navigateApp(detail.parent ? `/albums/${detail.parent}` : "/albums")} />
             </div>
           }
         />
-        {detail.rootPath && <p className="muted mt-1 break-all text-xs">📂 {detail.rootPath}</p>}
+        {detail.rootPath && <p className="muted mt-1 break-all text-xs"><Icon name="folderOpen" /> {detail.rootPath}</p>}
         {shareOpen && <ShareDialog kind="album" target={detail.code} title={detail.name} onClose={() => setShareOpen(false)} />}
         {packOpen && <PackDialog target={{ mode: "album", code: detail.code, name: detail.name, hasChildren: detail.children.length > 0 }} onClose={() => setPackOpen(false)} />}
         {/* 备注:默认折叠在详情面板最底部,点开可看全文 / 复制 / 编辑;只在完整详情头部出现,不进滚动后的常驻路径栏 */}

@@ -42,7 +42,19 @@ export type UiIconName =
   | "broom"
   | "save"
   | "sparkle"
-  | "fish";
+  | "fish"
+  | "check"
+  | "arrowUp"
+  | "play"
+  | "heart"
+  | "bolt"
+  | "expand"
+  | "shrink"
+  | "database"
+  | "hourglass"
+  | "list"
+  | "chevronRight"
+  | "chevronLeft";
 
 const PATHS: Record<UiIconName, string[]> = {
   search: ["M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z", "M21 21l-4.35-4.35"],
@@ -83,6 +95,18 @@ const PATHS: Record<UiIconName, string[]> = {
   broom: ["M19 4l-7.5 7.5", "M8 10l6 6-4.5 4.5a2 2 0 0 1-2.83 0L3.5 17.33a2 2 0 0 1 0-2.83L8 10z", "M6 15l3 3"],
   save: ["M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M8 3v5h7V3", "M8 21v-6h8v6"],
   sparkle: ["M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z", "M19 16v3", "M17.5 17.5h3"],
+  check: ["M5 12.5l4.5 4.5L19 7.5"],
+  arrowUp: ["M12 20V5", "M6 11l6-6 6 6"],
+  play: ["M7 5l12 7-12 7V5z"],
+  heart: ["M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z"],
+  bolt: ["M13 2L4 14h7l-1 8 9-12h-7l1-8z"],
+  expand: ["M4 9V4h5", "M15 4h5v5", "M20 15v5h-5", "M9 20H4v-5"],
+  shrink: ["M9 4v5H4", "M20 9h-5V4", "M15 20v-5h5", "M4 15h5v5"],
+  database: ["M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z", "M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6", "M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"],
+  hourglass: ["M6 3h12", "M6 21h12", "M8 3v3c0 2 4 4 4 6s-4 4-4 6v3", "M16 3v3c0 2-4 4-4 6s4 4 4 6v3"],
+  list: ["M4 6h16", "M4 12h16", "M4 18h16"],
+  chevronRight: ["M9 5l7 7-7 7"],
+  chevronLeft: ["M15 5l-7 7 7 7"],
   fish: ["M2 12s4-6 11-6c3.5 0 6.5 2 8 6-1.5 4-4.5 6-8 6-7 0-11-6-11-6z", "M2 12l-1-3v6l1-3z", "M16 11h.01"],
 };
 
@@ -91,24 +115,27 @@ export function Icon({
   size = 15,
   strokeWidth = 1.75,
   className = "",
+  filled = false,
 }: {
   name: UiIconName;
   size?: number;
   strokeWidth?: number;
   className?: string;
+  /** 实心(仍取 currentColor) */
+  filled?: boolean;
 }) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="none"
+      fill={filled ? "currentColor" : "none"}
       stroke="currentColor"
       strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
-      className={`inline-block shrink-0 ${className}`.trim()}
+      className={`inline-block shrink-0 align-[-0.15em] ${className}`.trim()}
     >
       {PATHS[name].map((d, i) => (
         <path key={i} d={d} />

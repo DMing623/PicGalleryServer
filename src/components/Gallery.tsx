@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { duration } from "@/lib/format";
@@ -123,7 +124,7 @@ const MasonryTile = memo(function MasonryTile({
       />
       {it.kind === "video" && (
         <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1 py-px text-[10px] text-white">
-          ▶ {duration(it.duration)}
+          <Icon name="play" size={9} filled /> {duration(it.duration)}
         </span>
       )}
       {it.status === "pending" && (
@@ -976,7 +977,7 @@ export default function Gallery({ album, active = true, source, hasSubAlbums = f
       )}
       {!loading && !error && items.length === 0 && !plainEmpty && (
         <div className="panel mx-auto mt-10 max-w-md rounded-3xl p-8 text-center">
-          <div className="text-4xl">{source?.mode === "fav" ? "♡" : "🖼️"}</div>
+          <div className="flex justify-center opacity-60"><Icon name={source?.mode === "fav" ? "heart" : "image"} size={36} /></div>
           <p className="mt-3 font-medium">{q ? "没有找到匹配的内容" : source?.mode === "fav" ? "这个收藏夹还是空的" : "这段时间没有上传内容"}</p>
           <p className="muted mt-1 text-sm">
             {q

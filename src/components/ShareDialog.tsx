@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, qs } from "@/lib/api";
 import { copyText } from "@/lib/jobs";
@@ -113,11 +114,11 @@ export function ShareItem({ s, onChanged, showTarget = false }: { s: OnlineShare
       <div className="flex flex-wrap items-center gap-1.5">
         {showTarget && (
           <span className="min-w-0 truncate font-medium text-sm">
-            {s.kind === "album" ? "📁" : "🖼️"} {s.title}
+            <Icon name={s.kind === "album" ? "folder" : "image"} /> {s.title}
           </span>
         )}
         <span className={`chip ${s.expired ? "" : "chip-ok"}`}>{s.targetMissing ? "目标已删除" : remainText(s.expiresAt)}</span>
-        <span className="muted">👁 {s.views}{s.hasPassword ? " · 🔒" : ""}{s.allowDownload ? " · ⬇" : ""}</span>
+        <span className="muted"><Icon name="eye" size={12} /> {s.views}{s.hasPassword && <> · <Icon name="lock" size={12} className="mx-0.5" /></>}{s.allowDownload && <> · <Icon name="download" size={12} /></>}</span>
         <span className="muted ml-auto">{s.createdByName} · {fmtTime(s.createdAt)}</span>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
@@ -149,7 +150,7 @@ export function OnlineShareList({ active = true }: { active?: boolean }) {
 
   return (
     <div className="panel rounded-2xl p-3 text-sm">
-      <div className="font-medium">🔗 在线分享链接</div>
+      <div className="font-medium"><Icon name="link" /> 在线分享链接</div>
       <p className="muted mt-1 text-xs">
         在相册页头的分享图标、或文件详情里生成。持链接者免登录、免入口即可只读浏览(相册含子相册 / 单个文件的高清预览),且无法回到上级相册或公开图库;到期自动失效。
       </p>
@@ -250,7 +251,7 @@ export default function ShareDialog({ kind, target, title, onClose }: { kind: "a
 
       {fresh && (
         <div className="fade-in mt-3 rounded-xl border p-2.5 text-xs" style={{ borderColor: "var(--accent)", background: "color-mix(in srgb, var(--accent) 8%, transparent)" }}>
-          <div className="mb-1.5 font-medium">✨ 链接已生成{copied ? "并复制到剪贴板" : ""}({remainText(fresh.expiresAt)})</div>
+          <div className="mb-1.5 font-medium"><Icon name="checkCircle" /> 链接已生成{copied ? "并复制到剪贴板" : ""}({remainText(fresh.expiresAt)})</div>
           <div className="flex gap-1.5">
             <input className="field !py-1 text-xs" readOnly value={fresh.url} onFocus={(e) => e.currentTarget.select()} />
             <button className="btn btn-primary !py-1 text-xs" onClick={async () => { setCopied(await doCopy(fresh.url)); }} aria-live="polite">{copyLabel(copyState)}</button>

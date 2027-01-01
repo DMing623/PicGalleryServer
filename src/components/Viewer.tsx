@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { sendRefToStudio } from "./prompts/handoff";
 import { openSimilar } from "./similar/state";
 import { FavHeart } from "./Favorites";
@@ -649,7 +650,7 @@ export default function Viewer({
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
               {hd.state?.status === "error" ? (
                 <>
-                  <span className="text-3xl">⚠️</span>
+                  <Icon name="alert" size={30} />
                   <p className="max-w-sm break-words text-sm">高清图加载失败:{hd.state.error}</p>
                   <button className="btn btn-primary !py-1 text-xs" onClick={hd.retry}>重试</button>
                 </>
@@ -674,7 +675,7 @@ export default function Viewer({
               <button className={circle} onClick={prev} disabled={index === 0} aria-label="上一张">‹</button>
               <button className={circle} onClick={next} disabled={index >= items.length - 1} aria-label="下一张">›</button>
               {typeof document !== "undefined" && document.fullscreenEnabled && (
-                <button className={circle} onClick={toggleFull} aria-label="全屏">{full ? "⤡" : "⛶"}</button>
+                <button className={circle} onClick={toggleFull} aria-label="全屏"><Icon name={full ? "shrink" : "expand"} size={16} /></button>
               )}
               {isVideo && can("original") && can("upload") && (
                 <VideoFrameCapture
@@ -823,7 +824,7 @@ export default function Viewer({
                           </button>
                         ) : (
                           <button type="button" className="btn !px-2.5 !py-1 text-xs" disabled={pauseBusy} onClick={() => void togglePause(true)} title="暂停转码,并清除已经转好的兼容格式文件">
-                            {pauseBusy ? "处理中…" : "⏸ 暂停转码"}
+                            {pauseBusy ? "处理中…" : <><Icon name="pause" /> 暂停转码</>}
                           </button>
                         )}
                       </div>
@@ -908,7 +909,7 @@ export default function Viewer({
                 <div className="flex flex-wrap gap-2">
                   {/* 重新生成需要 media.edit;删除需要 media.delete(两者权限独立,与后端路由一致) */}
                   {d.canEdit && <button className="btn !py-1 text-xs" onClick={async () => { await api(`/media/${d.id}/reprocess`, { method: "POST" }); await load(true); }}>重新生成缩略图/元数据</button>}
-                  {can("media.delete") && <button className="btn btn-danger !py-1 text-xs" onClick={remove}>🗑 删除</button>}
+                  {can("media.delete") && <button className="btn btn-danger !py-1 text-xs" onClick={remove}><Icon name="trash" /> 删除</button>}
                 </div>
               )}
             </div>

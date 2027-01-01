@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import Markdown from "./Markdown";
@@ -65,7 +66,7 @@ export default function AlbumNote({ code, note, canEdit, onSaved }: { code: stri
           onClick={() => setOpen((v) => !v)}
           title={open ? "收起备注" : "展开备注"}
         >
-          <span aria-hidden className="muted inline-block w-3 text-xs transition-transform" style={{ transform: open ? "rotate(90deg)" : "none" }}>▶</span>
+          <span aria-hidden className="muted inline-block w-3 text-xs transition-transform" style={{ transform: open ? "rotate(90deg)" : "none" }}><Icon name="chevronRight" size={12} /></span>
           <span className="font-medium">备注</span>
           {note ? <span className="muted shrink-0 text-[11px]">{note.length} 字</span> : <span className="muted shrink-0 text-[11px]">暂无</span>}
         </button>

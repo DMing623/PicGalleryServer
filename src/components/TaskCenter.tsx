@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -183,7 +184,7 @@ export default function TaskCenter() {
         <div className="fixed inset-x-0 top-0 z-[300] flex justify-center px-3" style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 8px)" }} role="alertdialog" aria-live="assertive" aria-label="全局通知">
           <div className="glass-strong fade-in flex max-h-[calc(100dvh-1.5rem)] w-full min-w-0 max-w-xl flex-col self-start overflow-y-auto overscroll-contain rounded-2xl p-4 shadow-2xl" style={{ background: colors[b.kind], border: "1px solid color-mix(in srgb, var(--fg) 18%, transparent)", backdropFilter: "blur(16px)" }}>
             <div className="flex shrink-0 items-start gap-3">
-              <span className="shrink-0 text-xl">{b.kind === "success" ? "✅" : b.kind === "error" ? "⚠️" : "ℹ️"}</span>
+              <Icon name={b.kind === "success" ? "checkCircle" : b.kind === "error" ? "alert" : "info"} size={20} />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold [overflow-wrap:anywhere]">{b.title}</div>
                 {b.body && <p className="mt-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]">{b.body}</p>}
@@ -223,7 +224,8 @@ export default function TaskCenter() {
                 return (
                   <div key={j.id} className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate font-medium">{j.kind === "extract" ? (j.status === "uploading" ? "⏸ 未完成的上传" : j.status === "downloading" ? "⬇️ 下载压缩包" : "📦 解压") : j.kind === "fetch" ? "⬇️ 直链下载" : j.kind === "import" ? "📥 导入" : "🗜️ 打包"} · {j.title}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium"><Icon name={j.kind === "extract" ? (j.status === "uploading" ? "pause" : j.status === "downloading" ? "download" : "archive") : j.kind === "fetch" ? "download" : j.kind === "import" ? "inbox" : "archive"} />{" "}
+                    {j.kind === "extract" ? (j.status === "uploading" ? "未完成的上传" : j.status === "downloading" ? "下载压缩包" : "解压") : j.kind === "fetch" ? "直链下载" : j.kind === "import" ? "导入" : "打包"} · {j.title}</span>
                       <span className="muted text-xs">{j.status === "queued" ? "排队" : j.status === "uploading" ? "待续传" : j.status === "downloading" && j.progress.totalBytes <= 0 ? bytes(j.progress.doneBytes) : `${Math.round(f * 100)}%`}</span>
                       <button className="btn !px-1.5 !py-0 text-xs" title="取消" onClick={() => void cancelJob(j)}>
                         ✕
@@ -250,7 +252,7 @@ export default function TaskCenter() {
             </div>
           )}
           <button className="btn glass shadow-lg" onClick={() => setOpen((v) => !v)} aria-expanded={open} title="后台任务">
-            <span className="inline-block animate-pulse">⏳</span> 后台任务 {active.length} 项 · {Math.round((active.reduce((n, j) => n + jobFraction(j), 0) / active.length) * 100)}%
+            <span className="inline-block animate-pulse"><Icon name="hourglass" size={14} /></span> 后台任务 {active.length} 项 · {Math.round((active.reduce((n, j) => n + jobFraction(j), 0) / active.length) * 100)}%
           </button>
         </div>
       )}

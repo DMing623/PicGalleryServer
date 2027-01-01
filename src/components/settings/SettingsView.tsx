@@ -101,7 +101,7 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
   const subBar = useRef<HTMLDivElement>(null);
   const canSettingsPerm = can("settings");
 
-  // 具备站点设置权限的账户进入设置页时,静默读取(或沿用 30 分钟内的会话缓存)main 镜像版本状态,有新版本则在「关于」上温和提醒
+  // 具备站点设置权限的账户进入设置页时,静默读取 main 镜像版本状态,有新版本则在「关于」上温和提醒
   useEffect(() => {
     const onStatus = (e: Event) => {
       const detail = (e as CustomEvent<{ hasUpdate?: boolean }>).detail;
@@ -110,30 +110,10 @@ export default function SettingsView({ active: pageActive = true }: { active?: b
     window.addEventListener("pgs:update-status", onStatus);
     if (!pageActive || !canSettingsPerm) return () => window.removeEventListener("pgs:update-status", onStatus);
     let alive = true;
-    try {
-      const raw = sessionStorage.getItem("pgs-update-check");
-      if (raw) {
-        const parsed = JSON.parse(raw) as { at?: number; data?: { hasUpdate?: boolean } };
-        if (parsed.at && Date.now() - parsed.at < 30 * 60 * 1000 && parsed.data) {
-          setHasUpdate(!!parsed.data.hasUpdate);
-          return () => {
-            alive = false;
-            window.removeEventListener("pgs:update-status", onStatus);
-          };
-        }
-      }
-    } catch {
-      /* 忽略 */
-    }
+    // 服务端已有 30 分钟缓存,这里不再做浏览器缓存:升级服务端后提醒点能立即消失
     api<{ hasUpdate: boolean }>("/system/update")
       .then((r) => {
-        if (!alive) return;
-        setHasUpdate(!!r.hasUpdate);
-        try {
-          sessionStorage.setItem("pgs-update-check", JSON.stringify({ at: Date.now(), data: r }));
-        } catch {
-          /* 忽略 */
-        }
+        if (alive) setHasUpdate(!!r.hasUpdate);
       })
       .catch(() => undefined);
     return () => {

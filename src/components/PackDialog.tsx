@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -102,7 +103,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
     <div className="fixed inset-0 z-[130] flex items-center justify-center p-3" onKeyDown={(e) => e.key === "Escape" && !running && !pwOpen && onClose()}>
       <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={() => !running && !busy && onClose()} />
       <div className="glass-strong fade-in relative flex max-h-full w-full max-w-md flex-col overflow-y-auto rounded-3xl p-5 shadow-2xl" role="dialog" aria-modal="true" aria-label={title}>
-        <h2 className="text-lg font-semibold">🗜️ {title}</h2>
+        <h2 className="text-lg font-semibold"><Icon name="archive" size={18} /> {title}</h2>
 
         {!job && (
           <div className="mt-3 space-y-3 text-sm">
@@ -135,7 +136,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
               </label>
               {hasPw && password && (
                 <button className="btn !py-0.5 text-xs" onClick={() => setPwOpen(true)}>
-                  🔑 已设置 · 修改
+                  <Icon name="key" /> 已设置 · 修改
                 </button>
               )}
             </div>
@@ -187,7 +188,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
 
         {job && job.status === "done" && job.share?.url && (
           <div className="mt-3 space-y-2 text-sm">
-            <p>✅ 打包完成:{job.progress.doneFiles} 个文件 · {bytes(job.share.fileSize)}{job.params.hasPassword ? " · 已加密" : ""}</p>
+            <p><Icon name="checkCircle" /> 打包完成:{job.progress.doneFiles} 个文件 · {bytes(job.share.fileSize)}{job.params.hasPassword ? " · 已加密" : ""}</p>
             <div className="flex gap-2">
               <input className="field flex-1 font-mono text-[12px]" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
               <button
@@ -221,7 +222,7 @@ export default function PackDialog({ target, onClose }: { target: PackTarget; on
 
         {job && (job.status === "failed" || job.status === "canceled" || job.status === "expired") && (
           <div className="mt-3 space-y-2 text-sm">
-            <p className="text-red-600">❌ {job.error ?? "打包未完成"}</p>
+            <p className="text-red-600"><Icon name="xCircle" /> {job.error ?? "打包未完成"}</p>
             <div className="flex justify-end pt-2">
               <button className="btn btn-primary" onClick={onClose}>
                 关闭

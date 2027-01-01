@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useDialog } from "./DialogProvider";
@@ -131,7 +132,7 @@ export default function AlbumOrderBar({ a, inline = false }: { a: AlbumDto; inli
         aria-label={a.pinned ? "取消置顶" : "置顶"}
         aria-pressed={!!a.pinned}
       >
-        📌
+        <Icon name="pin" />
       </button>
       <button className={btn} onClick={() => step(-1)} disabled={busy || (valid ? n : cur) <= 1} title="序号 −1" aria-label="序号减一">−</button>
       {input}

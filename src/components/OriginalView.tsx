@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { bytes } from "@/lib/format";
@@ -111,7 +112,7 @@ export default function OriginalView({
   if (err || info?.state === "failed") {
     return (
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-        <span className="text-3xl">⚠️</span>
+        <Icon name="alert" size={30} />
         <p className="max-w-sm break-words text-sm">原图加载失败:{err || info?.error}</p>
         <button className="btn btn-primary !py-1 text-xs" onClick={again}>重试</button>
       </div>

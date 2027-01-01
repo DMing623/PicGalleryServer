@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { PRESETS, themeBarColors, themeCss, type ThemeSetting } from "@/lib/theme";
@@ -275,7 +276,7 @@ export default function AppearanceTab({ active = true }: { active?: boolean }) {
         </div>
         <div className="pt-3">
           <button className="btn" onClick={() => { try { sessionStorage.removeItem("pgs-splash"); } catch {} location.reload(); }}>
-            ▶ 保存后点此重新预览
+            <Icon name="play" size={12} /> 保存后点此重新预览
           </button>
         </div>
       </SetCard>

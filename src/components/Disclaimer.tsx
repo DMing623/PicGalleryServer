@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBodyLock } from "@/lib/modal-lock";
@@ -163,7 +164,7 @@ function DisclaimerInner({ immediate }: { immediate: boolean }) {
       >
         <div className="px-5 pt-4">
           <h2 id="pgs-disc-title" className="flex items-center gap-2 text-lg font-semibold">
-            <span aria-hidden>⚠️</span> 内容警告与使用须知
+            <Icon name="alert" size={18} /> 内容警告与使用须知
           </h2>
           <p className="muted mt-0.5 text-xs">请完整阅读以下内容(滚动至底部)后,方可进入图库。</p>
         </div>

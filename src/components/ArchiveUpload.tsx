@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiErr } from "@/lib/api";
 import { bytes } from "@/lib/format";
@@ -338,7 +339,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
       {phase === "idle" && (
         <>
           <div className="rounded-xl p-2.5 text-xs leading-relaxed" style={{ background: "rgba(245,158,11,.16)" }}>
-            <div className="font-medium">⚠️ 上传前请注意</div>
+            <div className="font-medium"><Icon name="alert" /> 上传前请注意</div>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
               <li>请只上传、下载<b>你信任来源</b>的压缩包:服务器会按原样解压其中的图片 / 视频,不会对压缩包内容做安全审查。</li>
               <li>压缩包必须是<b>格式正确的标准 .zip</b>(含 ZIP64 与加密 ZIP);rar / 7z / tar.gz 等其它格式不支持,请勿只改后缀名冒充;损坏或格式不对的包会解压失败。</li>
@@ -347,10 +348,10 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
 
           <div className="flex gap-1.5" role="tablist" aria-label="压缩包来源">
             <button role="tab" aria-selected={source === "file"} className={`btn !py-1 text-xs ${source === "file" ? "btn-primary" : ""}`} onClick={() => setSource("file")}>
-              💻 本地上传
+              <Icon name="laptop" /> 本地上传
             </button>
             <button role="tab" aria-selected={source === "url"} className={`btn !py-1 text-xs ${source === "url" ? "btn-primary" : ""}`} onClick={() => setSource("url")}>
-              🔗 直链下载
+              <Icon name="link" /> 直链下载
             </button>
           </div>
 
@@ -405,7 +406,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
         <>
           {source === "file" && scan && (
             <p className="muted text-xs">
-              🔍 压缩包内共 {scan.files} 个文件,其中图片/视频 {scan.media} 个{scan.nested ? `,分布在 ${scan.folders.length} 个文件夹中` : ",没有嵌套文件夹"}
+              <Icon name="search" /> 压缩包内共 {scan.files} 个文件,其中图片/视频 {scan.media} 个{scan.nested ? `,分布在 ${scan.folders.length} 个文件夹中` : ",没有嵌套文件夹"}
               {scan.encrypted ? ",检测到已加密(请勾选「压缩包有密码」)" : ""}。
             </p>
           )}
@@ -435,7 +436,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             </label>
             {hasPw && password && (
               <button className="btn !py-0.5 text-xs" onClick={() => setPwOpen(true)}>
-                🔑 已设置 · 修改
+                <Icon name="key" /> 已设置 · 修改
               </button>
             )}
           </div>
@@ -453,7 +454,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             {resumed ? "已检测到 24 小时内未传完的同一压缩包,从断点继续,只补传缺失的分片。" : ""}
             上传期间请<b>不要关闭或刷新页面</b>。断线会自动重连;若中途离开,服务器保留残留 24 小时,24 小时内再次上传同一压缩包可继续,否则自动清除。
           </p>
-          {netMsg && <p className="rounded-xl p-2 text-xs" style={{ background: "rgba(245,158,11,.18)" }}>⚠️ {netMsg}</p>}
+          {netMsg && <p className="rounded-xl p-2 text-xs" style={{ background: "rgba(245,158,11,.18)" }}><Icon name="alert" /> {netMsg}</p>}
         </div>
       )}
 
@@ -468,7 +469,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
             return (
               <>
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate font-medium">⬇️ {job?.title ?? (url.trim() || "…")}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium"><Icon name="download" /> {job?.title ?? (url.trim() || "…")}</span>
                   <span className="muted text-xs">{total > 0 ? `${Math.floor(f * 100)}%` : started ? bytes(dl) : "准备中"}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -495,7 +496,7 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
       {phase === "extracting" && job && (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-medium">📦 {job.title}</span>
+            <span className="min-w-0 flex-1 truncate font-medium"><Icon name="archive" /> {job.title}</span>
             <span className="muted text-xs">{job.status === "queued" ? "排队中" : `解压中 ${Math.round(frac * 100)}%`}</span>
           </div>
           <div className="flex items-center gap-2">{bar(frac)}</div>
@@ -511,7 +512,8 @@ export function useArchiveUpload(opts: { album: string; storage: string; dupSkip
       {(phase === "done" || phase === "failed") && job && (
         <div className="space-y-2 rounded-2xl p-3" style={{ background: phase === "done" && !job.stats.failed ? "color-mix(in srgb, var(--accent) 18%, transparent)" : "rgba(245,158,11,.18)" }}>
           <div className="font-medium">
-            {phase === "done" ? (job.stats.failed ? `⚠️ 解压完成,但有 ${job.stats.failed} 个文件失败` : "✅ 解压完成") : `❌ ${job.status === "canceled" ? "已取消" : "解压失败"}`}
+            <Icon name={phase !== "done" ? "xCircle" : job.stats.failed ? "alert" : "checkCircle"} />{" "}
+            {phase === "done" ? (job.stats.failed ? `解压完成,但有 ${job.stats.failed} 个文件失败` : "解压完成") : `${job.status === "canceled" ? "已取消" : "解压失败"}`}
           </div>
           {phase === "done" && (
             <p className="text-xs">

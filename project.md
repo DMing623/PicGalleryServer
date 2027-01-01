@@ -375,6 +375,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ gate/GatePage.tsx           入口页(游客无通行证时的主域名):星座场景 + 小游戏卡片 + 「我有许可」→ /login
        ├─ gate/GateGames.tsx          三个小游戏的前端实现(2048 / 贪吃蛇 / 钓鱼),记录操作日志,通关后 POST /gate/solve
        ├─ gate/ZodiacScene.tsx        黄道十二宫背景:每个星座各有点击动画;**静默**记录点击历史并交给 /gate/sigil,界面上没有任何提示
+       ├─ gate/ZodiacGlyph.tsx        十二宫符号的无色线条 SVG(避免系统把星座字符渲染成彩色 emoji)
        ├─ gate/gate.css               入口页样式(始终深色,与站点主题无关)
        ├─ Disclaimer.tsx              免责声明弹窗(需滚动到底并等待 6 秒;localStorage 记 30 天;layout 内联脚本先行判断)
        ├─ Pwa.tsx                     注册 Service Worker(仅生产)与"安装到主屏幕"事件

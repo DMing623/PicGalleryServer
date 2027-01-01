@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "../Icon";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
@@ -276,8 +277,8 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <button className="btn btn-primary" onClick={create}>＋ 新建受管相册</button>
-        {can("album.mount") && <button className="btn" onClick={() => setMountOpen(true)}>📂 挂载服务器目录</button>}
-        {can("album.mount") && <button className="btn" onClick={() => setDavOpen(true)}>☁ 挂载 WebDAV</button>}
+        {can("album.mount") && <button className="btn" onClick={() => setMountOpen(true)}><Icon name="folderOpen" /> 挂载服务器目录</button>}
+        {can("album.mount") && <button className="btn" onClick={() => setDavOpen(true)}><Icon name="cloud" /> 挂载 WebDAV</button>}
         <span className="muted text-xs">受管相册 = 文件保存在数据目录;挂载相册 = 就地索引服务器上的已有目录;WebDAV 相册 = 索引远端 WebDAV 目录。此处不提供文件预览,只展示文件夹属性相册。</span>
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
@@ -292,7 +293,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
           </span>
         ))}
         {activePath.length > 0 && (
-          <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={() => setPath(activePath.slice(0, -1))}>⬆ 上一级</button>
+          <button className="btn ml-auto shrink-0 !px-2 !py-0.5 text-xs" onClick={() => setPath(activePath.slice(0, -1))}><Icon name="arrowUp" size={12} /> 上一级</button>
         )}
       </div>
 
@@ -309,10 +310,10 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
                     aria-label={`进入 ${a.name}`}
                     onClick={() => setPath([...activePath, a.code])}
                   >
-                    📁
+                    <Icon name="folder" size={16} />
                   </button>
                 ) : (
-                  <span className="grid h-6 w-6 shrink-0 place-items-center opacity-45" title="没有子相册">📄</span>
+                  <span className="grid h-6 w-6 shrink-0 place-items-center opacity-45" title="没有子相册"><Icon name="file" size={14} /></span>
                 )}
                 <span className="min-w-0 break-all font-medium">{a.name}</span>
                 <span className="chip">{a.visibility === "public" ? "公开" : "私有"}</span>
@@ -325,7 +326,7 @@ export function AlbumManager({ active = true }: { active?: boolean }) {
                 {a.counts.pending > 0 && <span className="chip">处理中 {a.counts.pending}</span>}
                 {a.counts.failed > 0 && <span className="chip" style={{ color: "#c0392b" }}>失败 {a.counts.failed}</span>}
               </div>
-              {a.rootPath && <p className="muted mt-0.5 break-all text-xs">📂 {a.rootPath}{a.lastScanAt && ` · 上次扫描 ${dateTime(a.lastScanAt)}`}</p>}
+              {a.rootPath && <p className="muted mt-0.5 break-all text-xs"><Icon name="folderOpen" size={12} /> {a.rootPath}{a.lastScanAt && ` · 上次扫描 ${dateTime(a.lastScanAt)}`}</p>}
               <div className="mt-2"><AlbumActions album={a} onChanged={load} /></div>
             </div>
           );
@@ -668,7 +669,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button className="btn" onClick={load}>↻ 刷新</button>
           <button className="btn" disabled={busy === "prune"} onClick={pruneNow} title="立即检测源文件是否还存在,清除已缺失文件的记录">
-            {busy === "prune" ? "检测中…" : "🧹 清理失效记录"}
+            {busy === "prune" ? "检测中…" : <><Icon name="broom" /> 清理失效记录</>}
           </button>
           <span className="muted text-xs">{loaded ? `${items.length} 条` : "加载中…"}</span>
         </div>
@@ -680,7 +681,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
           <div key={it.id} className="panel cv-item overflow-hidden rounded-2xl p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 font-medium break-all">{it.filename}</span>
-              <span className="chip">{it.folder ? "📁 文件夹" : it.kind === "video" ? "视频" : "图片"}</span>
+              <span className="chip">{it.folder && <><Icon name="folder" size={11} /> </>}{it.folder ? "文件夹" : it.kind === "video" ? "视频" : "图片"}</span>
               <span className="chip">{it.storage}</span>
               <span className="muted text-xs">{it.folder ? `${it.folder.files} 个文件${it.folder.albums > 1 ? ` · ${it.folder.albums} 个相册` : ""} · ` : ""}{bytes(it.size)}</span>
               {it.albumName || it.albumCode ? <span className="chip max-w-full break-all">{it.folder ? "所在相册" : "原相册"}:{it.albumName ?? it.albumCode}</span> : <span className="chip">{it.folder ? "顶层" : "未归类"}</span>}
@@ -690,7 +691,7 @@ export function BlocklistTab({ active = true }: { active?: boolean }) {
             <div className="mt-2 flex flex-wrap gap-1.5">
               <button className="btn btn-primary !py-1 text-xs" disabled={busy === it.id} onClick={() => restore(it)}>{it.folder ? "↩ 解除并恢复相册" : "↩ 解除黑名单"}</button>
               {canPurge && (
-                <button className="btn btn-danger !py-1 text-xs" disabled={busy === it.id} onClick={() => purge(it)}>{it.folder ? "🗑 彻底删除文件夹" : "🗑 彻底删除源文件"}</button>
+                <button className="btn btn-danger !py-1 text-xs" disabled={busy === it.id} onClick={() => purge(it)}><Icon name="trash" size={12} /> {it.folder ? "彻底删除文件夹" : "彻底删除源文件"}</button>
               )}
             </div>
           </div>

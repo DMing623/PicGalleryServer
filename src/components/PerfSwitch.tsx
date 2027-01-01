@@ -1,6 +1,7 @@
 "use client";
 // SPDX-License-Identifier: MIT
 
+import { Icon } from "./Icon";
 import { getPerfPref, setPerfPref, usePerfTier, type PerfPref } from "@/lib/perf-tier";
 import { Segmented, SetCard, SetRow } from "./settings/ui";
 
@@ -34,7 +35,7 @@ export function PerfDockButton() {
         toast(`显示效果:${NAME[next]}${next === "auto" ? "(按设备自动判断)" : next === "lite" ? "(关闭毛玻璃与动画,更省电更流畅)" : "(毛玻璃与动效全开)"}`);
       }}
     >
-      {tier === "lite" ? "⚡" : "✦"}
+      <Icon name={tier === "lite" ? "bolt" : "sparkle"} />
     </button>
   );
 }
