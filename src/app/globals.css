@@ -210,6 +210,9 @@ html[data-pgs-upball] { --up: 48px; }
 .subbar-tabs::-webkit-scrollbar { display: none; }
 .subbar-tabs > .btn { flex: none; white-space: nowrap; touch-action: pan-x; -webkit-tap-highlight-color: transparent; }
 .compact-field { height: 28px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
+.search-clear { position: absolute; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; color: var(--muted); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background .1s ease-out, color .1s ease-out, transform .08s ease-out; }
+@media (hover: hover) and (pointer: fine) { .search-clear:hover { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); } }
+.search-clear:active { transform: scale(.9); }
 
 /* ---------- 通知铃铛 / 通知面板 ---------- */
 .bell-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 28px; width: 28px; flex: none; border-radius: 10px; font-size: 15px; line-height: 1; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; transition: background .08s, transform .08s; }

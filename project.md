@@ -335,7 +335,8 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
        ├─ similar/                    state.ts(会话状态 `pgs-similar`、`openSimilar`、事件 `pgs:similar`)、SimilarDialog.tsx(分页缩略图网格 + 相似度角标;内层 `Viewer`(`inSimilar`)关闭只回到弹窗;打开期间登记在浮层栈(`useModalLock`),下方详情页暂停键盘)
        ├─ PerfSwitch.tsx              显示效果(自动 / 省电 / 完整)开关:底栏 ⚡/✦ 小按钮 `PerfDockButton` 与 设置 → 外观 的 `PerfSettingsCard`;仅写本机 localStorage
        ├─ Splash.tsx                  启动页(重构):深空极光星轨粒子 canvas + 光学星盘刻线 + 多轴 3D 陀螺星环 + 可替换自适应逐字快门翻转 3D 挤出文字/副标题与镜面倒影;url 模式支持图片/视频/iframe
-       ├─ Shell.tsx                   毛玻璃顶栏、搜索框(右侧范围标签为 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
+       ├─ Icon.tsx                    全站统一无色线条 SVG 图标组件(`UiIconName`)
+       ├─ Shell.tsx                   毛玻璃顶栏、搜索框(带右侧一键清空叉号与范围标签 `ScopeChip`)、底部工具栏(pointerdown 即时高亮反馈)与图库/相册/设置三大主视图常驻保活(Keep-Alive)
        ├─ DockMenus.tsx               底部工具栏两个弹出小菜单:`KindMenu`(类型 全部/图片/视频,单级)与 `SortMenu`(日历图标,**多级**:时间[从新到旧/从旧到新] + 大小[从大到小/从小到大],类似右键菜单向右飞出二级菜单);Portal 到 body,类型与排序是 AND 关系
        ├─ ScopeChip.tsx               顶栏搜索框右侧的范围标签:不在相册内显示「全局」,在相册内显示相册名(长名省略号截断,`.scope-chip` 限宽);点击弹出相册文件夹树(复用 `AlbumPickerDialog` 浏览模式:只读相册可选、顶部「全局(所有相册)」根项),选中后点「打开」→ `navigateApp(/albums/<code>)`(选全局回 `/`,在 `/albums` 页则回 `/albums`);相册名按 code 取 `GET /albums/:code` 并缓存,`pgs:albums` 事件刷新
        ├─ Gallery.tsx                 固定列等宽瀑布流(具体相册内且有 `media.edit` 或 `media.delete` 时支持多选:瓦片左上角圆圈选框 + `SelectionBall` + `AlbumPickerDialog` 批量移动(`action=move`)/ 垃圾桶批量删除(`action=delete`),均调用 `POST /media/batch`) + 二分视口窗口化(仅渲染视口±1.5 屏瓦片,Memo 瓦片)+ 游标无限滚动(每页 80)+ 处理中按需轮询;导出 MediaItem(v1.6.12 空状态:去掉了「这里还没有内容」大方块——相册有子相册时自身为空不提示(`hasSubAlbums` 属性;v1.6.14 起 `AlbumsView` 传 `children.length > 0 || counts.children > 0`,因为从相册列表点进来时 `detail` 先是 `children: []` 的缓存桩,只看 children 会在详情请求返回前的 2~3 秒闪过「这个相册还是空的」),既无子相册也无文件只显示一行轻提示;搜索无结果 / 空收藏夹 / 空日期区间仍保留带说明的卡片)

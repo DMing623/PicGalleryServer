@@ -562,7 +562,7 @@
 - 生图 `components/studio/*`、Prompt `components/prompts/*`、相似 `components/similar/*`:各自有 `state.ts`/`handoff.ts` 做跨页交接(sessionStorage,单次)。
 
 - 备注草稿保护(`Viewer.tsx`):`syncNote` 只在草稿未改动时跟随服务端;`noteDrafts` 保留未保存内容;提交中以 `savingNotes` 覆盖旧详情。**不要**在详情请求回调里直接 `setNote`。
-- 视图加载占位与预取(`lazy.tsx` / `Shell.tsx`):各性能档位行为一致(都预取、都预挂载,省电档只是更晚);占位 400ms 内不绘制。
+- 视图加载占位与预取(`lazy.tsx` / `Shell.tsx`):各性能档位行为一致(都预取、都预挂载,省电档只是更晚);占位 400ms 内不绘制。全站无色线条图标统一由 `Icon.tsx` 提供。
 - 长文本换行:弹层 / 卡片统一在 `globals.css` 用 `overflow-wrap:anywhere`。
 - 生图参考图拖放(`studio/ImageStudio.tsx`):目标区域接收文件;页面其余位置拦截默认打开行为。
 
