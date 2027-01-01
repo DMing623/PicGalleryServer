@@ -6,6 +6,7 @@ import { GAME_IDS, clampLevel, type GameId } from "@/lib/gate-games";
 import { DEFAULT_THEME, PRESETS, isHex, type ThemeSetting } from "@/lib/theme";
 import { validSequence } from "@/lib/zodiac";
 import { config } from "./config";
+import { iconTag } from "./default-icon";
 import { E } from "./http";
 
 /** 站点设置:存于 pgs_settings 的单个 JSON(key = "site"),内存缓存。 */
@@ -246,7 +247,7 @@ export function publicSite(s: SiteSettings) {
     siteName: s.siteName,
     theme: s.theme,
     splash: s.splash,
-    iconUrl: `/api/v1/branding/icon?v=${s.iconVersion}`,
+    iconUrl: `/api/v1/branding/icon?v=${iconTag(s.iconVersion)}`,
     guestBrowse: s.guestBrowse,
     timezone: s.timezone,
   };

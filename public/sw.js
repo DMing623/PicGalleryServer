@@ -4,7 +4,7 @@
  * - 绝不缓存 /api/ 与 /f/(包含高清预览、原图、登录态数据),保证每次访问都在服务端校验权限
  * - 页面导航网络优先,断网时显示离线页
  */
-const VERSION = "pgs-shell-v2";
+const VERSION = "pgs-shell-v3";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {

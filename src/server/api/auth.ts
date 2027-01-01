@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { gzipSync } from "node:zlib";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -124,7 +125,10 @@ route("GET", "/site", "public", async () => publicSite(await getSite()));
 
 export { DEFAULT_ICON };
 
-route("GET", "/branding/icon", "public", async () => {
+/** 内置图标是较大的矢量图,首次请求时压缩一次并复用(Next 不会压缩路由处理器的响应) */
+let defaultIconGz: Uint8Array<ArrayBuffer> | null = null;
+
+route("GET", "/branding/icon", "public", async (ctx) => {
   const site = await getSite();
   const headers: Record<string, string> = {
     "cache-control": "public, max-age=86400",
@@ -135,7 +139,12 @@ route("GET", "/branding/icon", "public", async () => {
     const buf = await fs.readFile(path.join(dirs.branding, "icon")).catch(() => null);
     if (buf) return new Response(new Uint8Array(buf), { headers: { ...headers, "content-type": site.iconMime || "image/png" } });
   }
-  return new Response(DEFAULT_ICON, { headers: { ...headers, "content-type": "image/svg+xml" } });
+  const svgHeaders = { ...headers, "content-type": "image/svg+xml", vary: "accept-encoding" };
+  if (/\bgzip\b/.test(ctx.req.headers.get("accept-encoding") ?? "")) {
+    defaultIconGz ??= new Uint8Array(gzipSync(DEFAULT_ICON));
+    return new Response(defaultIconGz, { headers: { ...svgHeaders, "content-encoding": "gzip" } });
+  }
+  return new Response(DEFAULT_ICON, { headers: svgHeaders });
 });
 
 route("POST", "/settings/icon", "settings", async (ctx) => {
