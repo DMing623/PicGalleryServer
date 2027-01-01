@@ -213,6 +213,7 @@ node scripts/check-docs.mjs      # 路由清单 ↔ §8、环境变量 ↔ §10�
    │   ├─ auth.ts                     `can()/permsOf()`(按权限矩阵判定)、密码哈希、令牌(会话/播放/HD 共用 signToken)、请求鉴权、env 管理员同步、登录限流
    │   ├─ permissions.ts              权限矩阵运行时:内存常驻(`__pgsPerms`)+ 读写 `pgs_settings.permissions`;`permsFor/actorCan/currentMatrix/normalizeMatrix/savePermissions/resetPermissions/loadPermissions`
    │   ├─ settings.ts                 站点设置(单 JSON,key="site")读写与校验、publicSite()、isValidTimezone()
+   │   ├─ default-icon.ts             内置默认站点图标(纯矢量 SVG 字符串 `DEFAULT_ICON`)
    │   ├─ ready.ts                    ensureReady():建表→建目录→同步管理员→清理 tmp/→崩溃回路识别与恢复队列→采样器与定时器
    │   ├─ album-totals.ts             按可见范围迭代汇总相册子树的媒体数和体积
    │   ├─ async-cache.ts              可失效的单值异步缓存(合并在途请求、按完成时间计算 TTL)

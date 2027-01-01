@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { dirs } from "@/server/config";
-import { DEFAULT_ICON } from "@/server/api/auth";
+import { DEFAULT_ICON } from "@/server/default-icon";
 import { ensureReady } from "@/server/ready";
 import { getSite } from "@/server/settings";
 
@@ -30,8 +30,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ name: s
       .resize(inner, inner, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
       .png()
       .toBuffer();
+    const maskBg = site.iconVersion > 0 ? { r: 217, g: 119, b: 87, alpha: 1 } : { r: 239, g: 233, b: 227, alpha: 1 };
     const out = maskable
-      ? await sharp({ create: { width: size, height: size, channels: 4, background: { r: 217, g: 119, b: 87, alpha: 1 } } })
+      ? await sharp({ create: { width: size, height: size, channels: 4, background: maskBg } })
           .composite([{ input: icon, gravity: "centre" }])
           .png()
           .toBuffer()

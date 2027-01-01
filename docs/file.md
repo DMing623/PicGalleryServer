@@ -513,7 +513,7 @@
 
 ### 9.2 `auth.ts` / `albums.ts` / `media.ts` / `hd.ts`
 
-- `api/auth.ts`:登录/登出/退出所有设备/`me`/改密码/`site`/品牌图标/站点设置读写。`me` 不回传 `tokenVersion`;`features.uploadChunkMb` 供 CLI/前端决定是否分片。
+- `api/auth.ts`:登录/登出/退出所有设备/`me`/改密码/`site`/品牌图标(默认图标定义在 `server/default-icon.ts`)/站点设置读写。`me` 不回传 `tokenVersion`;`features.uploadChunkMb` 供 CLI/前端决定是否分片。
 - `api/albums.ts`:列表(`?tree=1` 平铺转树)、创建、挂载目录、挂载 WebDAV、浏览 WebDAV、WebDAV 连接列表/改派生库存放、`/fs/browse`、`/fs/roots`、详情、状态、`PATCH`(挂载相册的 `readonly/visibility/parent/cascade` 另需 `album.mount`)、序号、删除(`media=move|delete`、`purge` 需 `media.purge`)、扫描(`wait=1` 同步、否则后台但把"立即失败"如实返回)。
 - `api/media.ts`:列表/详情/改/删/批量/截图/重处理/上传(普通、分片 init/chunk/status/complete/abort、直链 NDJSON 流)、`exists`、`import`、输出(thumb/preview/file/stream/stream.mp4)、兼容播放状态与暂停/继续、`media-timeline`、`media-days`。
 - `api/hd.ts`:`hd-token`、`hd`、安全事件、水印信息、原图三接口(`original-info/original-tile/original-file`,`original.view`)。
